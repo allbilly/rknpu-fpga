@@ -26,12 +26,16 @@ prove physical multiplier counts or a square systolic arrangement.
 | Precision | Functional weight group | Current FPGA support |
 |---|---|---|
 | FP16 | C32/K16, 512 products | Selected implemented profile; source/image-specific qualification applies |
-| INT8 | C32/K32, 1,024 products | Unsupported; separate arithmetic, accumulation, packing and command contracts required |
+| INT8 | C32/K32, 1,024 products | Standalone C32/K8 arithmetic increment only; end-to-end INT8 remains unsupported pending accumulation, packing and command contracts (see [INT8_CMAC.md](INT8_CMAC.md)) |
 | INT4 / INT16 | Separate precision profiles | Unsupported |
 
 Do not raise the FP16 kernel count to 32 to imitate INT8's block dimensions.
 Supporting doubled INT8 arithmetic requires an actual integer datapath and its
 numerical/shape tests; FP16 lanes do not provide that capability automatically.
+The first such integer step is the standalone signed C32 x K8 array documented
+in [INT8_CMAC.md](INT8_CMAC.md). It is a reduced four-frame profile of the real
+C32 x K32/32-kernel group, is not exposed through host registers, and is not
+integrated into the raw-command or board path.
 NVDLA's [documented configurable INT8 MAC resources](https://nvdla.org/hw/v1/ias/unit_description.html)
 are an architectural reference, not implemented capability or RK equivalence
 for this project. MAC clock-gating/register modes beyond the modeled profile

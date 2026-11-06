@@ -483,3 +483,15 @@ serial-vivado-prepare:
 	cd $(ROOT) && $(PYTHON) tools/cmac/prepare_serial_board.py prepare
 serial-vivado-control-test:
 	cd $(ROOT) && $(PYTHON) -m unittest discover -s tests/cmac -p test_prepare_serial_board.py -v
+
+# Standalone C32 x K8 signed-INT8 arithmetic increment.  These targets do not
+# connect the array to raw commands, CACC/DPU, the shell or a bitstream.
+.PHONY: int8-array-test int8-array-test-iverilog int8-array-test-verilator int8-array-synth
+int8-array-test:
+	cd $(ROOT) && $(PYTHON) tools/cmac/test_int8_array.py --tool both
+int8-array-test-iverilog:
+	cd $(ROOT) && $(PYTHON) tools/cmac/test_int8_array.py --tool iverilog
+int8-array-test-verilator:
+	cd $(ROOT) && $(PYTHON) tools/cmac/test_int8_array.py --tool verilator
+int8-array-synth:
+	cd $(ROOT) && $(PYTHON) tools/cmac/synth_int8_array.py

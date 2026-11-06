@@ -8,6 +8,14 @@ They now have a separate raw-command-connected candidate under
 It has not replaced the existing serialized C64 core or board top. No new
 tensor execution interface or CPU fallback is introduced.
 
+## Related INT8 arithmetic increment
+
+The FP16 work in this document is unchanged. A separate first INT8 increment,
+a standalone signed C32 x K8 exact dot-product array with captured RK3588 INT8
+conv operand checks, is documented in [INT8_CMAC.md](INT8_CMAC.md). It is not
+integrated here, does not expose K8 as a host mode, and does not change the
+C32/K16 FP16 profile.
+
 ## Geometry and sources
 
 The local RK3588 TRM transcription at `/home/fedora/npu/docs/rk3588_trm.md`
