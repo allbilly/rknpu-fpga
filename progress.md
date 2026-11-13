@@ -1,57 +1,559 @@
 # Progress — running the RK3588 examples on the K8 FPGA
 
-Updated: **2026-11-10**
+Updated: **2026-11-12 (replacement host)**
 
 This is the one-screen snapshot for the next agent. The long-form, per-feature
 status is `docs/PROGRESS_TABLE.md`; feature contracts are the other files under
 `docs/`. Every binary receipt lives under `build/` and is workspace-local.
 
-## Bottom line
+> **ARCHITECTURE — read first.** The target is **ONE merged image that acts like
+> real RKNPU hardware**: one bitstream, one command processor dispatching on the
+> task stream across conv / pooling / GEMM / EW-FP16 / ew-int / FDIV. The
+> separate images (A / B / six-page / pooling-corpus / EW) are an **iteration
+> tactic** only — they exist because building everything at once is slow (~2 h)
+> and hostile to bug-fixing. They are **scaffolding, not the deliverable**.
+> See `handoff.md` §0.1 and
+> `build/board-prep/ARCHITECTURE_CORRECTION_UNIFIED_IMAGE_20261112.md`.
+> Unified-image feasibility is **measured**: A 172,923 + B 62,536 ≈ **235,459
+> LUTs = 78.9 %** of the device, and the six-page build already closes 50 MHz at
+> 77.5 % LUTs with +3.952 ns slack. The real obstacles are slice packing
+> (six-page used 94.35 % of slices), the A/B address collision at `0x0001_0000`,
+> the **7-bit `PAGE_MASK`** (needs ≥8), and the missing **op dispatcher**.
+>
+> **Host change.** The work moved from a thermally-throttled laptop
+> (`fedora`) to the workstation `a-X570-UD` (Ryzen 9 5900X, 24 threads, 31 GB).
+> Almost all receipts now on disk were produced on the *old* host. On this host
+> only these have been reproduced: the merged offline suite (78/79, one
+> missing-evidence failure), the pooling corpus under **both** simulators
+> (19/19 each), **Image A rebuilt PASS**, and **Image B built + emitted PASS**.
+> Read `handoff.md` §16 for the current state.
 
-- **The six-page bitstream exists and closes 50 MHz with margin.**
-  `build/jtag-dual-image/20261109T160627Z` (Vivado 2026.1, 48 min):
-  **PASS**, `bitstream_emitted=true`, `hardware_accessed=false`,
-  `source_match=true`; **WNS +3.952 ns**, TNS 0, **0 / 202,615** failing setup
-  endpoints; WHS +0.054 ns; 231,316 / 298,600 LUTs (77.47%); 71,058 registers;
-  19.5 BRAM tiles (19 RAMB36); 331,098 / 331,098 routable nets routed, 0 errors;
-  DRC warnings only. Bitstream: 18,735,215 bytes, SHA-256
-  `81eef4cdcf97c3c86f34b4cce64ba3f436c4da22982950ea11e4b31fff674d39`.
-  Pages: conv p0, pooling, GEMM, conv FP32 p3, conv k5 p1, conv C16 p2.
-- The blocker was closed by **option A**: `rk_cmac_fp16_cell` is now a
-  three-leg registered pipeline and `rk_cmac_fp16_array` has a matching elastic
-  valid/tag pipe. The CACC chain and all page/transport contracts are unchanged;
-  the arithmetic is bit-identical and proved on frozen hashes (see below).
-- **No RK3588 example has run on FPGA.** Nothing has been programmed or
-  flashed, no cold boot was measured, and no host driver has touched the card.
-  Every receipt records `hardware_accessed=false`. The DLC10 JTAG cable is not
-  attached to this machine right now, and a volatile load still needs the
-  user's explicit authorization (see `docs/BOARD_RUN_PREP.md`).
-- Hardware preparation is complete and dry-run-validated: real-board USER2
-  mailbox harness (`tools/host/run_jtag_dual_hardware.py`, refuses without
-  authorization + audited image), read-only cable preflight
-  (`tools/host/jtag_preflight.py`), and the audited programming/run procedure
-  (`docs/BOARD_RUN_PREP.md`).
-- The frozen-tree replay matrix (dual 0-8, mailbox 0-6, four conv-simple
-  profiles, eight vendor profiles) is being refreshed; only receipts whose
-  recorded hashes match the FINAL-freeze manifest
-  (`build/verif/frozen_hashes.json`) count.
-- **Option B** (one shared CMAC array across the four conv pages, with
-  structural 8x16 pruning) was implemented but is **parked and not
-  integrated**: it is the route to LUT/slice headroom for further pages, not a
-  requirement for closure. Archived at `build/timing-lab-share/`.
-- New tooling this cycle: the vendor conv core now compiles in Icarus (the
-  declaration-order regression is fixed), `run_conv_simple_axi.py` records
-  source hashes, and `vivado_jtag_dual.py` fails a build if any input changes
-  mid-run.
+## Bottom line (2026-11-12, replacement host)
+
+- **SIX images are now built with every gate closed, and all six bitstreams
+  are emitted on this host.** None has been programmed.
+- **The UNIFIED image was REBUILT 2026-11-12 with all three EW engine fixes —
+  PASS, and a new bitstream replaced the stale one.**
+  `build/unified-image/unified-fixed3-20261112T105030Z/implementation/host-merged.bit`,
+  **18,735,213 B, sha256 `530547a747fdc6e8ee69363962624beedda86c012e8a00a6a46d9757f15112b9`**,
+  **WNS +0.956 / WHS +0.047 ns, 0 of 233,284 failing, 238,838 LUTs (79.99 %),
+  316,307/316,307 nets routed, 0 DRC errors**, `hardware_accessed: false`.
+  It **supersedes** `3813d251…`, which predated the fixes and could not have
+  executed EW-FP16/FDIV at all. The EW engine's memory path is now physically
+  connected (aperture halfword fix + `rk_ew_axi busy` + adapter integration).
+  **UPDATED 2026-11-12: an EW job now EXECUTES end-to-end through this chain.**
+  New bench `tests/tb_ew_page.sv` wires page -> adapter -> aperture -> rk_bram
+  exactly as the top does, stages the frozen BOs through the real host port,
+  submits the raw (host-patched) command BO, and compares the output.
+  `ew-fp16/add_p1_n1`: inputs `a=1.0, b=8.0`, expected `0x4880` = **9.0**, hardware
+  produced **9.0** — numeric match, `RESULT_CODE=0`, `RESULT_TASKS=1`, inputs
+  unmodified. **Five real bugs were found getting there** (bench `rready`/`bready`
+  sequencing; `regcmd_index` is a QWORD index not a word index; `START_AMOUNT` is
+  a QWORD count not a word count — passing words faulted the DMA with code 3;
+  command-BO staging truncated to the QWORD count; output readback truncated the
+  same way). Full `ew-fp16` corpus: **52/54 exact, 2 FDIV cases accepted as the
+  DOCUMENTED one-ULP-low `RK_FDIV_3G_RNE` behaviour** (docs/INTERFACE.md:107,
+  docs/FDIV.md:47-72: 3 guard bits, no sticky bit, one ULP low in
+  `0.5<f<0.625` even-`n`). Verified every differing lane is exactly +1 code, never
+  2 ULP, never high. `build/unified-image/EW_EXECUTION_EVIDENCE_20261112.md`.
+  **Still unproven: the op dispatcher does not exist, and nothing was programmed.**
+  `build/unified-image/UNIFIED_REBUILD_FIXED3_20261112.md`.
+
+  **THE FINAL-GOAL UNIFIED IMAGE IS THE SIXTH — and it is the deliverable.**
+  `build/unified-image/unified-20261111T222629Z/implementation/host-merged.bit`,
+  18,735,213 B, sha256 `3813d25184b809524e031bd76cd7eb245c627806d9cd479417dc16b6b51363f5`,
+  `USR_ACCESS 0xe3df52d8`, **`sys_clk` WNS +1.405 / WHS +0.018 ns, 0 of 227,141
+  failing, 233,481 LUTs (78.19 %), 66,454 slices (89.02 %), 309,699/309,699 nets
+  routed, 0 DRC errors.** Receipt:
+  `build/unified-image/UNIFIED_IMAGE_BUILD_RESULT_20261112.md`. It carries all
+  eight pages of the unified map behind one USER2 mailbox. **It is NOT yet a
+  working NPU** — see the three blockers below.
+
+  | Image | WNS / WHS (sys_clk) | Failing | LUTs | Bitstream |
+  |---|---|---:|---:|---:|---|
+  | **UNIFIED** all engines, one image (**final goal**) | **+1.405 / +0.018 ns** | 0 / 227,141 | **233,481 (78.19 %)** | **`3813d251…6363f5`** |
+  | **A** runtime conv + GEMM, **post-hang-fix** | **+1.466 / +0.044 ns** | 0 / 244,458 | 172,795 (57.87 %) | **`428cfd79…fef834`** (current) — supersedes `42c25a0d…` and old `5b03e738…` |
+  | **B** pooling corpus + EW + ew-int | **+2.628 / +0.055 ns** | 0 / 227,780 | 62,536 (20.94 %) | `0d1cab92…2eecd5` (tag `665c35fe`) |
+  | **six-page** conv p0/pool/GEMM/FP32/k5/C16 | **+3.952 / +0.054 ns** | 0 / 404,090 | 231,316 (77.47 %) | `017df2ea…78ba752` — **the one the board harness can load** |
+  | **pooling-corpus** 19 pages | **+2.650 / +0.025 ns** | 0 / 197,322 | 57,486 (19.25 %) | `bfc57195…4e8cdcf` |
+  | **EW** backend EW/FP16 ALU + FDIV | **+0.670 / +0.053 ns** | 0 / 45,268 | 6,157 (2.06 %) | `2af6a8a5…999fc3`, `USR_ACCESS 0xec9ecd41` |
+
+  The pre-build unified estimate was ≈235,331 LUTs (78.8 %); measured 233,481
+  (78.19 %), 1,850 LUTs *under* the sum because a single shared 4-master arbiter
+  and one `rk_bram` stack replaced the duplicated A+B ones. The flagged risk was
+  **slice** packing, not LUTs: 89.02 % of slices, which beats the six-page
+  image's 94.35 % despite a bigger design.
+- **The unified image was, until 2026-11-12, a bitstream with ZERO functional
+  evidence.** Nothing had ever driven its merged decode. It now has a top-level
+  bench, `tests/tb_ypcb_unified_top.sv` +
+  `tests/merged/test_unified_scaffold_bench.py`, which pushes real USER2 mailbox
+  frames through the reviewed `rk_jtag_axil_bridge` into the unified map and
+  asserts all four reachable control-page identities, the shared 64 KiB window,
+  the sparse-aperture banks, page isolation, and the deliberate SLVERR holes
+  (including Image B's OLD band range `0x0002_0000`, which must not alias).
+- **That bench immediately found a THIRD defect no one had noticed.**
+  `rk_ew_aperture` presents a 32-bit AXI4-Lite slave but its hand-rolled host
+  path drives each bank with `hwdata_q[15:0]` and an unchanging address
+  (`rtl/rk_ew_aperture.sv:173-175`), so it performs ONE 16-bit halfword
+  transaction per 32-bit beat and **silently discards every high halfword**. Its
+  header claims it is "built from the reviewed `rk_axil_mem_bridge` + `rk_bram`
+  pair" but instantiates **zero** bridges; the ew-int aperture does
+  (`rk_ew_int_aperture.sv:233`) and round-trips the same 64-byte block correctly
+  in the same run, which is the control. Consequence: staging a 4096-byte EW
+  operand would silently write 2048 bytes of real data and corrupt the layout
+  with **no fault**. `build/unified-image/EW_APERTURE_HALFWORD_DEFECT_20261112.md`.
+- **END-TO-END PROVEN: ONE descriptor runs a real EW job through the unified
+  image (2026-11-12).** Receipt:
+  `PASS YPCB_UNIFIED_SCAFFOLD pages=6 hole=0 frames=101 checks=133 (RC=0)`
+  (was `frames=45 checks=72` before the end-to-end block). Through the **real
+  JTAG transport in the real top**: host writes ONE descriptor to RKOP
+  (`OP=3` EW-FP16, `CMD_ADDR=0x100E_0000`, `CMD_AMOUNT=22`, `TAG=0xD15C_0002`,
+  `COMMAND=1`) → `rk_op_dispatch` routes to slot 2 → `rk_op_dispatch_sequencer`
+  issues the EW page's own 4 launch registers at **absolute** addresses →
+  EW engine computes `1.0 + 8.0 = 9.0` → host reads back
+  **`RESULT_CODE=0x00`, `RESULT_TAG=0xD15C_0002`, `RESULT_ENGINE=0x02`,
+  destination bank `0x4880` (= 9.0)**.
+  **Only the EW/FDIV slot is exercised end-to-end.** conv/GEMM/pooling/ew-int
+  slots are routed but not driven through the dispatcher by this bench.
+  `build/unified-image/END_TO_END_DISPATCH_EVIDENCE_20261112.md`.
+- **ALL SIX ENGINE FAMILIES NOW PROVEN THROUGH ONE DESCRIPTOR PATH (2026-11-13).**
+  `PASS_OP_DISPATCH_GEMM checks=10 failures=0` completes the set: **conv (slot 0),
+  GEMM (slot 1), EW/FP16 (slot 2), ew-int (slot 3), pooling (slot 4), FDIV (slot 5,
+  sharing the EW page)** — each with numerically verified output in RTL simulation
+  under **both Icarus and Verilator**. **Dispatcher suite: 30 tests, 0 failures,
+  91.9 s.**
+  GEMM specifics: `RESULT_CODE=0x00`, `RESULT_ENGINE=1`, `mem_reqs=2308 writes=64`,
+  completion visibly reaching the dispatcher (`eng_done[1]=1 gemm_irq=1
+  disp_done=1`), and numerics **16/16 within tolerance 0.1** (the proven GEMM
+  runner's own tolerance for `gemm_m1_n16_k32`).
+  **Two more bugs, both mine, both invisible to routing checks:**
+  (1) **wrong slot binding** — the page was bound to slot **4** while GEMM routes to
+  slot **1**, leaving slot 1 a constant stub; `RESULT_ENGINE = 1` still passed while
+  the thing reporting for slot 1 was a zero (the **fourth dead-stub** this session,
+  after ew-int slot 3 and pooling slot 4). (2) **two different irq wires** — the page's
+  `.irq(gemm_irq)` and the slot binding's `pool_irq` were different nets, so the page
+  completed and the dispatcher listened to an undriven leftover.
+  The decisive probe was one line: `gemm_irq=0` at the timeout while the isolated
+  bench showed the page *does* raise irq — that contradiction localised it at once.
+  **Also a correction:** the "simulation is too slow" belief I held for two rounds was
+  wrong — my host AXI write task asserted AW before W while `rk_cmac_job_control`
+  fires only when `have_aw && have_w` are both latched, so the first write **hung**.
+  Fixing it took the isolated run from **83 s + timeout** to **0.025 s + 11/11 PASS**.
+  Lesson, twice-earned: when something looks slow, check whether it is *working*
+  before optimising it.
+  Gate `tests/merged/test_op_dispatch_gemm.py` (6 tests, ~5 s, both simulators, four
+  structural guards). `build/unified-image/ROUND30_ALL_SIX_FAMILIES_20261113.md`.
+- **FOURTH ENGINE FAMILY PROVEN THROUGH THE DISPATCHER: pooling (2026-11-13).**
+  `PASS_OP_DISPATCH_POOL checks=10 failures=0`, `RESULT_ENGINE=4`,
+  **`band_aw_writes=4/4`**, and the engine **actually ran**:
+  **`mem_reqs=360, writes=13`**. Numerics per the fixture's own rules:
+  **8/8 FP16 lanes within atol 0.0625 with worst |delta| = 0 (exact)**, and the
+  `out_init` tail byte-exact. **Identical under Icarus and Verilator**, 12.5 s.
+  Two real bench bugs fixed: (1) **fabricated completion** — `eng_done[4]` was
+  `pool_done_q && !pool_busy`, so the dispatcher reported `RESULT_CODE=0` and
+  `done=1` while the engine **never ran** (`mem_reqs=0`, output all zeros). Same
+  class as the ew-int dead stub, and exactly the silent-wrongness this project
+  forbids; now uses the band's real `irq = |pg_irq`. (2) **circular
+  `memory_ready`** — the band was gated on its OWN busy, but the child's
+  `can_submit` needs `memory_ready` and busy only rises after a start; the top
+  gates on the HOST bridge and the other engines and never on the band
+  (`ypcb_unified_top.sv:715-716`), and the bench now matches that.
+  The address map was pinned from `tools/ppu/run_pool_corpus.py:47-49`
+  (`CMD 0x0`, `IN 0x1000`, `OUT 0x2000`, patches at QWORDs 15/22) **before** writing
+  the bench — staging then worked first try, unlike conv's guessed addresses.
+  Gate `tests/merged/test_op_dispatch_pool.py` (2 simulator runs + 3 structural
+  guards: no fabricated completion, no circular ready, addresses from the runner).
+  **Four families proven through ONE descriptor path: EW/FP16, ew-int, conv,
+  pooling.** `build/unified-image/ROUND24_POOLING_SOLVED_20261113.md`.
+- **THIRD ENGINE FAMILY PROVEN THROUGH THE DISPATCHER: conv (2026-11-13).**
+  `PASS_OP_DISPATCH_CONV checks=10 failures=0`, `RESULT_ENGINE=0`, engine clean
+  (`err=0 code=00 wviol=0 fault=0 decerr=0`), and the output is **numerically
+  correct**: `<961>/1024` bit-exact, **1024/1024 within `tolerance_abs=0.001`**
+  (the proven conv-simple runner's own tolerance), worst `|delta| = 4.768e-07`.
+  **Identical numerics under BOTH Icarus and Verilator**, gate 29 s per simulator.
+  Root cause of the long hunt was **guessed buffer addresses**: the fixture
+  manifest says `input 0x1000, weight 0x2000, out 0x3000`; I had used
+  `0x0000/0x1000`. With the wrong values the engine **completed with
+  `RESULT_CODE=0x00` and no error anywhere while computing wrong answers** —
+  silent wrongness, in my testbench, not the RTL. Fixed by taking the addresses
+  from `tests/conv/fixtures/<case>/manifest.json`, after which the staged command
+  stream is **QWORD-identical to the proven runner's own `fixture-hex/commands.hex`**
+  (52/52, 0 diffs; exactly 2 QWORDs differed before).
+  Permanent gate `tests/merged/test_op_dispatch_conv.py`: 2 simulator runs + 3
+  structural guards (padding QWORD delivered, addresses from the manifest,
+  stream-identity vs the proven runner).
+  `build/unified-image/ROUND22_CONV_SOLVED_20261112.md`.
+- **SECOND ENGINE FAMILY PROVEN THROUGH THE DISPATCHER: ew-int (2026-11-12).**
+  `DISPATCH_EWINT_SUMMARY checks=12 failures=0`, `PASS_OP_DISPATCH_EWINT`, in
+  **both** Icarus and Verilator. One descriptor with `OP=4` routes to **engine
+  slot 3 (ew-int)**; the page runs; the engine performs **8 writes** starting at
+  `0x1100_3000`; and **8/8 defined output halfwords match the reference**
+  (`int16_add_c8_w1`: `b88e 32fb fbff feff 0100 0300 9204 1879`, all exact).
+  So the dispatcher is **not a single-engine special case** — the same descriptor
+  ABI, routing module and sequencer drive a different engine page and a different
+  command family. Permanent gate `tests/merged/test_op_dispatch_ewint.py`
+  (4 tests, ~5 s, both simulators, with two structural guards).
+  Two real bugs found building it: (1) the page slave needs the **page-relative**
+  `[11:0]` slice — `[15:0]` handed it `0x4010` instead of `0x010`, so no register
+  was written and the page stayed idle (bug B/E's address-convention hazard a
+  third time, third module); (2) the destination read-back returned zeros until a
+  **settle** was added — the aperture refuses host reads while `page_busy` is
+  high and returns a hole; the engine had written the right value all along
+  (proven by the write probe: first write `0x1100_3000` = `0x8eb8`, exactly the
+  reference's first halfword). `build/unified-image/DISPATCHER_SECOND_ENGINE_EWINT_20261112.md`.
+  **Still undriven through the dispatcher: conv, GEMM, pooling.**
+- **FUNCTIONAL BITSTREAM WITH THE DISPATCHER NOW EXISTS (2026-11-12):
+  `dae6ab5b…`, every gate clean. This SUPERSEDES `907494fd…` (which had bug E).**
+  `build/unified-image/unified-disp6-20261112T135030Z/implementation/host-merged.bit`,
+  **18,735,213 B, sha256 `dae6ab5bc108d75d6dc0f019c6fb9f9749e6e8d270efd9255e11ff3aea327ee9`**,
+  **WNS +0.683 / WHS +0.044 ns, 0 of 234,378 failing, constraints met,
+  317,175/317,175 routed, 0 routing errors, 0 DRC errors**, not programmed.
+  Slack is **healthier than disp5** (+0.683 vs +0.042) — the fix also improved timing.
+  What it does NOT prove: no job has run through this *bitstream* on silicon; the
+  EW/FDIV slot is the only one exercised end-to-end in simulation.
+- **BITSTREAM `907494fd…` IS SUPERSEDED — DO NOT LOAD IT. It contains bug E
+  (found after it was emitted: bitstream 21:39:42, bug E fixed 21:46).** The
+  dispatcher in it routes a descriptor to the right engine but the launch
+  sequencer emits PAGE-RELATIVE register offsets into the top's ABSOLUTE decode,
+  so the four launch registers land in the shared 64 KiB window instead of the
+  engine page; the engine never starts and the dispatcher reports its completion
+  watchdog (`RESULT_CODE 0x08`). Its measured gates (timing/route/DRC/area) are
+  true — it is a gate-clean image — but it is **not the functional image**.
+  A rebuild with the bug E fix is required before anything is loaded.
+  (Originally recorded as: "the unified image now contains the op dispatcher and
+  a bitstream exists — every gate clean" — that claim was premature.)
+  `build/unified-image/unified-disp5-20261112T131756Z/implementation/host-merged.bit`,
+  **18,735,213 B, sha256 `907494fdfe319b1ed85cc204db8cec0cd4b2cdcbee2050d93a6bc7c7a465c7dd`**,
+  **WNS +0.042 / WHS +0.033 ns, 0 of 234,375 failing, constraints met,
+  317,189/317,189 routed, 0 routing errors, 0 DRC errors, 239,704 LUTs (80.28 %),
+  synthesis 0 errors / 0 critical warnings**, `hardware_accessed: false`.
+  This is the **first bitstream in the project containing a command processor
+  that takes a task descriptor** (RKOP page at `0x0002_0000`, `DEVICE_ID`
+  `0x524b4f50`) and routes the job to the engine the descriptor names, with a
+  **9-bit PAGE_MASK** (`111111111`).
+  **Caution: WNS +0.042 ns is 42 picoseconds.** It passes every gate honestly,
+  but this image has almost no timing margin; the dispatcher cost ~0.9 ns of
+  slack (+0.956 → +0.042) and ~6,200 LUTs. Do not add logic without re-running
+  the gates.
+  **What this does NOT prove:** no job has been executed through this
+  *bitstream* (the RKOP proof is RTL sim of the same composition); the bitstream
+  is **NOT programmed** and the DLC10 cable is **absent**; no volatile-load
+  authorization; the EW 54/54 corpus was proven against the EW page chain, **not**
+  through this top's dispatcher; conv/GEMM/pooling evidence still belongs to the
+  small images.
+  `build/unified-image/UNIFIED_WITH_DISPATCHER_20261112.md`.
+- **OP DISPATCHER — FOUR REAL INTEGRATION BUGS FOUND AND FIXED (2026-11-12).**
+  Last round reported the dispatcher "integrated and verified"; this round's
+  gates found **four** defects, all now fixed:
+  (A) `desc_ready` is a sequencer OUTPUT also driven by a constant → Vivado
+      **CRITICAL WARNING 8-6859/8-6858**, where 8-6858 means the constant wins and
+      the real output is DISCARDED. **Verilator reported MULTIDRIVEN: 0** — lint
+      and synthesis do not check the same properties;
+  (B) dispatcher fed the ABSOLUTE address while its decode is page-relative →
+      **no RKOP register could ever be written**;
+  (C) arbiter grant released MID-TRANSACTION when the sequencer dropped `awvalid`
+      after its handshake → response mux flipped owner, host **re-read a stale
+      response** (`seq_got=001f seq_want=0020`);
+  (D) dispatcher fed the **LIVE** bus instead of the **captured** request that
+      every other page receives → writes could land in the wrong RKOP register.
+  All four needed a **real transaction** to expose; none was visible in
+  elaboration or lint.
+  **Now proven through the real JTAG transport in the real top:**
+  `PASS YPCB_UNIFIED_SCAFFOLD pages=6 hole=0 frames=45 checks=72`
+  (was 32 frames / 53 checks — the 7 new RKOP assertions pass: descriptor
+  `OP`/`CMD_ADDR`/`CMD_AMOUNT`/`TAG` round-trips, undefined OP refused with
+  `RES_CODE=0x01`, conv page not started by that refusal).
+  Two stale "0x0002_0000 is unmapped" assertions (scaffold bench + the top's own
+  `UNIFIED_TOP_PROBES`) were updated **with reasons**, plus 4 positive probes.
+  Fast gate discovered: `-DUNIFIED_TOP_PROBES` → `PASS probes=28 holes=7` in ~1 s.
+  **Bitstream with the dispatcher still does not exist** — clean rebuild
+  `unified-disp5-…` (all four fixes) in flight.
+  `build/unified-image/DISPATCHER_INTEGRATION_BUGS_20261112.md`.
+- **OP DISPATCHER — INTEGRATED into `ypcb_unified_top` (earlier status).**
+  `PAGE_MASK` widened 8→**9 bits** (`BIT_DISPATCH=8`), new `T_DISPATCH` target,
+  `0x0002_0000` decoded to the RKOP dispatch page, dispatcher+sequencer
+  instantiated, and a **2:1 latched-grant AXI-Lite arbiter** (JTAG `b_*` vs
+  sequencer `seq_*`) feeding the existing transaction sequencer as `vh_*`, so the
+  decode, the page routing and every proven engine page are behaviourally
+  untouched. **Elaborates clean, 0 UNOPTFLAT, 0 MULTIDRIVEN, no dangling
+  dispatcher nets.** Scaffold bench hole 0 PASS (`pages=6 hole=0 frames=32
+  checks=53`).
+  Four real bugs fixed during integration: MULTIDRIVEN on `eng_start_ready[0]`
+  (the sequencer's `desc_ready` is its own idle flag, not a start-ack);
+  `decode()` still 8-bit after the 9-bit widening (would have silently dropped
+  the dispatch bit); dead `s_axil_*` nets left by the rename; and the scaffold
+  bench's hole-0 SLVERR assertion — **moved to `0x0002_2000` with the reason
+  recorded**, because asserting SLVERR at `0x0002_0000` would now be asserting
+  that the dispatcher does not exist.
+  **NOT yet in a bitstream:** the full 7-hole sweep (~9 min compile + ~10 min
+  sim per hole) did not finish, and the unified image was not rebuilt —
+  `host-merged.bit` `530547a7…` is the PREVIOUS image and does not contain the
+  dispatcher. `build/unified-image/OP_DISPATCHER_INTEGRATED_20261112.md`.
+- **OP DISPATCHER — built and proven (earlier status).**
+  This is the goal's central requirement: one task descriptor names the op and
+  the hardware routes it. Before this, selection lived entirely in the host's
+  address. `rtl/rk_op_dispatch.sv` + `rtl/rk_op_dispatch_sequencer.sv`, with
+  **two permanent gates**: `tests/merged/test_op_dispatch.py` (5 tests,
+  56 checks — every OP routes to its own slot, never two engines at once,
+  address/amount forwarded verbatim, 8 fail-closed refusal codes) and
+  `tests/merged/test_op_dispatch_integration.py` (4 tests, 11 checks —
+  **ONE descriptor → the REAL EW page → the job runs → output is 9.0**).
+  Both in Icarus AND Verilator.
+  **Not in `ypcb_unified_top`:** integration was attempted (PAGE_MASK widened to
+  9 bits, `T_DISPATCH` added, `0x0002_0000` decoded to the dispatch page, both
+  modules instantiated) and it elaborated, but the sequencer's AXI master still
+  needs a single-mux injection onto the five engine pages' control bus plus
+  engine busy/done aggregation. My per-page mux produced multiple drivers of
+  `seq_awready`, so **I reverted the top to its gate-clean state**
+  (sha `8c219d07b70e`; verified 0 UNOPTFLAT) rather than ship a top that does not
+  build. The unified bitstream `530547a7…` is untouched.
+  Six real defects were found by the benches: level-driven `start_valid`
+  restarting engines forever (every job hit the watchdog); OKAY returned on a
+  refused submit; undriven sequencer AXI responses (1000 bogus writes);
+  a dead-stubbed EW job-bus slot that hid the real job; a 3k-clock wait on a
+  49k-clock job; and a hand-built command BO that launched but wrote nothing.
+  `build/unified-image/OP_DISPATCHER_20261112.md`.
+- **DUAL TRANSPORT (JTAG + PCIe) — RTL proven, but the PCIe-BEARING IMAGE DOES NOT
+  MEET TIMING, so no bitstream exists.** This is an honest negative result with a
+  precise diagnosis, not an open question:
+
+  | build | link | pblock | design WNS | failing | `userclk2` (XDMA internal) |
+  |---|---|---|---:|---:|---|
+  | attempt 1 | Gen2 x8 | no | −1.970 | 508 | −1.144 (163) |
+  | attempt 2 | Gen2 x8 | **yes** | −1.984 | 480 | **−1.755 (125)** |
+
+  **The pblock fixed `userclk1` (−0.046 → +0.010, 1 → 0 failing) but NOT
+  `userclk2`.** Crucially, **every clock this project creates passes with wide
+  margin in both builds**: `sys_clk` ≈ +10.9 ns, `pcie_refclk` +9.029,
+  `xdma_aclk` ≈ +0.45, `jtag_tck` ≈ +158. The 125–163 failing endpoints are all
+  inside the PCIe IP's own Gen2 clock domain. The design *synthesises, places,
+  routes (32,825/32,825 nets, 0 routing errors) and passes DRC with 0 errors* —
+  only timing fails, and the emission gate correctly refuses.
+
+  This is a **known property of the PCIe IP on this carrier**: the reference tree
+  records `userclk2 −0.176 ns` even after its own pblock, and needed a
+  constraint-driven `route_design -auto_delay` re-route pass
+  (`~/openTPU/boards/ypcb-00338/vivado/userclk1_reroute.tcl`) to close it.
+  A **Gen1 x8** build (2.5 GT/s, its own OOC checkpoint `e2bf8e16…`, 9,013,506 B)
+  is the current honest test of whether a lower link speed closes.
+  `build/pcie-image/DUAL_TRANSPORT_BUILD_ATTEMPT1_20261112.md`.
+- **The pooling blocker is FIXED AND PROVEN on 2026-11-12, with a six-step chain.**
+  `rtl/ppu/rk_ppu_pool_band_axi.sv` now hands each of the 19 corpus pages a
+  page-relative 4 KiB offset (`page_offset(a) = (a - BAND_BASE) & 0xFFF`) on
+  **both** the write and read paths, while page *selection* stays on the absolute
+  address; the same `a - BAND_BASE` subtraction drives both, so they cannot
+  disagree. `BASE`/`BYTES` were confirmed to bound the child's *memory* aperture
+  (`rk_ppu_pool_corpus_dma` `in_aperture`), not its AXI decode, so no change to the
+  proven page module was needed. The evidence, in order:
+
+  1. **pre-fix band** under the same band-level bench: `slverr=205`,
+     `device_id=00000000`, all 19 pages fail — the bug is reproduced;
+  2. **post-fix band, Icarus 14.0**: **19/19 PASS, 0 mismatches**, complete
+     4096-byte BO per case;
+  3. **post-fix band, Verilator 5.055**: **19/19 PASS, 0 mismatches**;
+  4. **corpus-top regression, Icarus**: **19/19 PASS** — no regression;
+  5. **corpus-top regression, Verilator**: **19/19 PASS** — no regression;
+  6. **unified top-level bench with the band probes enabled**: **`pages=6
+     checks=53` PASS** — up from `pages=4`; both relocated band pages (0 and 18)
+     now answer their real identities through the real mailbox path.
+
+  Receipts `build/pool-band-fix/band-both-20261112T1620Z/` and
+  `band-verilator-20261112T1620Z/` bind the fixed module (`d56b76c3…`) and the
+  pre-fix module (`7a6995b7…`) as the negative control, `source_match: true`,
+  `hardware_accessed: false`.
+- **The bench's own band identity constant was stale, and the teammate caught it.**
+  It expected `0x524b5050` ("RKPP"), which is the **retired stub's** ID living in
+  a dead `page_id()` helper in `fpga/ypcb_image_b_top.sv:186-194` with **zero**
+  call sites. The real pages are 19 distinct engines returning
+  `0x524b5001 + page` (`rk_ppu_pool_corpus_case.sv`), which the proven corpus
+  bench already asserts (`tests/tb_ypcb_ppu_corpus.sv:234-235`). Corrected to
+  `band_page_id(page)`. This is recorded because the first "fix" would otherwise
+  have looked like a failure.
+- **Image B's old blocker is closed.** The −92.008 ns `sys_clk` failure lived
+  entirely in one frozen FP16 global-average pooling leaf, where
+  `fp16_mean15()` did three 64-bit `/15`, `%15` and a variable-divisor 64-bit
+  divide in a single 20 ns cycle (816 logic levels, 745 CARRY4). Freeze
+  exception #1 replaced it with the algebraically identical serialised form;
+  the rebuild now closes with **+2.628 ns** and **0 combinational loops**. Full
+  receipt: `build/merged-image/IMAGE_B_BUILD_CLOSEOUT_20261112.md`.
+- **The second half of that blocker was the host, not the design.** The previous
+  attempt was killed by the thermal guard because it was launched without
+  `BENCH_HOLD_FOREIGN=1` on a cooling-degraded laptop. The guard scripts are not
+  tracked in git and are absent here; Tctl stayed 66–79 °C through a full build.
+  No guard, quota or cpuset was used, and **no design gate was relaxed**.
+- **Nothing has run on the FPGA.** No board, no cold boot, no host driver. Every
+  receipt records `hardware_accessed=false`.
+- **New blocker found, and it is the one that matters for the objective:**
+  the only board harness (`tools/host/run_jtag_dual_hardware.py`) admits **only**
+  `profile == 'ypcb_jtag_dual'` / `top == 'ypcb_jtag_dual_top'` receipts from
+  `build/jtag-dual-image`, keyed to a fixed six-page `PAGE_MAP`. **Neither Image
+  A nor Image B qualifies** — different profiles, different tops, zero page-name
+  overlap. So "bitstream emitted" and "bitstream the tooling can load" are two
+  different facts. The remedy is to rebuild the six-page `ypcb_jtag_dual` image
+  here — **and that build is now DONE** (see the next bullet). See
+  `build/hw-prep/BOARD_RUN_ADMISSION_FINDING_20261112.md`.
+- **The six-page `ypcb_jtag_dual` image — the one the harness can load — is
+  now built and emitted here.** `build/jtag-dual-image/20261111T172214Z/implementation/rk_jtag_dual.bit`,
+  18,735,215 B, SHA-256 `017df2ea95c3fc64190401ff190b5b00faae983c563145215f9c5834778ba752`,
+  **WNS +3.952 / WHS +0.054 ns, 0 of 202,615 failing, 231,316 LUTs (77.47 %),
+  331,098/331,098 nets routed, DRC error-free.** Every timing and area figure
+  reproduces the committed old-host receipt **exactly**; only the bitstream hash
+  differs (Vivado P&R is not host-deterministic). Receipt:
+  `build/jtag-dual-image/SIX_PAGE_BUILD_CLOSEOUT_20261112.md`.
+- **Runtime-decode conv is proven functional AND built.** Image A is the
+  runtime-decode image (one `rk_conv_runtime_page_axi` replaces the four
+  per-profile conv pages). A frozen fixture replays through the **real runtime
+  page and merged-mailbox path** byte-exact: `atoms=49 out_c=4 written=392
+  mismatches=0`, `err=0`, `hardware_accessed=false`
+  (`build/merged-image/runtime-conv-replay-20261111T175024Z/report.json`).
+  Evidence: `build/merged-image/RUNTIME_CONV_EVIDENCE_20261112.md`.
+- **REAL DEFECT found in the runtime engine (conv-simple family).** The 15-case
+  replay sweep is **1 attempted, 0 completed**: the first **conv-simple** case
+  `conv_1x1_c1_oc6_h4w4` **hangs** with `STATUS ... active=1 valid=0 err=0` —
+  it accepts the job, never retires it, and **never faults**, so the clean
+  refusal path does not trigger either. Reproduced three ways including raw
+  `vvp`. The one case that passes is **vendor** family (54 QWORDs) and the one
+  that hangs is **conv-simple** (52 QWORDs) — the likely root cause is the
+  documented "layout seam" between the two driver families, but that is a
+  hypothesis, not a proof. Full write-up with a 4-step follow-up plan:
+  `build/merged-image/RUNTIME_CONV_DEFECT_1x1C1_20261112.md`. **Do not claim the
+  runtime engine serves the conv corpus.**
+- **The hang is now FIXED in RTL.** Root cause: the page left `STREAM` on the
+  `cmd_last` framing marker (index 50) instead of after the last captured word
+  (index 51), under-sending the 52-word family by its trailing zero padding
+  word; the decoder then starved in `STREAM` at `word_index_q=51` with
+  `busy=1` forever, giving `active=1 valid=0 err=0` — no result, no fault. One
+  logic line changed (`if ((stream_idx + 6'd1) == amount_q) st_q <= RUN;`).
+  Verified by per-word instrumentation (52 words fire, `recv=0` each, marker on
+  word 50, padding word at 51) and by a **no-regression** vendor run
+  (`atoms=49 out_c=4 written=392 mismatches=0`, unchanged). Write-up:
+  `build/merged-image/RUNTIME_CONV_HANG_FIX_20261112.md`. **The emitted Image A
+  bitstream `42c25a0d…` predates this fix and is therefore stale as evidence for
+  the runtime page**; timing/DRC gates remain valid for the netlist they ran on.
+- **All three runtime-conv defects RESOLVED; `conv_1x1_c1_oc6_h4w4` PASSES.**
+  Verified independently: `atoms=16 out_c=6 written=128 mismatches=0`, with the
+  vendor no-regression case at `atoms=49 out_c=4 written=392 mismatches=0`
+  (`build/merged-image/final-audit-20261111T201802Z/report.json`). Decoder final
+  SHA `c9245c9f…4596c`. The `CNA_CVT_CON0` seam was solved by keying it on the
+  **identified donor template** via the weight-BO size words
+  (`d_oc_major ? nhwc-rule : spatial-rule`), scoring **7/7** where both pure
+  geometry rules score 5/7 — a derived stricter gate, not an accept-set.
+  **Sweep RUN and VERIFIED: 13 PASS / 2 explicit `code 2` refusals / 0 numerical
+  failures** (`build/merged-image/SWEEP_FINAL_RESULT_20261112.md`). The 2
+  refusals match the repository's golden model's own verdicts — both are the
+  missing weight-layout/family selector for taps>1 (`conv_legacy_3x3_c4_oc4_h9w9`,
+  `conv_grouped_3x3_c4_oc4_g2_h5w5`), a declared feature gap for the unified
+  image, not a regression. **The Image-A bitstream predates these decoder/bench
+  edits and must be rebuilt before it is cited for conv behaviour.**
+  `build/merged-image/RUNTIME_CONV_CVT0_DEFECT_20261112.md`.
+- **conv-fp16 coverage measured**: **8/9** READY cases replay-PASS byte-exact
+  through Image A's runtime engine; the 9th has a **derived probe PASS**
+  (`atoms=25 out_c=8 written=200 mismatches=0`) but no plan-format fixture, so
+  the plan cannot see it. Cite "8/9 plan + 1/9 probe", **never 9/9**.
+  `build/merged-image/CONV_FP16_COVERAGE_20261112.md`.
+- **EW image built and emitted** (5th bitstream): `2af6a8a5…999fc3`,
+  `USR_ACCESS 0xec9ecd41`, WNS +0.670 / WHS +0.053, 0/23,204 failing,
+  10,829/10,829 routed, 6,157 LUTs / 256 BRAM, DRC warnings only. Source
+  fingerprint `ec9ecd4105b8…4d88` is **byte-identical to the old host's EW
+  package**, so only P&R bytes differ. Emission is NOT gated by the board review
+  (`fpga/host/emit.tcl.in` has zero reviewer references); the review gates
+  **admission**. Harness re-pinned (`build/host-jtag-preparation/EW_HARNESS_REPIN_20261112.md`)
+  and now returns `PASS_CHECK_PENDING_ADMISSION` with **one** blocker:
+  `Missing board reviewer`.
+- **UNIFIED IMAGE SKELETON EXISTS — the final-goal deliverable now has a top.**
+  `fpga/ypcb_unified_top.sv` (1277 lines, sha `7ee95ffd…07042d`): all 8 pages on
+  one AXI4-Lite slave behind the USER2 mailbox. Lint `rc=0` with **zero** warnings
+  originating in the file; elaborate `rc=0`; decode probes 24/24 PASS; 8-bit
+  `PAGE_MASK` with 8 `$fatal` self-checks proven by 3 negative tests + 1 legal
+  control. Address map resolves the A/B collision by moving the pooling band to
+  `0x0004_0000`. Arbiter is **4 masters** (host>conv>gemm>pool_band) because
+  EW/ew-int genuinely have no low-window memory port. Renderer 8-bit support added
+  (`--profile unified check` → `VERIFIED_RENDER_ONLY`, first time ever).
+  **NOT synthesised/placed/timed/emitted; no hardware.** Report +
+  per-family can/cannot-execute table:
+  `build/unified-image/UNIFIED_TOP_REPORT_20261112.md` §7.
+- **Two unified-image blockers, both OUTSIDE the top (confirmed by me):**
+  (a) **pooling is register-inaccessible** — `rk_ppu_pool_band_axi.sv:237`
+  forwards the absolute address into pages decoding page-relative offsets
+  (`rk_ppu_pool_corpus_axi.sv:595/609`), so band job control never matches; a
+  perfect top cannot fix it (`build/unified-image/POOL_BAND_ADDRESS_DEFECT_20261112.md`).
+  (b) **EW-FP16/FDIV cannot execute** — the EW endpoint's memory path is AXI4
+  `m_axi_*` with no adapter to the aperture `engine_*` port and `rk_ew_axi`
+  exports no `busy`. So the unified image can currently be trusted only for
+  **conv, GEMM and ew-int**.
+- **openXC7 must not be resurrected.** `docs/OPENXC7.md` line 3 retires it as of
+  2026-10-23 (*"do not restart openXC7 compilation, packing, placement or
+  routing"*). A nextpnr-xilinx rebuild was attempted this session (and actually
+  built successfully at the pinned revision) before the user redirected to
+  Vivado; it was stopped. Record:
+  `build/openxc7/OPENXC7_RETIRED_STOP_20261112.md`. **Vivado is the only
+  build/signoff path.**
+- **The board harness admits it.** `tools/host/run_jtag_dual_hardware.py --check`
+  now returns `PASS YPCB_JTAG_DUAL_HARDWARE ... pages=6 modes=[0..6]
+  hardware_accessed=false`. The read-only preflight dropped from **three blockers
+  to one**: `no DLC10 cable on USB`. The "nothing to load" blocker is gone.
+- **DLC10 cable prerequisites are now reconstructed on this host** (they were
+  entirely missing): the XPСU boot/overlay hexes, `a3load.hex` and a rebuilt
+  `openFPGALoader` debug binary, all hash-pinned and verified, zero fabricated
+  bytes. The preflight's `dlc10_prerequisites` blocker **cleared**. Remaining:
+  the physical cable and a loadable image.
 
 ## Toolchain
 
-| Tool | Version |
-|---|---|
-| Icarus Verilog | 13.0 (stable) `v13_0` |
-| Verilator | 5.048 2026-04-26 |
-| Python | 3.14.5 |
-| Vivado | 2026.1 (build 6511674) |
+| Tool | Old host | **This host** |
+|---|---|---|
+| Icarus Verilog | 13.0 (stable) `v13_0` | **14.0 (devel)** — installed root-free from YosysHQ oss-cad-suite `2026-11-11`, suite resolved beside the self-locating env helper rather than via a hardcoded path; it was **absent** here before |
+| Verilator | 5.048 2026-04-26 | **5.055 devel `v5.054-205-gf536f24e7`** — **REQUIRED, not optional.** The host's 5.020 hard-fails the repo's own gate (`%Error: Unknown error code: 'PROCASSINIT'` when `tests/host/vendor.vlt` is passed positionally, as `tools/host/qualification.py:134` does); 5.055 accepts it. **Do not downgrade to 5.020.** See `build/verif/VERILATOR_VERSION_AND_PATH_POLICY_20261112.md` |
+| Python | 3.14.5 | **3.12.3** |
+| Vivado | 2026.1 (build 6511674) | **2026.1 (build 6511674)** — same |
+
+**A PASS receipt is bound to the tool that produced it.** Never copy an old-host
+receipt forward as evidence for a re-run: the simulator versions differ.
+
+The oss-cad-suite env helper is now **self-locating** (it derives the suite root
+from its own directory; `RK_OSS_CAD_SUITE` overrides for an unusual layout), so
+no live line in it hardcodes `/home/a`. It **prepends** its `bin` (so the
+suite's Verilator 5.055 and Icarus 14.0 win over the host's too-old 5.020 /
+absent iverilog), then **re-prepends the system python3 directory** so the
+suite's python3.11 cannot shadow python3 3.12.3. `VERILATOR_ROOT` is deliberately
+not exported. Verified after `source`: `verilator`→suite 5.055,
+`iverilog`→suite 14.0, `python3`→`/usr/bin` 3.12.3; also verified under `env -i`
+(clean environment), from a foreign cwd, and by relocating a copy of the helper.
+
+**Verilator 5.055 is REQUIRED on this host, not merely convenient.** Measured
+A/B on the exact repo directive that gates the EW qualification leg — passing
+`tests/host/vendor.vlt` positionally, exactly as
+`tools/host/qualification.py:134` does:
+
+```
+5.055: accepts tests/host/vendor.vlt
+5.020: %Error: tests/host/vendor.vlt:6:1: Unknown error code: 'PROCASSINIT'
+```
+
+`vendor.vlt` deliberately suppresses `PROCASSINIT` for the pinned Apache-2.0
+mailbox, so 5.020 **fails that leg**. No test pins a specific Verilator version
+(checked: none do), so 5.055 is safe. It is a `devel` build, so exact-5.048
+reproduction is unavailable here.
+
+**No absolute tool paths exist in `tools/`, `tests/`, `rtl/`, `fpga/` or the
+`Makefile`** — every runner resolves its simulator via `shutil.which()`/`$PATH`
+and the repo root via `Path(__file__).resolve().parents[2]`, so switching the
+PATH order is a supported operation and each receipt self-documents the version
+it used. Absolute paths you may still see in a `grep` are **`__pycache__/*.pyc`
+bytecode** (gitignored/generated) or prose in docs, never live code.
+
+**Separately, `make conv-board-lint` is pre-existing broken** with `Cannot find
+file containing module: 'rk_frame_stage'`: the target's source list omits
+`rtl/cmac/rk_frame_stage.sv` although `rk_conv_simple_core.sv:172` instantiates
+it. Both files are from the same commit (`cdef9f9f`) and the `Makefile` never
+listed it. Adding that one file makes the target lint clean under 5.055. A
+**Makefile** defect, not a toolchain one.
+
+`build/verif/host_guard/safe_run.sh` and the whole `host_guard` tree are **not
+present** on this host (not tracked in git). They were a property of the old
+laptop's degraded cooling. Tctl here stayed 66–79 °C through full builds; two
+Vivado runs must still not overlap (memory), but simulators beside one Vivado
+are fine.
 
 Part: `xc7k480tffg1156-2`. Clock: 20 ns (50 MHz). Device: 298,600 LUTs,
 597,200 registers, 955 RAMB tiles.
@@ -549,4 +1051,5 @@ which kept a stale 97 C median after a kill and killed new jobs at 58 C.
   `*hw/unittest/*`) - I just never set `BENCH_HOLD_FOREIGN=1`. No checkpoint was
   produced; nothing else is lost, and `LUTLP` stayed **0** all through
   synthesis, confirming the combinational-loop fix holds. Record:
-  `build/merged-image/IMAGE_B_ABORT_FOREIGN_HOLD_20261112.md`.
+  *(old-host abort receipt, not present in this clone — superseded by the
+  clean build on this host: `build/merged-image/IMAGE_B_BUILD_CLOSEOUT_20261112.md`).*

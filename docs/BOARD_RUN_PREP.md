@@ -1,8 +1,52 @@
 # Board run preparation — `ypcb_jtag_dual_top` on Inspur YPCB-00338-1P1
 
+> ## HOST TRANSFER NOTICE (2026-11-12) — read before following any command here
+>
+> This procedure was **written on the former host (`fedora`)** and still contains
+> **24 `/home/fedora/...` paths** that do not exist on the replacement host
+> (`a-X570-UD`). They were deliberately **not** rewritten in this audited
+> document, because the receipt hashes and quoted evidence below were produced
+> against the old machine; silently editing an audit record would be worse than
+> labelling it.
+>
+> Translate them for this host:
+>
+> | old path fragment | this host |
+> |---|---|
+> | `/home/fedora/rknpu-fpga` | `/home/a/rknpu-fpga` |
+> | `/home/fedora/vivado/2026.1/Vivado/bin` | `/home/a/AMD/2026.1/Vivado/bin` |
+> | `/home/fedora/ypcb/build/hardware-locks/ypcb-jtag.lock` | `/home/a/ypcb/build/hardware-locks/ypcb-jtag.lock` |
+>
+> **Image identity has also moved.** This document names the old six-page
+> bitstream `81eef4cd…4d39` and the old EW image `b373ee70…f59a`; neither exists
+> on this host. The current, gate-clean, emitted images are:
+>
+> | image | current bitstream SHA-256 | loadable by a board harness? |
+> |---|---|---|
+> | six-page `ypcb_jtag_dual_top` | `017df2ea95c3fc64190401ff190b5b00faae983c563145215f9c5834778ba752` | **YES** (`--check` PASS, modes 0–6) |
+> | EW `ypcb_jtag_ew_top` | `2af6a8a5c3813ed472376e990d290aaac7ee59b89b40f025ff4a80b670999fc3` | **yes**, `PASS_CHECK_PENDING_ADMISSION`, 1 blocker: `Missing board reviewer` |
+> | Image A / merged, Image B, pooling-corpus | see `docs/PROGRESS_TABLE.md` §B0 | **no** — different image family, no harness |
+>
+> **Bind images by SHA-256, never by path or byte size** — the merged images
+> differ by ±1 byte. See `handoff.md` §16.4 and
+> `build/hw-prep/BOARD_RUN_ADMISSION_FINDING_20261112.md`.
+>
+> Also outstanding on this host: the **JTAG-chain question is unresolved**. This
+> document states there is an Inspur CPLD (`0x10931093`) before the FPGA, but
+> `~/ypcb/DLC10_OPENFPGALOADER_DEBUG.md:223` records that a live scan of this
+> card found **only one device** (`0x23751093`), while the audited bridge asserts
+> exactly one device and `~/ypcb/dlc10-init.sh:11` still passes
+> `--misc-device 0x10931093`. Those cannot all be right — settle it on the card
+> before cabling up.
+>
+> **The operational runbook with corrected paths is
+> `docs/BOARD_SESSION_RUNBOOK.md`**, which has already been translated to this
+> host. Prefer it for execution; use this file for the audited procedure,
+> evidence and rationale.
+
 Status: **preparation-only procedure + offline-validated harness. No board
 access, no programming, no lease acquisition happened while writing this.**
-The DLC10 cable is **not attached** to this machine at preparation time; every
+The DLC10 cable is **not attached** to either machine at the time of writing; every
 blocker and every user-only decision is listed here rather than assumed.
 
 - Board: Inspur YPCB-00338-1P1, `xc7k480tffg1156-2`, 50 MHz `SYS_CLK` (AA28),

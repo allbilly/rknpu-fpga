@@ -1,62 +1,250 @@
 # Handoff — running the RK3588 examples on the K8 FPGA
 
-Last updated: **2026-11-12 00:25 HKT**
-Audience: the next coding agent picking up the work, on a better-cooled machine.
+Last updated: **2026-11-12 03:10 HKT**
+Audience: the next coding agent picking up the work, on the replacement host.
 
-> **Read §16 first if you only read one section.** It is the current state, the
-> exact next action, and the five mistakes already made (so you don't repeat them).
+> **Read §0.1 and then §16 if you only read two sections.** §0.1 is the
+> architecture correction — it changes what "done" means. §16 is the current
+> state, the exact next action, and the mistakes already made.
 > §4-§13 remain the standing design map, commands, traps and evidence index.
+
+## 0.1 ARCHITECTURE — read this before planning anything
+
+**The target is ONE merged image that acts like real RKNPU hardware.** The split
+images are an *iteration tactic*, not the deliverable.
+
+* A real RK3588 NPU takes a task descriptor and executes whatever operation it
+  names. It does not require you to relabel hardware between jobs. Our target
+  image must behave the same way: **one** bitstream, one command processor,
+  several sub-cores (conv, pooling, GEMM, EW/FP16, ew-int, FDIV), selected by
+  the command stream.
+* The separate images (A / B / six-page / pooling-corpus / EW) exist **only**
+  because full synthesis+implementation of everything at once is slow (~2 h per
+  build) and hostile to iteration and bug-fixing. They let a feature be developed
+  and debugged against a small, fast build. **They are scaffolding.**
+* Therefore *"one image per family"*, and *"a documented matrix of which image
+  runs which family"*, are **intermediate states, not end states.** Do not
+  present them as the shipping answer. See
+  `build/board-prep/ARCHITECTURE_CORRECTION_UNIFIED_IMAGE_20261112.md`.
+* **Do not spend effort making the split-image SET more complete in itself.**
+  That is the single easiest way to waste a session: adding another per-family
+  image, another per-family harness, or a tidier coverage matrix does not move
+  the goal. Ask instead: *"does this move the UNIFIED image forward?"* The split
+  images exist to **de-risk engines quickly**, and once an engine is proven in a
+  small image its remaining work belongs to the unified image.
+* The user's own words, recorded: *"we shd hv a merged image that acts like real
+  rknpu hardware / but we hv separate images and incremental features just for
+  ease and clear progress of development, because PnR all the features at once
+  is slow and infeasible for iteration and bug fixes / **final goal is still a
+  big merged image**."*
+
+The unified image is **resource-feasible on this device**, measured:
+
+| image | implemented LUTs | % of 298,600 |
+|---|---:|---:|
+| A (runtime conv + CMAC GEMM, post-fix) | 172,795 | 57.87 % |
+| B (pooling corpus + EW + ew-int) | 62,536 | 20.9 % |
+| **A + B as one image (est.)** | **≈235,331** | **≈78.8 %** |
+
+and the six-page image already proves 77.5 % LUT utilisation closes at 50 MHz
+with **+3.952 ns** slack. What is *not* yet solved, and must be measured rather
+than assumed: slice/control-set packing pressure (the six-page build used
+94.35 % of *slices*), the conflicting low-window address maps, the **7-bit
+`PAGE_MASK`** contract (a unified image needs ≥8 bits), and the missing
+**op dispatcher** in front of the conv-only runtime decoder.
 
 ## 0. State in one paragraph
 
-The project has split into two images. **Image A** (runtime conv engine + real
-GEMM page + USER2 transport) is **built, timing-clean, and its bitstream is
-emitted and committed** — the first gate-clean candidate for a volatile load.
-**Image B** (pooling corpus + EW FP16/FDIV + ew-int) has **all six pages real and
-DRC clean**, and a real timing defect was found and fixed in a frozen pooling
-leaf under a documented freeze exception, but **Image B has not yet completed a
-clean build**: its last attempt was killed by the thermal guard because it was
-launched without `BENCH_HOLD_FOREIGN=1` while ungoverned foreign work saturated
-the host. **Nothing has ever been programmed or observed on a board**; every
-receipt says `hardware_accessed=false`, and the hardware session is blocked only
-on the DLC10 cable being attached plus explicit authorisation. The host that
-produced all of this is thermal-throttled and is being replaced, which is why
-this file now leads with a §16 that a fresh session can act on directly.
+The replacement host now has **five gate-clean, emitted bitstreams**, none ever
+programmed. The important news of the session is that the previously-blocking
+Image B timing defect (−92.008 ns in a frozen FP16 global-average pooling leaf)
+is closed by freeze exception #1: Image B now passes `sys_clk` at **WNS
++2.628 ns / WHS +0.055 ns, 0 failing endpoints**, DRC-clean with **0
+combinational loops**, and its bitstream is emitted. The thermal-guard abort that
+killed the previous attempt was a host-cooling problem that **does not exist on
+this machine**.
+
+| Image | What it is | WNS / WHS | LUTs | SHA-256 |
+|---|---|---|---:|---|
+| A `ypcb_merged_top` | **runtime-decode conv + CMAC GEMM**, post-hang-fix | +1.466 / +0.044 | 172,795 | `428cfd79…fef834` |
+| EW `ypcb_jtag_ew_top` | backend EW/FP16 ALU + FDIV endpoint | +0.670 / +0.053 | 6,157 | `2af6a8a5…999fc3` |
+| B `ypcb_image_b_top` | pooling corpus + EW + ew-int | +2.628 / +0.055 | 62,536 | `0d1cab92…2eecd5` |
+| six-page `ypcb_jtag_dual_top` | conv p0/pool/GEMM/FP32/k5/C16 | +3.952 / +0.054 | 231,316 | `017df2ea…78ba752` |
+| pooling-corpus `ypcb_ppu_corpus_jtag_top` | 19-page pooling corpus | +2.650 / +0.025 | 57,486 | `bfc57195…4e8cdcf` |
+
+Image A has **three** valid receipts now and they are not interchangeable:
+`5b03e738…` (old host, pre-fix RTL, tracked in git), `42c25a0d…` (this host,
+pre-fix RTL), and **`428cfd79…` (this host, POST-fix RTL — the current one)**.
+The current build is the only Image A bitstream whose source contains the
+runtime-conv `STREAM` hang fix. The first two disagree with the current tree in
+exactly that one page file. Timing/area moved only slightly (+1.525 → +1.466 ns,
+172,923 → 172,795 LUTs), which is consistent with a one-line control-logic
+change.
+
+**The runtime-decode conv engine is only partly proven**, and it had a real
+defect worth reading about: it **silently hung** on the 52-word conv-simple
+command family (`STATUS active=1 valid=0 err=0` forever — accepted the job,
+produced no result, and never faulted, so the fail-closed path never fired).
+Root cause: the page left its `STREAM` state on the `cmd_last` framing marker
+(index 50) instead of after the last captured word (index 51), under-sending the
+family by its trailing zero padding word and starving the decoder. **Fixed in
+RTL** (one line) and proven: all 52 words now fire with `recv=0`, and the vendor
+case still replays with its **written region** byte-exact and nothing written
+beyond it (`atoms=49 out_c=4 written=392 mismatches=0`, canary clean) — note this
+is *not* full-BO equality, see the evidence-scope note below.
+See `build/merged-image/RUNTIME_CONV_HANG_FIX_20261112.md`. A **second,
+independent** defect remains: `conv_1x1_c1_oc6_h4w4` faults `check_code=2` on
+NHWC single-channel. Analysis (in the same file, plus a donor-level confirmation
+from the runtime-conv teammate) shows NHWC C1 is **real device behaviour that
+must be supported**: `conv_gemm.py:248-254` maps `in_c==1` to pack 2,
+`should_use_nhwc_pack(1,2)` is true, and the captured `CNA_CONV_CON1` is exactly
+the NHWC encoding `0x6000_8120`. The team's earlier idea of using an *aligned*
+`pack_c2=4` was **disproved**: the device BO is genuinely 2 bytes/pixel, so an
+aligned walk would mis-stride it 4×. Correct fix is true `pack_c2 = ic = 1`.
+
+**All three runtime-conv defects are now RESOLVED and `conv_1x1_c1_oc6_h4w4`
+PASSES.** Verified independently: `atoms=16 out_c=6 written=128 mismatches=0`,
+with the vendor no-regression case still `atoms=49 out_c=4 written=392
+mismatches=0`. Decoder final SHA
+`c9245c9f6c1d5edb6dbae29cf13f61e2fe05163f15a76c552820ff7b6214596c`.
+The third one (`CNA_CVT_CON0`, `0x0b` vs `0x01`) turned out to be
+**donor-template-dependent and NOT derivable from stream geometry** — Across 19 fixtures carrying that word: a `d_nhwc` test matches 13/19,
+the current `d_spatial` test 10/19, their union 11/19 — **none is correct**, and
+a 1×1-NHWC case appears with *both* values. resolved by keying it on the **identified donor template** via the weight-BO size
+words (`d_oc_major ? nhwc-rule : spatial-rule`), which scores **7/7** on the
+modelled 52-word streams where both pure geometry rules score 5/7. This is a
+derived stricter equality gate, **not** an `{0x01,0x0b}` accept-set. **I published
+a wrong "6/6 ⇒ use d_nhwc" claim mid-session and retracted it**; the retraction
+and the resolution are both in
+`build/merged-image/RUNTIME_CONV_CVT0_DEFECT_20261112.md`.
+
+**The 15-case sweep has now been RUN AND VERIFIED: 13 PASS / 2 explicit `code 2`
+refusals / 0 numerical failures.** Receipt:
+`build/merged-image/sweep-FINAL-20261111T214258Z/report.json`; summary
+`build/merged-image/SWEEP_FINAL_RESULT_20261112.md`.
+Both refusals are the same feature gap — the register stream encodes no
+weight-layout/family selector, so taps>1 `_pack_default` streams cannot be
+walked:
+
+| case | refuses at |
+|---|---|
+| `conv_legacy_3x3_c4_oc4_h9w9` | weight-BO size gate (`ws0=576` vs chunked-derived 2304) |
+| `conv_grouped_3x3_c4_oc4_g2_h5w5` | `cvt0` gate (template unidentifiable at taps>1) |
+
+Neither was widened to pass, and this is **contract behaviour, not a defect** —
+the repository's own golden model (`tests/conv/runtime/conv_runtime_model.py`)
+independently refuses the same two with its own strings, so RTL and model agree.
+
+> **Bench-comparator warning (read before citing any Image-A case receipt).**
+> The bench's oracle selection was broken three separate ways this session, each
+> producing walls of *false* RTL failures on correct output (291 / 390 / 8
+> mismatches). It is now evidence-selected: FP32 output ⇒ float32 vs the
+> documented 1e-3 bound; `len(expected.bin) > written` ⇒ physical-BO flat;
+> otherwise ⇒ logical NCHW transposed. Details and the exact traps:
+> `build/merged-image/COMPARATOR_FAMILY_ORDERING_FIX_20261112.md`. **Any older
+> Image-A case receipt may be a comparator artefact, not an RTL result.** The repository's *own golden model*
+(`tests/conv/runtime/conv_runtime_model.py`) independently refuses the same 3
+cases, for the same reasons. Two of those refusals are irreducible here: the
+taps>1 weight-layout profiles need a weight-layout selector (mode 3) + front
+walk, which is a **feature**, not a test fix. Do not report 15/15 and do not
+report these as regressions. See
+`build/merged-image/CONV_REFUSAL_CONTRACT_AGREEMENT_20261112.md`.
+
+**Five bitstreams** now exist on this host, all gate-clean, none ever programmed.
+
+**An evidence-scope correction (from the conv-fp16 audit):** the Image-A case
+bench's receipts used to say *"complete output BO byte-exact"*. That was an
+overstatement — `compare_runtime_output()` compares `atoms*out_lanes` halfwords
+(the **written region**) plus a canary that nothing beyond it was written. For
+one case that is **392 of 2048 halfwords**. The honest claim is *"written region
+byte-exact, no writes beyond it"*, and the tool's note plus a new
+`comparison_scope` field now say exactly that. **Do not cite "complete BO"
+equality for this bench**; use *"written region + beyond-region canary"*.
+
+**conv-fp16 coverage is now measured, not assumed:** 8 of the 9 READY cases are
+servable by Image A's runtime engine and **replay-PASS byte-exact**; the 9th
+(`conv_1x1_valid_c8_h5_w5_oc8`) is **functionally correct in a derived probe**
+(`atoms=25 out_c=8 written=200 mismatches=0`) but has **no plan-format fixture**,
+so the plan and bench tool legitimately cannot reach it. Cite that as
+"8/9 plan PASS + 1/9 derived probe", **never** as "9/9". Write-up:
+`build/merged-image/CONV_FP16_COVERAGE_20261112.md`.
+
+**The EW image is also now built and emitted** (5th bitstream) and its harness
+admits it with **exactly one blocker left: `Missing board reviewer`** — a
+human-only admission gate, not an emission gate.
+
+The EW image is the newest: `2af6a8a5c3813ed472376e990d290aaac7ee59b89b40f025ff4a80b670999fc3`
+(18,735,213 B, `USR_ACCESS 0xec9ecd41`), WNS +0.670 / WHS +0.053 ns, 0 of 23,204
+failing, 10,829/10,829 routed, 6,157 LUTs / 256 BRAM, DRC warnings only.
+Its **source fingerprint `ec9ecd4105b8…4d88` is byte-identical to the old host's**
+EW package, so only the P&R bytes and the SHA differ. Emission is *not* gated by
+the board review — `fpga/host/emit.tcl.in` has zero references to
+`board-review`/`reviewer`/admission; the review gates **admission (board load)**.
+I got that backwards at first and corrected it after a teammate challenged it; see
+`build/host-jtag-preparation/EW_IMAGE_BUILD_20261112.md` (the teammate's full
+build + emission receipt) and `build/host-jtag-preparation/EW_HARNESS_REPIN_20261112.md`
+(the Lead-owned harness re-pin).
+
+**Nothing has ever been programmed or observed on a board**; every receipt says
+`hardware_accessed=false`. The board harness *does* now admit the six-page image
+(`PASS YPCB_JTAG_DUAL_HARDWARE … pages=6 modes=[0..6]`), and the read-only
+preflight is down to **one blocker: `no DLC10 cable on USB`**. But **the harness
+admits only the six-page image** — Images A/B are a different family with zero
+page-name overlap, so they cannot be loaded by the tooling we have. That gap
+matters less than it sounds, because per §0.1 the real answer is the *unified*
+image, which will need its own harness anyway.
 
 ## 1. Read first
 
-1. `AGENTS.md` — the binding rules for this repository.
-2. `README.md`, `docs/INTERFACE.md`, `docs/REVIEW_AND_PLAN.md`.
-3. `progress.md` — the one-screen measured status.
-4. `docs/PROGRESS_TABLE.md` — the long-form status and remaining-work list.
-5. `docs/CONV_PAGE_SCALING.md` — why the six-page build exists and why it
-   currently fails timing.
-6. `docs/CONV_FP32_PAGE.md`, `docs/GEMM_FP32_AXI_PAGE.md`,
+1. **§0.1 of this file** — the architecture correction. Nothing else makes sense
+   without it: the split images are scaffolding, the unified image is the target.
+2. `AGENTS.md` — the binding rules for this repository.
+3. `build/board-prep/ARCHITECTURE_CORRECTION_UNIFIED_IMAGE_20261112.md` — the
+   measured feasibility case for the unified image, and the four concrete
+   obstacles (address-map collision, 7-bit `PAGE_MASK`, missing op dispatcher,
+   slice packing).
+4. `README.md`, `docs/INTERFACE.md`, `docs/REVIEW_AND_PLAN.md`.
+5. `progress.md` — the one-screen measured status.
+6. `docs/PROGRESS_TABLE.md` — the long-form status and remaining-work list.
+7. `docs/CONV_RUNTIME_ENGINE.md` — the runtime-decoded conv engine, its staged
+   integration plan (which always intended a unified image), and its known
+   limits/risks.
+8. `docs/CONV_PAGE_SCALING.md` — why the six-page build exists and the measured
+   evidence that adding pages by replication does not close. This is the core
+   argument for the runtime engine + unified image instead of more pages.
+9. `docs/CONV_FP32_PAGE.md`, `docs/GEMM_FP32_AXI_PAGE.md`,
    `docs/CONV_SIMPLE_FIXTURES.md`, `docs/CONV_GEMM_VENDOR_FIXTURES.md`.
 
 ## 2. Definition of done
 
-The user's objective is "all `~/rk3588/examples` run on the FPGA". That means:
+The user's objective is "all `~/rk3588/examples` run on the FPGA", with the
+architecture §0.1 requires: **one merged image that acts like real RKNPU
+hardware.** Concretely, done means:
 
-1. every captured example has a supported command stream and a page/leaf that
-   reproduces its captured output within the family's stated bound;
-2. one bitstream carries every page needed for the corpus, closes timing/DRC
-   without weakening a gate, and is emitted with a recorded SHA-256;
-3. that bitstream is programmed onto an **audited** board;
-4. each example is submitted from the host, the output read back, and compared
-   against the capture **on hardware**.
+1. **One bitstream** carries every engine the corpus needs — runtime conv, CMAC
+   GEMM, pooling corpus, EW FP16/FDIV, ew-int — behind a **command processor**
+   that dispatches on the task stream. Not five images; not a per-family matrix.
+2. That bitstream closes timing/DRC/route **without weakening any gate** on the
+   full design at once, and is emitted with a recorded SHA-256 and `USR_ACCESS`.
+3. Every captured example's command stream is **supported** by that image and
+   reproduces its captured output within the family's stated bound — measured by
+   replaying the whole corpus against the unified image, not by declaring
+   coverage.
+4. That bitstream is programmed onto an **audited** board (explicit
+   authorization, volatile load only, never flash), and each family is submitted
+   from the host, read back, and compared against the capture **on hardware**.
 
-Only part of (1) is true today: all four conv-simple profiles, all four GEMM
-shapes and all 20 pooling fixtures have executing leaves/pages, but the
-conv-fp16 family still has captures without an image page and three vendor-BY_K
-cases have no RTL. The six capture disagreements that used to be listed as
-"rejected" are now classified by the 2026-11-10 live-NPU pass: three were
-bundle/oracle defects (reconciled), three are stable real device behaviour the
-host oracle does not model (device wins; none is in the image — see §10). (2) is now true for the six
-pages the image carries — `build/jtag-dual-image/20261109T160627Z` closes
-timing/DRC without weakening a gate and records a bitstream SHA-256. (3) and
-(4) have never happened: no board has been programmed, and no example has been
-submitted from a host to real silicon in this project.
+Where we actually are on each:
+
+| # | State |
+|---|---|
+| 1 | **NOT met.** The engines all exist and each is proven in isolation, but the unified image does not exist: the runtime decoder is conv-only (tags `T_DPU`/`T_CNA`/`T_RDMA`), the low-window address maps of A and B collide, `PAGE_MASK` is only 7 bits, and there is no op dispatcher. |
+| 2 | **Met for the split images only.** **Five** bitstreams are emitted on this host, each gate-clean; the six-page image (77.5 % LUTs) proves the device closes 50 MHz at high utilisation, which is the relevant feasibility fact for the unified design. |
+| 3 | **Partly met, per engine.** pooling 19/19 dual-sim; conv-simple and vendor conv replay through the runtime page; GEMM 4 shapes; EW 54 + FDIV 8 + ew-int 15 have page-level replays *in the split images*. conv-fp16 has coverage gaps, and three vendor-BY_K cases have no RTL at all. |
+| 4 | **Never happened.** No board has been programmed in this project; every receipt says `hardware_accessed=false`. The DLC10 cable is not attached and no volatile-load authorization has been given. |
+
+The historical "two-image split" framing in this file's body (§§14-15) is a
+**development tactic**, superseded as a target by §0.1. Read it as history.
 
 ## 3. Non-negotiable rules
 
@@ -437,8 +625,9 @@ These are capture/contract questions and should not be "fixed" by guessing:
 
 ## 11. What only the user can decide or provide
 
-Do not guess any of these. No new RTL decision is pending: the five-page and
-clock-change options are moot because all six pages closed at 50 MHz.
+Do not guess any of these. Two of them are **hard blockers** (the cable and the
+volatile-load authorization); the rest are confirmations that must come from
+someone looking at the card.
 
 1. **Authorization to program** the card with a **volatile** JTAG load, and the
    session's **audited board identity**. No DLC10 cable is attached to this
@@ -450,32 +639,53 @@ clock-change options are moot because all six pages closed at 50 MHz.
    unverified; the six-page images were built with 0.
 3. Confirmation of the **configuration bank**: `CONFIG_VOLTAGE 1.8` /
    `CFGBVS GND` is donor-derived from OpenTPU plus a prior-image `CFGBVS_PIN=0`
-   read, not a strap measurement on this card.
+   read, not a strap measurement on this card. Note the vendor pin file
+   (`~openTPU/.../vendor_ypcb003381p1.xdc`) does **not** mention the pair at all,
+   so this stays donor-derived — see
+   `build/verif/BOARD_ELECTRICAL_SOURCE_CONFIRMATION_20261112.md`.
+3b. **A JTAG-chain decision.** `~/ypcb/DLC10_OPENFPGALOADER_DEBUG.md:223` records
+   that the live scan found **one** device (`0x23751093`), contradicting the
+   Inspur-CPLD-before-FPGA claim that `~/ypcb/dlc10-init.sh:11` still encodes as
+   `--misc-device 0x10931093,8,inspur_cpld`. The audited bridge asserts exactly
+   one device. Verify the scan on the card and reconcile the two before a
+   session. `JTAG_CHAIN=2` itself is unrelated to this (it selects the USER2
+   instruction, not a chain position).
 4. Whether a **cold boot from flash** is ever wanted. Flash remains
    unauthorized; only volatile JTAG loads are prepared.
 5. Practical session details: who attaches the cable and when, and the shared
-   board lease window (`/home/fedora/ypcb/build/hardware-locks/ypcb-jtag.lock`).
+   board lease window. **On this host the lease lives at
+   `/home/a/ypcb/build/hardware-locks/ypcb-jtag.lock`** (the directory was
+   recreated this session; the old `/home/fedora/...` path in earlier text is
+   stale — see `build/hw-prep/LEASE_PATH_REPAIR_20261112.md`).
+6. **A human board reviewer** for the EW image — five attested checks with
+   evidence each (`target_identity`, `clock_input`, `led_pins_and_polarity`,
+   `reset_contract`, `configuration_bank`). This gates *admission* (board load),
+   **not** emission: the EW bitstream already exists and is gate-clean. No agent
+   may fill this in; doing so would fabricate physical observations.
 
 ## 12. Suggested work order
 
-**Current order (2026-11-12) — start with §16.4.**
+**Current order (2026-11-12 replacement host) — start with §16.4.**
 
-1. **Rebuild Image B** with `BENCH_HOLD_FOREIGN=1` and verify the *Design Timing
-   Summary* (not the first `Setup :` line). If it closes, emit; if not, pipeline
-   the remaining pooling leaves and record which ones failed.
-2. **Run the Image-B replay suite** (`--mode full`, needs a heavy window) and the
-   merged offline suite, and cite only source-matched PASS receipts.
-3. **Ask the user for the hardware session** (DLC10 cable attached + explicit
-   authorisation for one volatile load + audited target). Image A
-   `5b03e738...` is a valid candidate now.
-4. **With authorisation, and only then:** preflight -> DLC10 init -> read-only
-   target audit -> volatile load of the exact image ->
-   `tools/host/run_jtag_dual_hardware.py --authorized`, capturing receipts.
-   **Never flash.**
-5. **Compare read-back against the frozen fixtures.** A hardware PASS binds the
-   exact image hash and that session's target identity only.
+1. **Decide how a board session gets an image the harness can load** (§16.4.1).
+   The two merged images are built and gate-clean but are *not* admitted by
+   `tools/host/run_jtag_dual_hardware.py`. The cheapest route is to build the
+   six-page `ypcb_jtag_dual` image here (§16.4.1 option 1).
+2. **Ask the user for the cable and the authorisation** — DLC10 plugged in
+   (`lsusb` → `03fd:0013`/`03fd:0008`) plus explicit authorisation for **one
+   volatile load** of a named SHA-256. Flash stays unauthorised (§16.4.2).
+3. **With authorisation, and only then:** preflight → DLC10 firmware init →
+   read-only target audit (DNA/IDCODE/INIT/DONE) → volatile load of the exact
+   bitstream → replay, capturing receipts. **Never flash.**
+4. **Close the re-verification debt on this host** (§16.8): only the merged
+   offline suite and the pooling dual-sim corpus have been reproduced here.
+   Everything else in the evidence table is historical. Re-run what the board
+   session will actually depend on, and cite only source-matched PASS receipts
+   that name this host's tool versions.
+5. **Run the Image-B merged-top replay** (`--mode full --execute`) — the one
+   functional-evidence gap for Image B's top, as opposed to its page wrappers.
 6. **Future increments** (not required for the objective): the conv corpus
-   direction is a runtime-decoded conv engine (user choice 2026-11-10; task-13,
+   direction is a runtime-decoded conv engine (user choice 2026-10-10; task-13,
    `docs/CONV_RUNTIME_ENGINE.md`) that decodes geometry from the per-task command
    stream; staged work is under `rtl/cmac/experimental/runtime/`. The archived
    option-B shared-array work (`build/timing-lab-share/`) stays as a fallback.
@@ -483,10 +693,10 @@ clock-change options are moot because all six pages closed at 50 MHz.
 7. Keep `progress.md` and this handoff in sync; superseded receipts stay as
    history, never as evidence for changed RTL.
 
-Historical note: the older version of this section led with "finish the frozen-tree
-replay matrix" against the six-page image and `81eef4cd...`. That image is now one
-of several candidates; the replay matrix work is largely done and is recorded in
-§7 and §13.
+Historical note: the older version of this section led with "rebuild Image B".
+That is **done** (§16.3). The version before it led with "finish the frozen-tree
+replay matrix" against the six-page image and `81eef4cd...`; that image is not
+even present on this host (§16.5).
 
 ## 13. Evidence index
 
@@ -528,6 +738,15 @@ of several candidates; the replay matrix work is largely done and is recorded in
 
 ## 14. Phase log (chronological; superseded by §16 for current state)
 
+> **Receipt paths in this log are OLD-HOST and mostly ABSENT from this clone.**
+> `build/` is git-ignored except for the frozen capture corpus and the Image-A
+> deliverable, so receipts written on the old machine (`build/verif/S1_ATTACH_SUMMARY.md`,
+> `…/S2_…`, `…/S3_…`, `…/S4_…`, `build/merged-image/IMAGE_B_TIMING_FAILURE_20261111.md`,
+> `build/verif/freeze-exceptions/…`, `build/merged-image/IMAGE_B_ABORT_FOREIGN_HOLD_20261112.md`)
+> **do not exist here.** They are cited as history for the *decisions* they record;
+> do not go looking for the files and do not cite them as openable evidence. What
+> *is* on disk and current is listed in §13 and §16.
+
 These are the dated snapshots that produced §16. Keep them for history and for
 the receipt names they cite; **do not treat any of them as current state.**
 
@@ -557,70 +776,232 @@ the receipt names they cite; **do not treat any of them as current state.**
   isolated; freeze exception #1 filed. Receipt
   `build/merged-image/IMAGE_B_TIMING_FAILURE_20261111.md`.
 - 2026-11-12: **Image B leaf fix landed** (400,012-value equivalence, 19/19
-  dual-sim) and the rebuild was **aborted by the thermal guard** because it was
-  launched without `BENCH_HOLD_FOREIGN=1`. Receipt
-  `build/merged-image/IMAGE_B_ABORT_FOREIGN_HOLD_20261112.md`.
+  dual-sim) and the rebuild was **aborted by the thermal guard** on the old host
+  because it was launched without `BENCH_HOLD_FOREIGN=1`. *(That abort receipt,
+  `IMAGE_B_ABORT_FOREIGN_HOLD_20261112.md`, lived under untracked `build/` on the
+  old machine and is **not present in this clone** — see the next line, which
+  supersedes it.)*
+- 2026-11-12 (**this host**): Image B **built and emitted PASS** — the abort is
+  history. See `build/merged-image/IMAGE_B_BUILD_CLOSEOUT_20261112.md`.
+- 2026-11-12 (**this host**) — **THE UNIFIED IMAGE BUILT.** The FINAL-GOAL top
+  `ypcb_unified_top` (all eight pages, 8-bit PAGE_MASK, one 4-master arbiter)
+  went through the full Vivado flow and passed every gate: `sys_clk` **WNS
+  +1.405 / WHS +0.018 ns**, 0 of 227,141 failing, **233,481 LUTs (78.19 %)**,
+  66,454 slices (89.02 %), **309,699/309,699 nets routed, 0 DRC errors**, bitstream
+  emitted (18,735,213 B, sha256 `3813d25184b809…6363f5`, `USR_ACCESS 0xe3df52d8`),
+  never programmed. The pre-build estimate was ≈235,331 LUTs (78.8 %) — confirmed
+  within 1,850 LUTs. Receipt: `build/unified-image/UNIFIED_IMAGE_BUILD_RESULT_20261112.md`.
+- 2026-11-12 (**this host**) — **the unified image got its FIRST functional
+  evidence.** It had a bitstream and nothing else before this. New top-level bench
+  `tests/tb_ypcb_unified_top.sv` + `tests/merged/test_unified_scaffold_bench.py`
+  drives real USER2 mailbox frames through the reviewed bridge into the unified
+  decode. **All seven deliberate SLVERR holes PASS** (including Image B's OLD band
+  range `0x0002_0000`, which must not alias the relocated pages — the single most
+  dangerous silent-failure mode of the merge). `build/unified-image/UNIFIED_TOP_BENCH_EVIDENCE_20261112.md`.
+- 2026-11-12 (**this host**) — **the bench immediately found a THIRD defect:**
+  `rk_ew_aperture` exposes a 32-bit AXI slave but its hand-rolled host path stores
+  only `hwdata_q[15:0]` per beat (`rtl/rk_ew_aperture.sv:173-175`), **silently
+  discarding every high halfword**. Its header claims it is built from the reviewed
+  `rk_axil_mem_bridge` but instantiates **zero**; the ew-int aperture does
+  (`rk_ew_int_aperture.sv:233`) and round-trips the same block correctly in the same
+  run — the control that proves it. Staging a 4096-byte EW operand would corrupt it
+  with **no fault**. `build/unified-image/EW_APERTURE_HALFWORD_DEFECT_20261112.md`.
+- 2026-11-12 (**this host**) — **the pooling blocker is FIXED and PROVEN.**
+  `rtl/ppu/rk_ppu_pool_band_axi.sv` now hands each of 19 corpus pages
+  `page_offset(a) = (a - BAND_BASE) & 0xFFF` on both the write and read paths, with
+  page *selection* still absolute. Proven six ways: pre-fix band fails all 19
+  (`slverr=205`) → post-fix band **19/19 PASS, 0 mismatches** under **both** Icarus
+  14.0 and Verilator 5.055 → corpus-top regression **19/19 in both** (no regression)
+  → unified top bench **`pages=6 checks=53`** (up from 4). A stale stub-era identity
+  constant (`0x524b5050`) in the bench was also caught and corrected to the real
+  `0x524b5001 + page`. Receipts `build/pool-band-fix/band-*/`, report
+  `build/unified-image/POOL_BAND_FIX_20261112.md`.
+- 2026-11-12 (**this host**) — **the EW AXI→engine adapter EXISTS**, additive and
+  proven: `rtl/rk_ew_axi_bridge.sv` (438 lines, sha `bd11b560…c786`), contract
+  *derived* from `rk_axi_mem` (the inverse converter) rather than guessed,
+  **29/29 checks in both simulators**, 0 lint warnings, three real bugs in its own
+  code caught by its own bench (including a **silent-truncation** bug where a
+  byte-only strobe was dropped instead of rejected). **Not integrated into any
+  built image yet**, so the EW memory path still dead-ends.
+  `build/ew-adapter/EW_AXI_BRIDGE_RESULT_20261112.md`.
 - Historical note: the pre-parameterisation construction was also leg-A 3/3 and
   leg-B 51/51, D1 area 167,858 LUTs. Superseded by the hash-bound reruns above.
 - Verification standing totals: vendor 16/16; dual modes 0-8 9/9; 270 contracts
   green; mailbox mode 0; mailbox modes 1-2 blocked-by-host-hardware.
 
-## 15. The three documents that explain Image B precisely
+## 15. The documents that explain Image B
 
-Read these before touching Image B; they contain the measured paths, the
-decision record and the abort reason:
+**On this host only ONE of them still exists.** The other two were written on the
+old machine under untracked `build/` paths and **were never carried into this
+clone** — do not look for them, and do not cite their contents as if you had read
+them here.
 
-- `build/merged-image/IMAGE_B_TIMING_FAILURE_20261111.md` — the 816-level
-  combinational path, per-domain timing tables, and the remediation scope.
-- `build/verif/freeze-exceptions/FREEZE_EXCEPTION_001_global_avg_leaf.md` —
-  what was authorised to change, why, and the full evidence chain.
-- `build/merged-image/IMAGE_B_ABORT_FOREIGN_HOLD_20261112.md` — why the last
-  build died, and the exact reproducer for the fix.
+| document | present on this host? |
+|---|---|
+| `build/merged-image/IMAGE_B_BUILD_CLOSEOUT_20261112.md` | **YES** — the authoritative close-out: clean build, full gate table, emitted bitstream identity |
+| `build/merged-image/IMAGE_B_TIMING_FAILURE_20261111.md` | **NO** — old-host analysis of the −92.008 ns 816-level combinational path. Its headline numbers are quoted in §0 of this file and in `docs/PROGRESS_TABLE.md`; treat those as *history*, not as a file you can open |
+| `build/verif/freeze-exceptions/FREEZE_EXCEPTION_001_global_avg_leaf.md` | **NO** — the freeze-exception record. The change it authorised is described in `build/merged-image/RUNTIME_CONV_HANG_FIX_20261112.md` context and in §0; the formal exception record itself is old-host-only |
+
+For the *current* Image B state the sources of truth are, in order:
+
+1. `build/merged-image/IMAGE_B_BUILD_CLOSEOUT_20261112.md` — gate table + close-out
+2. `build/merged-image/image-b-20261111T164852Z/inputs.json` — the build receipt
+3. `build/merged-image/image-b-emit-20261111T165819Z/EMISSION_RECEIPT.json` — the emission receipt
+4. `build/verif/IMAGE_B_EMISSION_AUDIT_20261112.md` — the **independent** hostile-witness audit of all of the above
 
 ---
 
-## 16. CURRENT STATE AND THE EXACT NEXT ACTION (2026-11-12)
+## 16. CURRENT STATE AND THE EXACT NEXT ACTION (2026-11-12, replacement host)
 
 ### 16.1 Where the repository stands
 
 ```
 branch: main
-HEAD:   39c6957  "docs: port bundle now travels as a git commit, not a zip"
-ahead:  31 commits of origin/main   (origin/main = 6aa8e7a, 2026-11-06)
-tree:   clean (0 dirty entries)
+HEAD:   c515a096  "handoff: rewrite current state for the new-PC agent"
+origin/main = 6aa8e7a (2026-11-06); ahead/behind = 0 committed commits
+       (this clone was cut at c515a096; the old host's 32 local commits are
+        *already in* this history, which is why nothing is "ahead")
+tree:   10 modified paths — ALL of them this session's work (see below)
+host:   a-X570-UD, Ryzen 9 5900X, 24 threads, 31 GB, Ubuntu 24.04.5
 ```
 
-**Nothing has been pushed.** Everything needed is in the local commits. To
-continue on the new machine:
+**Uncommitted work in this tree (2026-11-12 session).** Nothing has been
+committed or pushed; everything is in the working tree:
 
-```sh
-# on the OLD machine (if still available):
-cd ~/rknpu-fpga && git push origin main
-# or without GitHub:
-git bundle create ~/rknpu.bundle main
+| path | why it is modified |
+|---|---|
+| `rtl/cmac/experimental/runtime/rk_conv_runtime_page_axi.sv` | **Lead fix** — the 52-word `STREAM` under-send hang (one logic line) |
+| `rtl/cmac/experimental/runtime/rk_conv_runtime_decode.sv` | **teammate fix** — NHWC C1 `pack_c2 == IC`, and the `taps==1` provable weight order |
+| `tools/host/run_jtag_ew_hardware.py` | **Lead edit** — EW image re-pin to the newly emitted bitstream (`2af6a8a5…`) |
+| `tools/merged/gen_image_a_case_bench.py` | **Lead edit** — corrected the overstated "complete output BO" note; added `comparison_scope` |
+| `handoff.md`, `progress.md`, `docs/PROGRESS_TABLE.md` | this session's documentation |
+| `docs/BOARD_RUN_PREP.md` | host-transfer notice added (old-host paths / image hashes) |
+| `docs/BOARD_SESSION_RUNBOOK.md` | 22 stale `/home/fedora` paths translated to this host |
+| `clockInfo.txt` | Vivado scratch, harmless (rewritten by each run) |
 
-# on the NEW machine:
-git clone https://github.com/allbilly/rknpu-fpga
-# or: git clone ~/rknpu.bundle rknpu-fpga
-```
+**Both RTL edits are under `rtl/cmac/experimental/runtime/` — experimental
+runtime-engine work, not frozen production files.** No frozen file was touched.
+Review the two `tools/` edits before committing: one re-pins an image identity,
+the other corrects an evidence claim; both are justified in
+`build/host-jtag-preparation/EW_HARNESS_REPIN_20261112.md` and
+`build/merged-image/CONV_FP16_COVERAGE_20261112.md` respectively.
 
 `.gitignore` tracks exactly two things under `build/`:
 
 - `build/rk3588-example-captures/` — 803 frozen capture fixtures. Every replay
   runner reads this path and **102 tools hardcode it**, so it cannot be moved
   without editing all of them.
-- `build/merged-image/image-a-emit-20261111T041526Z/host-merged.bit` — the
-  deliverable. The repo already tracks emitted bitstreams
-  (`build/framework-factored-sys-reset-v1/emission/full512-sys-reset.bit`), so this
-  follows existing convention rather than inventing a new one.
+- `build/merged-image/image-a-emit-20261111T041526Z/` — the Image A deliverable
+  (bitstream, sha256, emission receipt, bitstream DRC). The repo already tracks
+  emitted bitstreams (`build/framework-factored-sys-reset-v1/emission/full512-sys-reset.bit`),
+  so this follows existing convention rather than inventing a new one.
 
-Everything else under `build/` is 197 GB of regenerable output (`.dcp` 40 GB,
-`.vvp` 15 GB, object files, multi-GB `packed.json` dumps). It is **not** in git and
-you do **not** need it — it reappears when you rebuild. `.Xil/` (Vivado scratch,
-2.6 GB) and `verification/` (4.7 GB of historical evidence tarballs) are excluded
-too.
+Everything else under `build/` is regenerable output and is **not** in git — it
+reappears when you rebuild. On this host that includes the five new builds:
+(`build/merged-image/image-b-20261111T164852Z/`) and its emission
+(`build/merged-image/image-b-emit-20261111T165819Z/`). To track the Image B
+bitstream, add a narrow `!.gitignore` re-include for its exact path — do **not**
+re-include a `build/merged-image/` subtree (that was mistake 4 in §16.6 and
+dragged 1.7 GB of `.dcp`/`.vvp` into a commit).
 
-### 16.2 Image A — DONE, ready to load
+### 16.2 Toolchain on this host
+
+| Tool | Version | Note |
+|---|---|---|
+| Vivado | `v2026.1` Build 6511674 | same major version the old host used; license file present |
+| Verilator | **5.055 devel `v5.054-205-gf536f24e7`** | **REQUIRED on this host** (upgraded 2026-11-12 from the host's 5.020). 5.020 hard-fails the repo's own gate: `%Error: Unknown error code: 'PROCASSINIT'` when `tests/host/vendor.vlt` is passed positionally (as `tools/host/qualification.py:134` does); 5.055 accepts it. **Do not downgrade to 5.020.** It is a `devel` build, so exact-5.048 reproduction is not available here. See `build/verif/TOOLCHAIN_VERILATOR_UPGRADE_20261112.md` |
+| Icarus | **14.0 (devel)** | **newly installed, no root** — see below |
+| Python | 3.12.3 | old host was 3.14.5 |
+
+Icarus was **absent** on this host. It is now installed root-free from the
+YosysHQ oss-cad-suite release `2026-11-11`
+(`oss-cad-suite-linux-x64-20261111.tgz`, 750,276,227 B, sha256
+`c9f2c0714e050ec704e6c708ac1d357dc47fceb6c8b158fdd8f768783a2fe2d8`) under
+`~/tools/`, beside a **self-locating** env helper `~/tools/oss-cad-suite-env.sh`
+that derives the suite root from its own directory (no hardcoded install path;
+`RK_OSS_CAD_SUITE` overrides). The helper **prepends** the suite `bin` so its
+Verilator 5.055 and Icarus 14.0 win, then re-prepends the system python3 dir so
+the suite's python3.11 cannot shadow python3 3.12.3. `which` after sourcing:
+verilator→suite 5.055, iverilog→suite 14.0, python3→/usr/bin 3.12.3. `iverilog -V` →
+`Icarus Verilog version 14.0 (devel) (s20260301-964-g3c970ad81-dirty)`.
+
+**The Verilator question is CLOSED — 5.055 is required, and the host's 5.020
+cannot be used.** Measured A/B on the exact repo directive that gates the EW
+qualification leg, by passing `tests/host/vendor.vlt` as a positional input
+exactly as `tools/host/qualification.py:134` does:
+
+```
+5.055: accepts tests/host/vendor.vlt (no PROCASSINIT error)
+5.020: %Error: tests/host/vendor.vlt:6:1: Unknown error code: 'PROCASSINIT'
+```
+
+`tests/host/vendor.vlt` deliberately suppresses `PROCASSINIT` for the pinned
+Apache-2.0 mailbox, so 5.020 **fails the leg outright**. 5.055 is the closest
+available version *above* the 5.048 the old receipts record; it is a `devel`
+build, so exact-5.048 reproduction is not available here and every new receipt
+records the version string it actually used. **Do not "downgrade to 5.020 for
+compatibility" — it breaks the gate.** No test asserts a specific Verilator
+version (checked: none do), and nothing pins one, so this is safe.
+
+**No absolute paths are used to reach the toolchain.** `tools/`, `tests/`, `rtl/`,
+`fpga/` and the `Makefile` contain **zero** hardcoded `/home/a` paths — every
+runner resolves the simulator through `shutil.which()`/`$PATH` and resolves the
+repo root as `Path(__file__).resolve().parents[2]` (verified:
+`tools/merged/vivado_merged_image.py:44`, `tools/ppu/run_pool_corpus.py:38`).
+The env helper used to be the one exception; it is now **self-locating** —
+it derives the suite root from its own directory (`readlink -f` of
+`BASH_SOURCE`), with `RK_OSS_CAD_SUITE` as an override, so it is relocatable and
+needs no `/home/a` in any live line. Verified with `env -i` (clean environment,
+no inherited vars) and by copying the helper to a path with no suite beside it
+(falls back to the system toolchain) and symlinking the suite beside the copy
+(resolves to 5.055). The only `/home/a` text left in the helper is in comments
+recording the history.
+
+**Known pre-existing breakage, NOT caused by the Verilator version:**
+`make conv-board-lint` fails with `Cannot find file containing module:
+'rk_frame_stage'` because `conv-board-lint`'s source list omits
+`rtl/cmac/rk_frame_stage.sv` even though `rk_conv_simple_core.sv:172`
+instantiates it. Both files came from the same commit (`cdef9f9f`) and the
+`Makefile` has never listed it. Adding that one file makes the target lint
+clean under 5.055 (verified). This is a **Makefile defect**, not a toolchain
+one — do not file it against Verilator.
+
+**Record the simulator version in every new receipt.** The old receipts say
+Icarus 13.0 and Verilator 5.048; this host now produces Icarus 14.0 and
+**Verilator 5.055 (devel)** — both *above* the old baseline, neither identical to
+it. That is a real evidence difference and must not be papered over; every new
+receipt records the version string it actually used.
+
+`build/verif/host_guard/safe_run.sh` is **not tracked and not present** on this
+host. The garrotting was a property of the old ThinkPad's degraded cooling; on
+this machine `sensors` showed Tctl 66–79 °C through a full build and a Vivado
+run. Do not invent a guard requirement, and do not relax any *design* gate
+either.
+
+### 16.A Image A — the RUNTIME-DECODE CONV image. DONE, rebuilt here, ready to load
+
+**This is the runtime-decode conv image.** One `rk_conv_runtime_page_axi`
+decodes convolution geometry from the per-task command stream and replaces the
+four per-profile conv pages, alongside the real `rk_cmac_gemm_axi` page. It is
+functionally proven on this host, not only built: a frozen fixture replays
+byte-exact through the real page and the merged mailbox path
+(`atoms=49 out_c=4 written=392 mismatches=0`, `err=0`). Evidence:
+`build/merged-image/RUNTIME_CONV_EVIDENCE_20261112.md`.
+
+Two bitstreams are valid here and **they are not interchangeable**:
+
+| | Old host (tracked in git) | **This host (rebuild)** |
+|---|---|---|
+| Path | `build/merged-image/image-a-emit-20261111T041526Z/host-merged.bit` | `build/merged-image/image-a-20261111T170605Z/implementation/host-merged.bit` |
+| USR_ACCESS | `396e6429` | `8121d7db` |
+| Timing / area | +1.525 / +0.062 ns, 172,923 LUTs | **identical** +1.525 / +0.062 ns, 172,923 LUTs |
+| Receipt | `EMISSION_RECEIPT.json` | `IMAGE_A_REBUILD_CLOSEOUT_20261112.md` |
+
+The rebuild is *not* byte-identical to the tracked one and cannot be: the
+`USR_ACCESS` tag derives from the source manifest (now `8121d7db`), and Vivado
+P&R is not host-deterministic. Timing and area reproduce exactly.
+
+#### Original old-host figures (still accurate for the tracked bitstream)
 
 | | |
 |---|---|
@@ -647,9 +1028,12 @@ in the docs.
 Re-emitting from an existing routed checkpoint costs ~15 min, not ~2 h, because
 `fpga/merged/emit_routed.tcl` is an emission-only pass over `routed.dcp`.
 
-### 16.3 Image B — pages attached and DRC clean, but NOT yet built clean
+### 16.3 Image B — BUILT CLEAN, timing closed, bitstream emitted
 
-All six pages are real modules:
+**This is now DONE.** The rebuild succeeded on this host; every gate closed. Full
+receipt: `build/merged-image/IMAGE_B_BUILD_CLOSEOUT_20261112.md`.
+
+All six pages are real modules, unchanged from the previous state:
 
 | slot | window | module |
 |---|---|---|
@@ -660,19 +1044,13 @@ All six pages are real modules:
 | `ew_int_page` | `0x0002_4000` | `rk_ew_int_page_axi` |
 | `ew_int_aperture_page` | `0x1100_0000` (1 MiB decoded) | `rk_ew_int_aperture` |
 
-New RTL added in this phase: `rtl/ppu/rk_ppu_pool_band_axi.sv` (band wrapper:
-per-page selection + 19-to-1 memory arbitration) and `rtl/rk_ew_aperture.sv`
-(six physical banks A/B/D/scratch/command/task = 100 KiB, every other decoded
-address an explicit hole; host staging refused with SLVERR while the page is busy).
-
-Profile state: `--profile image-b check` gives `VERIFIED_RENDER_ONLY`.
-Merged offline suite: **79/79**.
-Image-B replay `--mode full` now reports **`HEAVY_WINDOW_REQUIRED`** — the
-missing-page refusal is gone; only the heavy-window gate remains.
+Profile state: `--profile image-b check` gives `VERIFIED_RENDER_ONLY`; Image-B replay
+`--mode fixtures` gives `PLAN_READY` (pooling 19, ew-fp16 54, fdiv 8, ew-int 15);
+`--mode full` still reports `HEAVY_WINDOW_REQUIRED` (it needs `--execute`).
 
 #### The timing defect that was found and fixed
 
-Image B routed with **DRC clean (0 violations)** but **failed sys_clk timing**:
+Image B's first routed build **failed sys_clk timing** while DRC-clean:
 
 ```
 WNS -92.008 ns, TNS -48,615 ns, 10,682 failing endpoints of 113,012
@@ -694,88 +1072,380 @@ variable-divisor divide was removed *by algebra*: with `total = 15*F + R`,
 `shift = highest - 10`, `den = 15 << shift`, the quotient/remainder of
 `total/den` are exactly `Q = F >> shift` and `rem = 15*M + R` with
 `M = F & (2^shift - 1)`. Only a divide by the **constant 15** remains (it
-synthesises to a multiply-high), evaluated in separate clock cycles. The
+synthesises to a multiply-high), evaluated in separate clock stages. The
 `highest < 10` branch is the same formula with `shift = 0`. **No arithmetic,
-rounding, special-case or output value changed.**
+rounding, special-case or output value changed.** New leaf SHA-256
+`d9cc41a239c764e98df117ce30b1776a7323949e22d9ff72ab9588f0bf6a3e5f`.
 
-Evidence, all re-run after the change:
+#### The clean build — gate table
 
-| check | result |
+Command and environment are in `build/merged-image/IMAGE_B_BUILD_CLOSEOUT_20261112.md`.
+Read every number from the **Design Timing Summary** / per-domain
+`From Clock: sys_clk` table, never the first `Setup :` line:
+
+| Gate | Result |
 |---|---|
-| Formula equivalence, old vs new, 400,012 values (boundaries + random) | **0 mismatches** |
-| `tools/ppu/run_pool_avg_global3x5.py` Icarus / Verilator | **PASS / PASS**, complete 4096-byte BO exact |
-| `tools/ppu/run_pool_corpus.py --simulator both`, 19 cases | **PASS / PASS**, 19/19 each, 0 mismatches per case |
-| `tests/ppu_pooling` | **129/129 OK** |
-| Frozen manifest | **517/518** — only the authorised leaf changed |
-| New leaf SHA-256 | `d9cc41a239c764e98df117ce30b1776a7323949e22d9ff72ab9588f0bf6a3e5f` |
+| Status | **PASS**, `source_match: true` (55 inputs hashed before==after) |
+| `sys_clk` WNS / WHS | **+2.628 ns** / **+0.055 ns** |
+| Failing endpoints | **0 of 114,460** setup; **0 of 113,320** hold |
+| `Slack (VIOLATED)` count | **0** |
+| Combinational loops (`LUTLP-1`) | **0** |
+| DRC | 0 errors; warnings only `CHECK-3`×1, `DPIP-1`×20, `DPOP-1`×11, `DPOP-2`×11, `REQP-1839`×20 |
+| Route | 83,100 / 83,100 fully routed, 0 errors |
+| no_clock / unconstrained | 0 / 0 |
+| Constraints | "All user specified timing constraints are met" ×1 |
+| Waivers | 0 |
+| Area | **62,536 LUTs (20.94 %)**, 37,144 regs, 45 RAMB36 |
+
+The `jtag_tck` domain also reports +156.853 ns. That is a **different clock**;
+it is not the datapath number and must not be quoted as one.
+
+#### Bitstream
+
+| | |
+|---|---|
+| Path | `build/merged-image/image-b-emit-20261111T165819Z/host-merged.bit` |
+| Size | **18,735,213 B** |
+| SHA-256 | **`0d1cab9204f89b746200c5fcdb373e5adc77e4d8c3ee1c2370d276d2823eecd5`** |
+| `USR_ACCESS` | `0x665c35fe` (= source tag) |
+| Source manifest | `665c35fed00c529e62f6ef0721c3ddcb5c1d8b6b147344f365d8284f7aadd4d5` |
+| Programmed? | **No** (`programmed=false`, `hardware_accessed=false`) |
+
+Emitted with `fpga/merged/emit_routed.tcl` over the verified routed checkpoint
+(~16 s, versus the ~2 h full flow). The script re-applies the same reviewed gate
+family: no waivers, `ROUTED_FULLY`==1, `ERRORS_IN_ROUTES`==0, pinned
+AA28/P30/M30/N30 LVCMOS18, `CONFIG_VOLTAGE 1.8` / `CFGBVS GND`, reviewed
+bitstream DRC deck. Nothing was reprogrammed or waived.
 
 ### 16.4 THE EXACT NEXT ACTION
 
-**Rebuild Image B with the foreign-hold enabled, then verify the gate properly.**
-Everything needed is committed and verified; this is build-and-verify, not design.
+**Two parallel tracks, and per §0.1 the second is the real one.**
 
-```sh
-cd ~/rknpu-fpga
+**Track 1 (the deliverable): build the UNIFIED image — the skeleton now EXISTS.**
 
-# 1. render to obtain the source-hash the build gate requires
-python3 tools/merged/vivado_merged_image.py render --profile image-b \
-  --out build/merged-image/image-b-render
-SHA=$(python3 -c "import json;print(json.load(open('build/merged-image/image-b-render/inputs.json'))['source_manifest_sha256'])")
+| piece | state |
+|---|---|
+| `fpga/ypcb_unified_top.sv` (1277 lines, sha `7ee95ffd…07042d`) | **DONE** — lints `rc=0` with **zero** warnings from its own file (191 remaining sites all pre-exist in the split-image baselines), elaborates `rc=0`, decode probes `24/24 PASS` |
+| Renderer 8-bit support (`tools/merged/vivado_merged_image.py`, `fpga/unified/`) | **DONE** — `--profile unified check` returns `VERIFIED_RENDER_ONLY` for the first time |
+| Unified address map | **DONE** — window `0x0`, conv `0x1_0000`, gemm `0x1_1000`, EW `0x2_3000`, ew-int `0x2_4000`, **band moved to `0x4_0000..0x5_2FFF`**, apertures `0x1000_0000`/`0x1100_0000`; pairwise disjoint, re-checked at elaboration |
+| 8-bit `PAGE_MASK` | **DONE** — all 8 bits allocated, `RESERVED=8'h00`, 8 `$fatal` self-checks proven by 3 negative tests + 1 legal control |
+| 4-master arbiter `host>conv>gemm>pool_band` | **DONE** — NOT 6; EW/ew-int have no low-window memory port at all (cited in the report) |
+| op dispatcher | **SPECIFIED, not implemented** (by instruction) — report §8 |
+| synthesis / P&R / timing / DRC / bitstream | **DONE 2026-11-12 — gate-clean.** See §16.4.0 |
+| pooling + EW-FP16 execution | **BLOCKED** by defects *outside* the top (see below), now **three** including a new one found by simulation |
 
-# 2. build. BENCH_HOLD_FOREIGN=1 is THE lesson from the last abort (see §16.6).
-STAMP=$(date -u +%Y%m%dT%H%M%SZ)
-BENCH_HOLD_FOREIGN=1 BENCH_CPU_QUOTA=200 BENCH_CPUS=4-7 \
-RK_CONFIRM_BOARD=YPCB_00338_1P1 RK_CONFIG_VOLTAGE=1.8 RK_CFGBVS=GND \
-RK_LED_ACTIVE_LOW=0 RK_MERGED_SOURCE_SHA=$SHA \
-  build/verif/host_guard/safe_run.sh python3 tools/merged/vivado_merged_image.py \
-  synth --execute --profile image-b --out build/merged-image/image-b-$STAMP
+#### 16.4.0a DUAL TRANSPORT (JTAG + PCIe) — RTL built and proven, no PCIe bitstream yet
+
+The user requirement *"ensure the images support both jtag and pcie"* is **NOT
+met yet**: every built image is JTAG-only. What now exists is the **transport
+layer**, proven in both simulators, plus a measured feasibility answer.
+
+| artifact | state |
+|---|---|
+| `rtl/rk_axil_cdc.sv` (sha `630002aa…`) | **NEW, additive** — AXI4-Lite crossing, xdma_aclk (125/250 MHz) → sys_clk (50 MHz), toggle handshake + per-domain async-assert/sync-release reset |
+| `rtl/rk_axil_dual_transport.sv` (sha `7eacf83a…`) | **NEW, additive** — two-master arbiter, **JTAG > PCIe** priority, single outstanding transaction, owner held until the slave presents its response |
+| `fpga/ypcb_pcie.xdc` | **NEW** — PCIe pins taken from the vendor XDC: refclk **J8**, PERST **Y26** (LVCMOS18/PULLUP), 8 GTXE2 lanes at `X0Y23..X0Y16` |
+| fresh XDMA OOC checkpoint | `build/pcie-image/xdma-ooc/run-3/components/xdma_ooc.dcp`, **8,996,772 B**, sha `38cb932a…`, Gen2 x8 from the **installed** `xdma_v4_2` IP. The repo's pinned external `xdma_ooc.dcp` (9,075,034 B) is **absent from this host** and this DCP is NOT byte-identical to it |
+| `tests/merged/test_dual_transport.py` | **NEW permanent gate** — Icarus 13/13 + Verilator 13/13 + both design modules lint clean unsuppressed |
+
+**Measured XDMA cost** (`xdma_0_utilization_synth.rpt`): **18,904 LUTs**,
+21,013 registers, 23.5 BRAM, 0 DSP, **8 GTXE2 channels**. Combined with the
+unified image that is **~84.9 % LUTs and ~93.2 % slices** — it fits, tightly. The
+slice figure is arithmetic, not a routed result.
+
+**Proven by the bench:** both transports reach one shared register map across
+two unrelated clocks; a value written over PCIe is readable over JTAG and
+vice-versa; 8 interleaved transactions; contention resolves without corrupting
+either party; no owner wedge, no timeout.
+
+**NOT proven — do not cite this as "the images support PCIe":** no
+PCIe-bearing bitstream, no place-and-route, no link training, no BAR
+enumeration, no `pcie_link_up`, XDMA's `M_AXI` **DMA** master is not connected
+(register path only), `iic_pcie_scl/sda` unconstrained, and no hardware.
+
+**Next:** build the small dual-transport image (XDMA + CDC + arbiter + mailbox +
+one engine page) with `fpga/ypcb_pcie.xdc`, read every gate, then merge into the
+unified image and re-measure the ~93 % slice risk.
+`build/pcie-image/DUAL_TRANSPORT_RTL_EVIDENCE_20261112.md` and
+`build/pcie-image/DUAL_TRANSPORT_FEASIBILITY_20261112.md`.
+
+#### 16.4.0 THE UNIFIED IMAGE IS BUILT (2026-11-12) — but it is not yet a working NPU
+
+The FINAL-GOAL top went through the whole Vivado flow on this host and every
+gate passed. Full receipt:
+`build/unified-image/UNIFIED_IMAGE_BUILD_RESULT_20261112.md`.
+
+| gate | value |
+|---|---|
+| build dir | `build/unified-image/unified-20261111T222629Z` (1,220 s wall) |
+| status | **PASS**, `source_match: true`, `vivado returncode 0`, `hardware_accessed: false` |
+| `sys_clk` WNS / WHS | **+1.405 ns** / **+0.018 ns** (`Design State : Fully Routed`) |
+| failing endpoints | **0 of 227,141** setup; **0 of 226,001** hold |
+| `jtag_tck` | +157.386 / +0.084 ns — a *different clock*, never quote it as the datapath number |
+| route | **309,699 / 309,699** fully routed, **0** routing errors |
+| DRC | **0 Errors**; warnings only (CHECK-3, DPIP-1, DPOP-1, DPOP-2, DPOR-1, DPREG-4, REQP-1839) |
+| check_timing | 0 no_clock, 0 unconstrained internal endpoints, 0 loops, 0 latch loops |
+| area | **233,481 LUTs (78.19 %)**, 66,454 **slices (89.02 %)**, 77,137 regs, 57 RAMB36, 32 DSP |
+| bitstream (2026-11-11, STALE) | `…/implementation/host-merged.bit`, **18,735,213 B**, sha256 `3813d25184b809524e031bd76cd7eb245c627806d9cd479417dc16b6b51363f5`, `USR_ACCESS 0xe3df52d8` — **predates the three EW fixes; do not cite for EW behaviour** |
+| **bitstream (2026-11-12, CURRENT)** | `build/unified-image/unified-fixed3-20261112T105030Z/implementation/host-merged.bit`, **18,735,213 B**, sha256 **`530547a747fdc6e8ee69363962624beedda86c012e8a00a6a46d9757f15112b9`** |
+| **current timing / area** | **WNS +0.956 / WHS +0.047 ns**, 0 of 233,284 failing, **238,838 LUTs (79.99 %)**, 316,307/316,307 routed, 0 DRC errors |
+
+The pre-build estimate was ≈235,331 LUTs (78.8 %); measured 233,481 (**78.19 %**)
+— 1,850 LUTs *under* the sum because one shared 4-master arbiter and one `rk_bram`
+stack replaced the duplicated A+B ones. The flagged **slice** risk was the real
+one to watch: 89.02 % of slices, better than the six-page precedent's 94.35 %.
+
+**A gate-clean bitstream is not a working NPU.** But as of 2026-11-12 the three
+engine defects that blocked EW-FP16/FDIV are **FIXED, PROVEN in both simulators,
+and INTEGRATED**:
+
+* **EW aperture halfword defect — FIXED.** `rtl/rk_ew_aperture.sv` now uses the
+  reviewed `rk_axil_mem_bridge` per bank (mirroring the proven ew-int aperture)
+  instead of a hand-rolled 16-bit host path that silently discarded every high
+  halfword. Proven **16/16 in Icarus AND Verilator**
+  (`tests/merged/test_ew_aperture_halfword.py`): `32'hDEADBEEF` round-trips
+  intact, holes return SLVERR. Four more bugs were found and fixed during the
+  change (wrong-bank response capture, stale-address bank select that made reads
+  lag one write, **undriven ready outputs** that would have hung every access,
+  and hardwired-OKAY `bresp`/`rresp` that swallowed downstream errors).
+* **`rk_ew_axi` `busy` — ADDED** (`assign busy = core_busy;`, additive) and wired
+  as the aperture's `page_busy` in both tops. **Zero combinational loops**
+  (Verilator UNOPTFLAT = 0).
+* **EW AXI4→aperture adapter — INTEGRATED** into `fpga/ypcb_unified_top.sv`,
+  replacing both tie-offs.
+* **EW-FP16/FDIV now EXECUTE end-to-end — PROVEN 2026-11-12, 62/62 cases in BOTH
+  simulators.** `tests/tb_ew_page.sv` + `tools/merged/run_ew_page_corpus.py` +
+  `tools/merged/stage_ew_page_case.py` wire page→adapter→aperture→`rk_bram`
+  exactly as the top does, stage the frozen BOs through the real host port,
+  submit the host-patched command BO, and compare to the reference.
+  `ew-fp16` **54/54 PASS** (104 runs exact; 4 runs are the DOCUMENTED one-ULP-low
+  `RK_FDIV_3G_RNE` behaviour, docs/INTERFACE.md:107); `fdiv-systematic` **8/8
+  PASS** (no binary oracle — jobs execute, no numeric claim made).
+  First concrete case: `add_p1_n1`, a=1.0 b=8.0 → hardware `0x4880` = 9.0, exact.
+  **Five real bugs** were found only by executing a capture: bench `rready`/`bready`
+  same-cycle sequencing; `regcmd_index` is a QWORD index not a word index;
+  `START_AMOUNT` is a QWORD count not a word count (words made `rk_ew_dma` overrun
+  and fault `RESULT_CODE 3`); command-BO staging truncated to the QWORD count;
+  output readback truncated the same way. Permanent gate
+  `tests/merged/test_ew_page_execution.py` (4 tests OK).
+  `build/unified-image/EW_EXECUTION_EVIDENCE_20261112.md`.
+
+  **The main remaining structural gap is the OP DISPATCHER** (one task descriptor
+  selects the engine); selection is still AXI address decode only.
+
+`build/unified-image/EW_ENGINE_FIXES_20261112.md`.
+
+**A gate-clean bitstream is not a working NPU.** Of the three blockers, **one is
+now fixed and proven** while two remain:
+
+* **pooling was register-inaccessible — FIXED AND PROVEN 2026-11-12.**
+  `rtl/ppu/rk_ppu_pool_band_axi.sv` forwarded the ABSOLUTE address into 19
+  `rk_ppu_pool_corpus_axi` pages that decode PAGE-RELATIVE offsets
+  (`:595/609`). The fix hands each page `page_offset(addr) = (addr - BAND_BASE) &
+  0xFFF` on **both** the write and read paths, while page *selection* stays on
+  the absolute address (the same `address - BAND_BASE` subtraction drives both,
+  so they cannot disagree). Its band-level replay drives real AXI at page
+  ABSOLUTE addresses and proves **19/19 pooling cases byte-exact, 0 mismatches,
+  complete 4096-byte BO** under **BOTH Icarus 14.0 and Verilator 5.055**, plus a
+  **pre-fix negative control in each receipt** that shows the test genuinely sees
+  the bug (`slverr=205`, `device_id=00000000` on every access). Module hashes are
+  bound (`band d56b76c3…`, `prefix 7a6995b7…`), `source_match: true`,
+  `hardware_accessed: false`.
+  `build/unified-image/POOL_BAND_ADDRESS_DEFECT_20261112.md` (diagnosis) and
+  `build/pool-band-fix/band-both-20261112T1620Z/` + `band-verilator-20261112T1620Z/`
+  (receipts). **The unified image's pooling path still needs its own build** —
+  the fix is in RTL, not in the emitted bitstream.
+* **EW-FP16/FDIV cannot execute — adapter now EXISTS, not yet integrated.**
+  `rtl/rk_ew_axi_bridge.sv` (438 lines, sha `bd11b560…c786`) is the missing
+  AXI4-512-bit → serialized-16-bit engine adapter; its byte math is *derived*
+  from `rk_axi_mem` (the exact inverse converter inside `rk_ew_axi`) rather than
+  guessed: beat stride 64 B, lane stride 2 B, partial halfword strobe = explicit
+  SLVERR (never silent truncation), holes = SLVERR while still consuming every W
+  beat, bounded watchdog. Bench against the REAL aperture + REAL `rk_bram`:
+  **29/29 checks, 0 failures in Icarus 14.0 AND Verilator 5.055**, adapter lints
+  0 warnings. `build/ew-adapter/EW_AXI_BRIDGE_RESULT_20261112.md`. It is **not
+  instantiated in any built image yet**, so the EW memory path still dead-ends.
+* **EW aperture silently drops the high halfword of every 32-bit write** — found
+  by the new top-level bench, `rk_ew_aperture` claims to be built from the
+  reviewed `rk_axil_mem_bridge` but instantiates **zero** of them and stores only
+  `hwdata_q[15:0]` per 32-bit beat (`rtl/rk_ew_aperture.sv:173-175`). Host staging
+  of a 4096-byte operand would silently corrupt it with **no fault**. This must be
+  fixed *before* the adapter is integrated, or the engine executes on corrupted
+  operands and returns a wrong result with no error.
+  `build/unified-image/EW_APERTURE_HALFWORD_DEFECT_20261112.md`.
+* **`rk_ew_axi` needs one new output: `busy`** (`output logic busy; assign busy =
+  core_busy;` — `core_busy` already exists at `rk_ew_axi.sv:56`). It exports only
+  `irq`, and feeding the aperture's own `busy` back into `page_busy` is a
+  combinational loop (Image B did exactly that; the unified top removed it).
+  Proposed, **NOT applied** — needs a reviewed decision.
+* **the unified image had no functional evidence at all until 2026-11-12** — it had
+  a bitstream and nothing else. The new bench `tests/tb_ypcb_unified_top.sv` +
+  `tests/merged/test_unified_scaffold_bench.py` drives the real USER2 mailbox
+  through the unified decode: **all seven deliberate holes PASS** (rc=0 each).
+  With the band fix applied it reaches **six pages** (`pages=6 frames=32
+  checks=53`), up from four before the fix — the extra two are pooling band page 0
+  (`0x0004_0000`) and page 18 (`0x0005_2000`), each answering its own real
+  identity.
+  `build/unified-image/UNIFIED_TOP_BENCH_EVIDENCE_20261112.md`.
+
+**What the unified image can and cannot do today** — read the table in
+`build/unified-image/UNIFIED_TOP_REPORT_20261112.md` §7 before believing any
+"unified image exists ⇒ all families work" claim. **conv, GEMM, ew-int and now
+pooling are reachable**, but even those have been replayed only against Image A /
+the band bench, **not against this bitstream**; and EW-FP16 still cannot execute
+in any built image.
+
+The three blocker fixes are each small and independent of each other; the order
+that wastes least work is **pooling band (task-10) → EW snapshot/halfword defect →
+EW AXI→engine adapter (task-11)**, because the adapter is useless until the
+aperture can hold a correct 32-bit operand. Each needs a band-level-style proof
+under **both** simulators before the next silent ~1.5 h unified rebuild.
+
+**Track 2 (interim, cheap): validate on the card what already exists.** The
+six-page image is admitted by the harness and the preflight is down to the
+physical cable. A first authorized volatile load proves the load/flush/readback
+mechanics on real silicon with a low-risk image; see §16.4.2.
+
+**One harness mismatch to be aware of while Track 2 runs:**
+
+#### 16.4.1 The blocker nobody had noticed: the harness cannot load these images
+
+`tools/host/run_jtag_dual_hardware.py` is the only hardware replay harness. Its
+catalog scanner admits **only** receipts with
+`profile == 'ypcb_jtag_dual'`, `top == 'ypcb_jtag_dual_top'`, `status == 'PASS'`,
+`bitstream_emitted: true`, `hardware_accessed: false`, found under
+`build/jtag-dual-image/`; it then maps the rendered page names through a fixed
+`PAGE_MAP` of six names (`conv_page`, `pool_page`, `gemm_page`, `conv_fp32_page`,
+`conv_k5_page`, `conv_c16_page`).
+
+Neither newly built image qualifies:
+
+| Image | profile | top | page names | loadable by the harness? |
+|---|---|---|---|---|
+| A `5b03e738…` | `host-jtag-image-a` | `ypcb_merged_top` | `memory`, `conv_runtime_page`, `gemm_page` | **no** |
+| B `0d1cab92…` | `host-jtag-image-b` | `ypcb_image_b_top` | `memory`, `pool_band_page`, `ew_page`, `ew_aperture_page`, `ew_int_page`, `ew_int_aperture_page` | **no** |
+
+A preflight run on this host confirms it: `catalog: emitted=0 rejected=1`,
+`no emitted PASS bitstream in build/jtag-dual-image; nothing to load`.
+Full write-up: `build/hw-prep/BOARD_RUN_ADMISSION_FINDING_20261112.md`.
+
+**Route 1 is DONE.** The six-page `ypcb_jtag_dual` image was built and emitted
+on this host: `build/jtag-dual-image/20261111T172214Z/implementation/rk_jtag_dual.bit`,
+**18,735,215 B, SHA-256 `017df2ea95c3fc64190401ff190b5b00faae983c563145215f9c5834778ba752`,
+`sys_clk` WNS +3.952 ns / WHS +0.054 ns, 0 of 202,615 failing, 231,316 LUTs,
+331,098/331,098 nets routed, DRC error-free.** Every timing and area figure
+reproduces the committed old-host receipt exactly; the hash differs only because
+Vivado P&R is not bit-deterministic across hosts. Full receipt:
+`build/jtag-dual-image/SIX_PAGE_BUILD_CLOSEOUT_20261112.md`.
+
+**And the harness now admits it.** `run_jtag_dual_hardware.py --check` returns
+`PASS YPCB_JTAG_DUAL_HARDWARE ... pages=6 modes=[0..6] hardware_accessed=false`
+(`build/board-prep/20261111T174908Z-check/receipt.json`). The read-only preflight
+dropped from **three blockers to one**:
+
+```
+blockers:
+  - no DLC10 cable on USB (plug it in, expect 03fd:0013)
 ```
 
-The quota/cpuset above suits a real workstation. The old laptop was pinned to
-`BENCH_CPU_QUOTA=50 BENCH_CPUS=0-1` purely because of its degraded cooling — that
-limit is **not** a design requirement.
+So the *"nothing to load"* blocker is gone. **Only the physical cable remains.**
 
-Then verify with the authoritative section, never the first `Setup :` line:
+Routes 2 and 3 stay on the table only if the user wants Image A/B on the card;
+they still require a new harness and are not a board-session activity.
 
-```sh
-D=build/merged-image/image-b-<stamp>/implementation
-grep -A6 "Design Timing Summary" $D/timing.rpt    # sys_clk WNS must be >= 0
-grep -c "Slack (VIOLATED)" $D/timing.rpt          # must be 0
-grep -c "Combinatorial Loop Alert" $D/drc.rpt     # must be 0   (LUTLP-1)
-grep -c "All user specified timing constraints are met" $D/timing.rpt   # must be 1
-```
 
-If it closes, emit the bitstream (§8 has the emission command) and Image B joins
-Image A as a loadable candidate. If it does **not** close, the remaining leverage
-is pipelining the other pooling leaves' adders — identify which leaves the failing
-paths land in and record it honestly. Do **not** relax the 20 ns clock or waive DRC.
+1. **Build the six-page `ypcb_jtag_dual` image on this host.** All 49 inputs are
+   present and the render gate passes (a render probe produced 49 `read_verilog`
+   lines and all six page names). This is the artifact `docs/BOARD_RUN_PREP.md`
+   already names for modes 0–6. Cost: one full synth+impl (~48 min on the old
+   host; likely faster here). It is the lowest-risk route to an actual board run.
+2. **Write a harness for Image A/B** — new tooling, new mode table, needs its own
+   offline tests before it may touch hardware. Not a board-session activity.
+3. **First session = identity/config reads only** (DNA, INIT/DONE, IDCODE, scan
+   chain), no job replay. `tools/host/jtag_preflight.py` is the read-only half.
+
+#### 16.4.2 What the user must supply
+
+- Plug the DLC10 cable into this host. Check: `lsusb` shows `03fd:0013`
+  (needs firmware init) or `03fd:0008` (ready). Currently **absent**.
+- Explicitly authorise **one volatile JTAG load** of a named bitstream SHA-256.
+  Flash is never authorised and must stay that way.
+- Confirm the **LED polarity** (`LED_ACTIVE_LOW`) — genuinely unverified; no
+  source states it, and every build/emission gate refuses without an explicit
+  value.
+- **Resolve the JTAG-chain question before cabling up.** Two separate facts
+  were conflated in earlier drafts:
+  * `BSCANE2 #(.JTAG_CHAIN(2))` just selects the **USER2 instruction**; it is
+    *not* a chain position and is safe on any device count.
+  * "There is an Inspur CPLD `0x10931093` before the FPGA" is a *board* claim and
+    is **contradicted for this card** by
+    `~/ypcb/DLC10_OPENFPGALOADER_DEBUG.md:223`, where two independent read-only
+    scans saw only `0x23751093`. Yet `~/ypcb/dlc10-init.sh:11` still passes
+    `--misc-device 0x10931093,8,inspur_cpld`, while the audited bridge
+    (`fpga/host/native_rpc.tcl.in:105-106`) asserts **exactly one** device.
+    Those two sides cannot both be right. Verify the scan on the card and fix
+    whichever side is wrong — **before** a session, not during one.
+
+`CONFIG_VOLTAGE 1.8` / `CFGBVS GND` is **donor-derived, not vendor-confirmed**:
+`~/openTPU/.../otpu_top_ld.xdc:82-83` and `~/ZYNQ-NVDLA/.../board.xdc:25-26` agree,
+but the vendor pin file (`vendor_ypcb003381p1.xdc`) says nothing about it. It is
+a design target, not a strap measurement. See
+`build/verif/BOARD_ELECTRICAL_SOURCE_CONFIRMATION_20261112.md`, which now
+classifies each fact as vendor-confirmed / donor-derived / unverified and is the
+authority over any older wording in this file.
+
+The `~/ypcb` DLC10 prerequisites were reconstructed on this host during this
+session (the preflight's `dlc10_prerequisites` blocker cleared); the lease
+parent directory was recreated under this host's `$HOME`
+(`build/hw-prep/LEASE_PATH_REPAIR_20261112.md`). The remaining blockers are the
+physical cable and the `jtag-dual-image` catalog entry.
 
 ### 16.5 Secondary work
 
-- **Image B replays.** `--mode full` needs a heavy window (the ewint page replay is
-  ~2 min Verilator, ~10 min Icarus single-core). Run it while the build is going.
-- **Hardware session.** Image A `5b03e738...` is a valid candidate now. It needs
-  the DLC10 cable attached (`lsusb -d 03fd:` is the check) plus explicit
-  authorisation for one volatile load. Procedure: `docs/BOARD_RUN_PREP.md`; harness:
-  `tools/host/run_jtag_dual_hardware.py`. **Never flash.**
-- **Other candidate bitstreams present on disk** (under `build/`, therefore NOT in
-  git; copy them separately if wanted):
-  - six-page image `81eef4cdcf97c3c86f34b4bce64ba3f436c4da22982950ea11e4b31fff674d39`
-    at `build/jtag-dual-image/20261109T160627Z/implementation/rk_jtag_dual.bit`
-  - EW image `b373ee7000cf23b727a06743b0025760610b6eba6a441af14725a1bfcf75f59a`
-    at `build/host-jtag-preparation/20261109T210015Z-emission/bitstream/host-user2-ew.bit`
+- **Image B replays.** `--mode fixtures` is `PLAN_READY` (pooling 19, ew-fp16 54,
+  fdiv-systematic 8, ew-int 15). `--mode full` needs `--execute` because the
+  ew-int page replay is ~2 min Verilator / ~10 min Icarus single-core. It is the
+  one remaining functional-evidence gap for the merged Image-B *top*; the
+  page-level legs below already pass.
+- **Dual-simulator pooling corpus is reproduced on this host.** After installing
+  Icarus root-free (see §16.2), `tools/ppu/run_pool_corpus.py` gives
+  **19/19 PASS** under **Verilator 5.020**
+  (`build/pooling-corpus-refresh/20261111T165442Z-verilator/report.json`) and
+  **19/19 PASS** under **Icarus 14.0**
+  (`build/pooling-image/iverilog-corpus-20261111T171013Z/report.json`), each
+  comparing the complete 4096-byte BO with 0 mismatches and 0 over-tolerance.
+  Both receipts record `source_match: true`.
+- **Merged offline suite on this host:** `python3 -m unittest discover -s tests/merged`
+  gives **79 tests, 1 failure, 1 skip** with Icarus absent, and **79 tests, 1 failure,
+  0 skips** with it on `PATH` (248 s). The failure is pre-existing and is *missing
+  untracked evidence*, not an RTL finding:
+  `test_ew_int_comment_only_refresh_and_receipt_policy` needs
+  `build/ew-int-page/comment-only-refresh-20261110T143500Z.txt` and
+  `build/ew-int-page/20261110T151749Z/report.json`, which live under `build/` and
+  are therefore not in git. Those artifacts must be regenerated (or the test's
+  expectation revisited) before "79/79" may be quoted on this host. Do not edit
+  the assertion to make it green.
+- **Hardware session.** See §16.4. **Nothing is loadable by the harness yet.**
+  Never flash.
+- **Older candidate bitstreams are NOT present on this host.** The six-page
+  `81eef4cd…4d39` (`build/jtag-dual-image/20261109T160627Z/`) and the EW image
+  `b373ee70…f59a` (`build/host-jtag-preparation/20261109T210015Z-emission/`) were
+  never tracked in git and do not exist in this clone. Only Image A
+  (`build/merged-image/image-a-emit-20261111T041526Z/`, tracked) and the new
+  Image B are on disk.
 
-### 16.6 Five mistakes already made — do not repeat them
+### 16.6 Six mistakes already made — do not repeat them
 
-1. **Launching a build without `BENCH_HOLD_FOREIGN=1`.** Ungoverned foreign
-   Verilator/pytest work then shares the host, combined heat exceeds the cooling,
-   and the guard kills the build (and the foreign job) at a median ~97 degC. The
-   matcher in `build/verif/host_guard/foreign_hold.sh` already covers
-   `*vortex/tinygpu*`, `*hw/unittest/*`, `*ladder*`, `*rv32*` and friends —
-   **enable it rather than extending it.** `safe_run.sh:26` reads that variable.
+1. **Launching a build without `BENCH_HOLD_FOREIGN=1` on a cooling-bound host.**
+   That was the old laptop's failure mode, not a design defect. On this host the
+   guard scripts are absent and Tctl stayed 66–79 °C through a full build, so the
+   guard is **not** required here — but the underlying lesson stands: do not let
+   ungoverned foreign work share a host that cannot cool itself.
 2. **Reading the wrong `Setup :` table in `timing.rpt`.** One table per clock
-   domain. Use the `Design Timing Summary` section. The build templates were fixed
-   to do exactly this; if you write your own gate, do the same.
+   domain. Use the `Design Timing Summary` section, or the per-domain
+   `From Clock: sys_clk` block. The build templates were fixed to do exactly this;
+   if you write your own gate, do the same. Image B's report contains a
+   `jtag_tck` table at +156.853 ns — quoting it as the datapath figure is wrong.
 3. **`get_timing_paths -max_paths 1` + `get_property SLACK`** returns the
    *generic pin slack*, not the path slack, and returns a single object rather than
    a list (so a naive `foreach` walks fields). It once reported -90 ns on a design
@@ -783,34 +1453,59 @@ paths land in and record it honestly. Do **not** relax the 20 ns clock or waive 
 4. **Re-including a whole `build/` subtree in `.gitignore`.** `!/build/merged-image/`
    dragged 1.7 GB of `.dcp`/`.vvp` probe output into the commit. Scope the rules to
    exact paths, and remember git will not descend into an excluded parent — every
-   level must be re-opened.
+   level must be re-opened. This is exactly why the merged suite has a failure on
+   this host: the receipts it asserts are build output, and build output does not
+   travel.
 5. **A `**/*.tar.gz` pattern silently matches nothing.** `/verification/runs/**/*.tar.gz`
    matched zero files (a `**/` needs an intervening directory), so 1.45 GB of
    historical evidence archives were queued for commit. The rule is now `*.tar.gz`.
+6. **Assuming a toolchain name means the same version.** This host had **no**
+   Icarus at all, and its Verilator is **5.020** where every older receipt records
+   **5.048**; the newly installed Icarus is **14.0** where the receipts record
+   **13.0**. A PASS receipt is bound to the tool that produced it. Record versions
+   in new receipts and never copy an old PASS forward as evidence for a rerun.
 
-### 16.7 Tooling notes from the old machine
+### 16.7 Tooling notes — replacement host vs old laptop
 
-The old laptop was **cooling-bound, not compute-bound**: idle-degraded cooling sat
-at 84-99 degC with 98 % idle CPU, ~1 core sustained killed it within 20-30 min,
-sensor swings of +/-15 degC were normal, and the fan was healthy (0 rpm at idle
-~52 degC, 1800-3600 rpm under load). The new machine should not need any of this,
-but the guard is still useful for long builds: `host_guard.py` (sustained kill at
-median 97 degC, instant 104 degC, streak 2x >= 101 degC) and `safe_run.sh`
-(battery gate, cool gate, CPU quota/cpuset, shared lock, optional foreign hold).
-`/tmp/rknpu-heavy.lock` is a cooperative single-heavy-job lock shared with another
-project on that host — keep using it if the new machine is shared.
+Old laptop (retired from this job): **cooling-bound, not compute-bound** — idle-
+degraded cooling sat at 84–99 °C with 98 % idle CPU, ~1 core sustained killed it
+within 20–30 min, sensor swings of ±15 °C, healthy fan. That is why the old
+handoff is full of guards, CPU quotas, cpusets and a shared heavy-job lock. None
+of it is needed here.
 
-Toolchain: **Vivado 2026.1**, part `xc7k480tffg1156-2`, 50 MHz / 20 ns. Icarus
-13.0 and Verilator are the simulators; Icarus is usable but slow (~17 cycles/s on
-the full merged top, hence the page-level replays).
+This host: `a-X570-UD`, Ryzen 9 5900X (12C/24T), 31 GB RAM, Ubuntu 24.04.5.
+`sensors` reported Tctl 66–79 °C through a full Image-B build and a concurrent
+Image-A build; `free -g` showed 13–26 GB available throughout. Two Vivado runs
+must still not overlap (memory), but simulators alongside one Vivado are fine.
 
-### 16.8 Verification totals (all source-matched)
+Toolchain: **Vivado 2026.1**, part `xc7k480tffg1156-2`, 50 MHz / 20 ns.
+Verilator **5.055** (required — 5.020 fails the `vendor.vlt` gate), Icarus
+**14.0** (both from the root-free oss-cad-suite, resolved beside the self-locating
+env helper — see §16.2), Python 3.12.3. Icarus remains the slow leg (~17 cycles/s
+on the full merged top), so page-level replays stay the practical unit.
 
-Frozen manifest **517/518** (only the authorised leaf changed); merged offline
-suite **79/79**; vendor 16/16; dual modes 0-8 9/9; P1 38/38; P2 ew-fp16 54/54 +
-determinism 5/5; FDIV 1,452/1,452; pooling 19/19 dual-sim; ew-int 15/15 dual-sim;
-runtime leg A 3/3 + leg B 51/51; page contract 54/54 captured QWORDs; Image A
-0 timing violations with constraints met.
+### 16.8 Verification totals
+
+| Suite | Recorded state | Status on this host |
+|---|---|---|
+| Merged offline suite | 79 tests | **78 pass, 1 fail, (0/1 skip)** — the failure is missing untracked evidence (`build/ew-int-page/…`), not RTL. See §16.5 |
+| Pooling corpus, 19 cases, dual sim | 19/19 each | **reproduced: Verilator 19/19, Icarus 19/19**, 0 mismatches, complete 4096-byte BO |
+| Frozen manifest `build/verif/frozen_hashes.json` | 517/518 | **manifest file is absent on this host** (lives under `build/`, untracked). `tests/test_ew_int.py` errors on it. Cannot be re-audited here until regenerated |
+| Vendor conv profiles | 16/16 dual-sim | historical receipts only; not reproduced here |
+| Dual-endpoint modes 0–8 | 9/9 | historical receipts only |
+| P1 live RK3588 differential | 38/38 | historical; needs the board, not this host |
+| P2 ew-fp16 | 54/54 + determinism 5/5 | historical |
+| FDIV | 1,452/1,452 | historical |
+| ew-int | 15/15 dual-sim | historical |
+| Runtime leg A / leg B | 3/3 + 51/51 | historical |
+| Page contract | 54/54 captured QWORDs | historical |
+| **Image A** | 0 timing violations, constraints met | **rebuilt on this host — see §16.2/§16A** |
+| **Image B** | previously failed −92.008 ns | **NOW PASS +2.628 ns, 0 failing, bitstream emitted** |
 
 Superseded figure: **518/518** appears throughout older documents. It is now
 **517/518** because freeze exception #1 authorised exactly one file to change.
+
+**Honest gap:** most of the table above is *historical* evidence from the old
+host. On this host, only the merged suite (78/79) and the pooling corpus dual-sim
+(19/19 each) have been reproduced. Everything else must be re-run before it may
+be cited as evidence for the current tree on this machine.

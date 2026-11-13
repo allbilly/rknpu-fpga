@@ -4,6 +4,18 @@ Operator-facing, copy-paste runbook for the last-mile FPGA session: load one
 emitted image into the XC7K480T volatile SRAM, verify it, run that family's
 host replay, capture evidence, and switch images safely.
 
+> **HOST-PATH UPDATE (2026-11-12).** Every path in this runbook was
+> `/home/fedora/...` when the work ran on the old laptop. On the replacement
+> host they are now `/home/a/...`; all 22 occurrences were mechanically rewritten
+> (`/home/fedora/rknpu-fpga` → `/home/a/rknpu-fpga`,
+> `/home/fedora/vivado/2026.1/Vivado/bin` → `/home/a/AMD/2026.1/Vivado/bin`,
+> `/home/fedora/ypcb/build/hardware-locks/ypcb-jtag.lock` →
+> `/home/a/ypcb/build/hardware-locks/ypcb-jtag.lock`). Both Vivado paths and the
+> lease directory were verified to exist on this host. **If you run this on yet
+> another machine, re-derive these paths rather than copying them.** The bitstream
+> paths inside the runbook also name old-host build stamps; bind the image by
+> SHA-256, never by path or byte size (the four merged images differ by ±1 byte).
+
 Companion documents (authoritative details, keep open):
 
 - `docs/BOARD_RUN_PREP.md` — audited procedure §5 (read-only target audit),
@@ -101,8 +113,8 @@ pgrep -x hw_server; pgrep -x openFPGALoader; pgrep -x xsdb; pgrep -x fxload
 
 # required host tools
 command -v python3 lsusb ss flock sha256sum
-ls -l /home/fedora/vivado/2026.1/Vivado/bin/vivado
-ls -l /home/fedora/vivado/2026.1/Vivado/bin/hw_server
+ls -l /home/a/AMD/2026.1/Vivado/bin/vivado
+ls -l /home/a/AMD/2026.1/Vivado/bin/hw_server
 ```
 
 If the cable is at `03fd:0013` (pre-firmware), initialize the cable RAM only:
@@ -117,7 +129,7 @@ cd ~/ypcb && bash dlc10-init.sh
 ### 1.5 Lease, lock and heavy-job policy
 
 - The **board** is protected by the shared JTAG lease
-  `/home/fedora/ypcb/build/hardware-locks/ypcb-jtag.lock`. Every operation
+  `/home/a/ypcb/build/hardware-locks/ypcb-jtag.lock`. Every operation
   that opens the cable (target audit, load) must hold it with a nonblocking
   exclusive `flock` for its whole duration; stop the owned `hw_server` before
   releasing. The six-page harness takes the lease itself — do not hold the
@@ -134,7 +146,7 @@ cd ~/ypcb && bash dlc10-init.sh
 ### 1.6 Go/No-Go preflight (read-only)
 
 ```sh
-cd /home/fedora/rknpu-fpga
+cd /home/a/rknpu-fpga
 mkdir -p build/board-prep
 python3 tools/host/jtag_preflight.py \
   --out "build/board-prep/$(date -u +%Y%m%dT%H%M%SZ)-session-preflight"
@@ -156,7 +168,7 @@ Any other output: follow §9 decision tree. **Do not program on a No-Go.**
 Use one fresh session root; never overwrite a previous session:
 
 ```sh
-export SESSION="/home/fedora/rknpu-fpga/build/board-prep/$(date -u +%Y%m%dT%H%M%SZ)-board-session"
+export SESSION="/home/a/rknpu-fpga/build/board-prep/$(date -u +%Y%m%dT%H%M%SZ)-board-session"
 mkdir -p "$SESSION"/{preflight,target-audit,load-src,load-dst,replay}
 export SESSION_META="$SESSION/session-meta.txt"
 {
@@ -164,7 +176,7 @@ export SESSION_META="$SESSION/session-meta.txt"
   echo "operator=${USER:-unknown}"
   echo "authorization=<copy the user's exact wording here>"
   echo "target=localhost:3125/xilinx_tcf/Xilinx/80802026a77a01"
-  echo "lease=/home/fedora/ypcb/build/hardware-locks/ypcb-jtag.lock"
+  echo "lease=/home/a/ypcb/build/hardware-locks/ypcb-jtag.lock"
   echo "expected_idcode=23751093 expected_dna=004E544714C705C"
   echo "board_config_voltage=1.8 board_cfgbvs=GND (user-confirmed: yes/no)"
   echo "led_active_low=<0 or 1, source>"
@@ -191,7 +203,7 @@ Copy the whole block into one shell so `flock`/`trap` stay attached to it.
 
 ```sh
 export IMAGE_KIND=six-page
-export BIT=/home/fedora/rknpu-fpga/build/jtag-dual-image/20261109T160627Z/implementation/rk_jtag_dual.bit
+export BIT=/home/a/rknpu-fpga/build/jtag-dual-image/20261109T160627Z/implementation/rk_jtag_dual.bit
 export EXPECTED_ACCESS=00000000        # six-page image is untagged
 export EXPECTED_BIT_SHA=81eef4cdcf97c3c86f34b4cce64ba3f436c4da22982950ea11e4b31fff674d39
 ```
@@ -200,7 +212,7 @@ export EXPECTED_BIT_SHA=81eef4cdcf97c3c86f34b4cce64ba3f436c4da22982950ea11e4b31f
 
 ```sh
 export IMAGE_KIND=ew
-export BIT=/home/fedora/rknpu-fpga/build/host-jtag-preparation/20261109T210015Z-emission/bitstream/host-user2-ew.bit
+export BIT=/home/a/rknpu-fpga/build/host-jtag-preparation/20261109T210015Z-emission/bitstream/host-user2-ew.bit
 export EXPECTED_ACCESS=ec9ecd41        # EW emission sets USR_ACCESS=ec9ecd41
 export EXPECTED_BIT_SHA=b373ee7000cf23b727a06743b0025760610b6eba6a441af14725a1bfcf75f59a
 ```
@@ -209,9 +221,9 @@ export EXPECTED_BIT_SHA=b373ee7000cf23b727a06743b0025760610b6eba6a441af14725a1bf
 
 ```sh
 set -euo pipefail
-export LOCK=/home/fedora/ypcb/build/hardware-locks/ypcb-jtag.lock
-export VIVADO=/home/fedora/vivado/2026.1/Vivado/bin/vivado
-export HWSERVER=/home/fedora/vivado/2026.1/Vivado/bin/hw_server
+export LOCK=/home/a/ypcb/build/hardware-locks/ypcb-jtag.lock
+export VIVADO=/home/a/AMD/2026.1/Vivado/bin/vivado
+export HWSERVER=/home/a/AMD/2026.1/Vivado/bin/hw_server
 export TARGET=localhost:3125/xilinx_tcf/Xilinx/80802026a77a01
 export LOAD="$SESSION/load-$IMAGE_KIND"
 mkdir -p "$LOAD"
@@ -233,7 +245,7 @@ python3 - "$LOAD" "$BIT" "$EXPECTED_ACCESS" "$TARGET" <<'PY'
 from pathlib import Path
 import sys
 load, bit, access, target = Path(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4]
-template = Path('/home/fedora/rknpu-fpga/verification/runs/2026-10-27-host-user2-fpga/'
+template = Path('/home/a/rknpu-fpga/verification/runs/2026-10-27-host-user2-fpga/'
                 'hardware/program-template.tcl.in').read_text()
 values = {
     '@TARGET@': '{' + target + '}',
@@ -317,11 +329,11 @@ released the lease. The harness now takes the lease itself.
 ### 4.1 Offline check first (no hardware)
 
 ```sh
-cd /home/fedora/rknpu-fpga
+cd /home/a/rknpu-fpga
 python3 tools/host/run_jtag_dual_hardware.py --check \
   --image 81eef4cdcf97c3c86f34b4cce64ba3f436c4da22982950ea11e4b31fff674d39 \
   --target localhost:3125/xilinx_tcf/Xilinx/80802026a77a01 \
-  --lease /home/fedora/ypcb/build/hardware-locks/ypcb-jtag.lock \
+  --lease /home/a/ypcb/build/hardware-locks/ypcb-jtag.lock \
   --out "$SESSION/offline-check-sixpage"
 # expect exit 0, "PASS YPCB_JTAG_DUAL_HARDWARE --check ...", modes 0-6
 ```
@@ -329,13 +341,13 @@ python3 tools/host/run_jtag_dual_hardware.py --check \
 ### 4.2 Hardware replay (modes 1–6 then mode 0)
 
 ```sh
-cd /home/fedora/rknpu-fpga
+cd /home/a/rknpu-fpga
 python3 tools/host/run_jtag_dual_hardware.py \
   --authorized \
   --authorization-note "$(sed -n 's/^authorization=//p' "$SESSION_META")" \
   --image 81eef4cdcf97c3c86f34b4cce64ba3f436c4da22982950ea11e4b31fff674d39 \
   --target localhost:3125/xilinx_tcf/Xilinx/80802026a77a01 \
-  --lease /home/fedora/ypcb/build/hardware-locks/ypcb-jtag.lock \
+  --lease /home/a/ypcb/build/hardware-locks/ypcb-jtag.lock \
   --source-tag none \
   --mode 1 --mode 2 --mode 3 --mode 4 --mode 5 --mode 6 --mode 0 \
   --out "$SESSION/replay-sixpage"
@@ -420,7 +432,7 @@ Remaining blockers before an EW load:
 
 ```sh
 mkdir -p "$SESSION/replay-ew"
-cd /home/fedora/rknpu-fpga
+cd /home/a/rknpu-fpga
 python3 tools/host/prepare.py verify build/host-jtag-preparation/20261109T210015Z \
   | tee "$SESSION/replay-ew/prepare-admission.json"
 # GO only if the status is READY_FOR_SEPARATELY_AUTHORIZED_BUILD with no blockers.
@@ -438,7 +450,7 @@ and the EW bitstream path. The same acceptance check must print
 Run the offline check first (no hardware), then the hardware replay:
 
 ```sh
-cd /home/fedora/rknpu-fpga
+cd /home/a/rknpu-fpga
 mkdir -p "$SESSION/replay-ew"
 # offline: validates image SHA/tag, target/lease syntax, admission, 9 captured
 # replays + E1 plan; touches no USB/lease/socket/Vivado/hw_server.
@@ -446,7 +458,7 @@ python3 tools/host/run_jtag_ew_hardware.py --check \
   --image b373ee7000cf23b727a06743b0025760610b6eba6a441af14725a1bfcf75f59a \
   --source-tag ec9ecd41 \
   --target localhost:3125/xilinx_tcf/Xilinx/80802026a77a01 \
-  --lease /home/fedora/ypcb/build/hardware-locks/ypcb-jtag.lock \
+  --lease /home/a/ypcb/build/hardware-locks/ypcb-jtag.lock \
   --out "$SESSION/replay-ew/offline-check"
 # expect PASS_CHECK when admission is ready, or PASS_CHECK_PENDING_ADMISSION
 # (exit 0, hardware_accessed=false) until the human board reviewer signs.
@@ -456,14 +468,14 @@ Then the hardware replay (only after §5.1 admission is READY, the user has
 authorized the EW load+replay, and §3.2/§3.3/§3.4 `PASS_LOAD ew` has run):
 
 ```sh
-cd /home/fedora/rknpu-fpga
+cd /home/a/rknpu-fpga
 python3 tools/host/run_jtag_ew_hardware.py \
   --authorized \
   --authorization-note "<copy the user's exact EW authorization wording>" \
   --image b373ee7000cf23b727a06743b0025760610b6eba6a441af14725a1bfcf75f59a \
   --source-tag ec9ecd41 \
   --target localhost:3125/xilinx_tcf/Xilinx/80802026a77a01 \
-  --lease /home/fedora/ypcb/build/hardware-locks/ypcb-jtag.lock \
+  --lease /home/a/ypcb/build/hardware-locks/ypcb-jtag.lock \
   --out "$SESSION/replay-ew/hardware"
 ```
 
@@ -654,7 +666,7 @@ EW_BIT_SHA=b373ee7000cf23b727a06743b0025760610b6eba6a441af14725a1bfcf75f59a
 EW_BIT_BYTES=18735213
 EW_USR_ACCESS=ec9ecd41
 TARGET=localhost:3125/xilinx_tcf/Xilinx/80802026a77a01
-LEASE=/home/fedora/ypcb/build/hardware-locks/ypcb-jtag.lock
+LEASE=/home/a/ypcb/build/hardware-locks/ypcb-jtag.lock
 DNA=004E544714C705C
 IDCODE=23751093
 PART=xc7k480tffg1156-2
