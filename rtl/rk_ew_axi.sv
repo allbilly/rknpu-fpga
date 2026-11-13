@@ -26,6 +26,14 @@ module rk_ew_axi #(
     output logic s_axil_rvalid,
     input logic s_axil_rready,
     output logic irq,
+    // NEW (additive): the engine job-active signal, for the EW aperture's
+    // `page_busy` ownership input. Driven from the existing `core_busy`
+    // (= rk_ew_dma.busy), so this exposes state rather than changing behaviour.
+    // Without it the aperture cannot tell that the engine owns the banks, and a
+    // host staging write during a running job would corrupt the operands.
+    output logic busy,
+    // FINDING 6: real task count from rk_ew job control (previously internal).
+    output logic [31:0] completed_tasks,
     output logic [3:0] m_axi_awid, m_axi_arid,
     output logic [30:0] m_axi_awaddr, m_axi_araddr,
     output logic [7:0] m_axi_awlen, m_axi_arlen,
@@ -60,6 +68,11 @@ module rk_ew_axi #(
     logic mem_req_valid, mem_req_ready, mem_req_write, mem_rsp_valid, mem_rsp_ready, mem_rsp_error;
     logic [31:0] mem_req_addr;
     logic [15:0] mem_req_wdata, mem_rsp_rdata;
+
+    assign busy = core_busy;
+    // FINDING 6: expose the already-computed count.
+    assign completed_tasks = core_completed_tasks;
+
 
     rk_job_control control(.*);
     rk_ew_dma #(.TIMEOUT_CYCLES(TIMEOUT_CYCLES), .MAX_TASKS(MAX_TASKS)) engine (

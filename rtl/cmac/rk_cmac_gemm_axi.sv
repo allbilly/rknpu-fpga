@@ -52,6 +52,8 @@ module rk_cmac_gemm_axi #(
     input  logic        s_axil_rready,
     // Result slot full, held until the host acknowledges.
     output logic        irq,
+    // FINDING 6: real task count (computed at :75), previously unexported.
+    output logic [31:0] completed_tasks,
     // True from an accepted submit until the result is acknowledged; the dual
     // endpoint uses it to keep the other pages off the memory port.
     output logic        busy,
@@ -108,6 +110,9 @@ module rk_cmac_gemm_axi #(
     // `rk_cmac_job_control` exposes the result slot but not an "active" flag,
     // so busy is derived from the engine and the launch handshake.
     assign busy = rst_n && (core_busy || core_start_valid) && !irq;
+    // FINDING 6: expose the already-computed count.
+    assign completed_tasks = core_completed_tasks;
+
 
     initial begin
         if (TIMEOUT_CYCLES == 0)

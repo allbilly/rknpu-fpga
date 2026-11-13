@@ -83,6 +83,32 @@ module rk_ppu_pool_band_axi #(
         page_index = IDX_BITS'((address - BAND_BASE) >> 12);
     endfunction
 
+    // ---- child window normalisation -------------------------------------
+    // Each corpus page is a 4 KiB AXI4-Lite slave whose register decode is
+    // PAGE-RELATIVE: `rk_ppu_pool_corpus_axi.sv` matches `case (write_address)`
+    // against 32'h0c/0x10/0x14/0x18 and the read path against 32'h00..0x2c.
+    // The proven corpus image therefore hands the child `{20'd0, addr[11:0]}`
+    // (fpga/ypcb_ppu_corpus_top.sv:175 and :185).
+    //
+    // This wrapper previously forwarded the RAW ABSOLUTE parent address instead,
+    // so with a page at 0x0004_0000 the child compared 0x0004_000c against
+    // 32'h0c, matched nothing, and fail-closed EVERY register access with SLVERR
+    // — the pooling family was register-inaccessible in every image while the
+    // page-level replay (which drives the corpus top, never this band) still
+    // passed 19/19.
+    //
+    // Selection stays on the absolute address (`page_ok` / `page_index` above):
+    // the child only ever needs to know where inside its own 4 KiB window the
+    // access lands. The offset is taken from the same `address - BAND_BASE`
+    // subtraction the page index uses, so the two can never disagree and a
+    // non-4 KiB-aligned BAND_BASE still yields the right intra-page offset.
+    // NOTE: the child's `BASE`/`BYTES` parameters bound its MEMORY aperture
+    // (rk_ppu_pool_corpus_dma `in_aperture`/`APERTURE_END`), not its AXI decode,
+    // so normalising here does not do double duty with them.
+    function automatic logic [31:0] page_offset(input logic [31:0] address);
+        page_offset = 32'((address - BAND_BASE) & 32'h0000_0FFF);
+    endfunction
+
     // ---- per-page buses -------------------------------------------------
     wire [N_PAGES-1:0] pg_awvalid, pg_awready, pg_wvalid, pg_wready;
     wire [N_PAGES-1:0] pg_bvalid, pg_arvalid, pg_arready, pg_rvalid;
@@ -233,7 +259,7 @@ module rk_ppu_pool_band_axi #(
             .TIMEOUT_CYCLES(TIMEOUT_CYCLES)
         ) pool_page (
             .clk(clk), .rst_n(rst_n), .memory_ready(memory_ready),
-            .s_axil_awaddr(s_axil_awaddr),
+            .s_axil_awaddr(page_offset(s_axil_awaddr)),
             .s_axil_awprot(s_axil_awprot),
             .s_axil_awvalid(pg_awvalid[p]), .s_axil_awready(pg_awready[p]),
             .s_axil_wdata(s_axil_wdata), .s_axil_wstrb(s_axil_wstrb),
@@ -241,7 +267,7 @@ module rk_ppu_pool_band_axi #(
             .s_axil_bresp(pg_bresp[p*2 +: 2]), .s_axil_bvalid(pg_bvalid[p]),
             .s_axil_bready(s_axil_bready && pv_aw_q &&
                            (aw_page_q == IDX_BITS'(p))),
-            .s_axil_araddr(s_axil_araddr),
+            .s_axil_araddr(page_offset(s_axil_araddr)),
             .s_axil_arprot(s_axil_arprot),
             .s_axil_arvalid(pg_arvalid[p]), .s_axil_arready(pg_arready[p]),
             .s_axil_rdata(pg_rdata[p*32 +: 32]),

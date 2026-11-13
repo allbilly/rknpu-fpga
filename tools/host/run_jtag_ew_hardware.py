@@ -2,7 +2,7 @@
 """Pinned physical replay wrapper for the emitted EW image (`ypcb_jtag_ew_top`).
 
 This is the reviewed entry point approved by the Lead for the EW image
-`b373ee7000cf23b727a06743b0025760610b6eba6a441af14725a1bfcf75f59a`
+`2af6a8a5c3813ed472376e990d290aaac7ee59b89b40f025ff4a80b670999fc3`
 (`USR_ACCESS=ec9ecd41`). It is the archived audited raw-command pattern from
 `verification/runs/2026-10-27-host-user2-fpga/hardware/{run_sram_tests.py,run_jobs.py}`
 pinned into the repo:
@@ -59,11 +59,11 @@ from tools import dma_fixtures  # noqa: E402
 from tools.host import native_link, run_jtag_dual_hardware as dual, transport  # noqa: E402
 
 TOOL = 'tools/host/run_jtag_ew_hardware.py'
-EW_IMAGE_SHA = 'b373ee7000cf23b727a06743b0025760610b6eba6a441af14725a1bfcf75f59a'
+EW_IMAGE_SHA = '2af6a8a5c3813ed472376e990d290aaac7ee59b89b40f025ff4a80b670999fc3'
 EW_USR_ACCESS = 'ec9ecd41'
 EW_TOP = 'ypcb_jtag_ew_top'
-EW_BITSTREAM = ROOT / 'build/host-jtag-preparation/20261109T210015Z-emission/bitstream/host-user2-ew.bit'
-EW_PACKAGE = ROOT / 'build/host-jtag-preparation/20261109T210015Z'
+EW_BITSTREAM = ROOT / 'build/host-jtag-preparation/20261111T192430Z-emission/bitstream/host-user2-ew.bit'
+EW_PACKAGE = ROOT / 'build/host-jtag-preparation/20261111T193412Z'
 DEFAULT_TARGET = dual.DEFAULT_TARGET
 DEFAULT_LEASE = dual.DEFAULT_LEASE
 BRIDGE_PORT = 3741

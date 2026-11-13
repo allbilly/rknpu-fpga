@@ -122,16 +122,39 @@ module rk_ew_aperture #(
                                             {1'b0, APERTURE_BYTES});
     endfunction
 
-    // ---- host front-end state --------------------------------------------
-    localparam logic [2:0] H_IDLE = 3'd0, H_WRITE = 3'd1, H_WRESP = 3'd2,
-                           H_READ = 3'd3, H_RRESP = 3'd4, H_ERR = 3'd5;
-    logic [2:0] hstate_q;
-    logic [31:0] haddr_q, hwdata_q;
-    logic [2:0]  hprot_q;
-    logic [3:0]  hstrb_q;
-    logic        hwrite_q;
+    // ---- host front-end -------------------------------------------------
+    // The host path is the REVIEWED rk_axil_mem_bridge per bank, exactly as the
+    // proven ew-int aperture does (rtl/rk_ew_int_aperture.sv:233-250). There is
+    // no hand-rolled host FSM any more.
+    //
+    // WHY THIS WAS REPLACED: the previous implementation drove the bank with
+    // `hwdata_q[15:0]` and the unchanged absolute address once per 32-bit AXI
+    // beat, so it stored only the LOW halfword of every 32-bit word and silently
+    // DISCARDED the high halfword. Its own header claimed it was "built from the
+    // reviewed rk_axil_mem_bridge + rk_bram pair", but it instantiated none.
+    // Staging a 4096-byte EW operand would have written 2048 bytes of real data
+    // and corrupted the layout with NO fault -- the worst failure mode here.
+    // Evidence: build/unified-image/EW_APERTURE_HALFWORD_DEFECT_20261112.md
+    //
+    // The host AXI request is captured once, then run through the bridge for the
+    // selected bank; the bridge performs the correct LO+HI halfword pair.
+    logic [31:0] host_awaddr_q, host_wdata_q, host_araddr_q;
+    logic [2:0]  host_awprot_q, host_arprot_q;
+    logic [3:0]  host_wstrb_q;
+
+    // Host response routing / hole handling (declared before the bank generate
+    // block that drives them).
+    wire [NBANKS-1:0] bank_host_busy;
+    logic [NBANKS-1:0] bank_awready_v, bank_wready_v, bank_arready_v;
+    // Per-bank bridge responses (driven by the generate block below).
+    logic [NBANKS-1:0]      bank_b_bvalid_v, bank_r_rvalid_v;
+    logic [NBANKS*2-1:0]    bank_b_bresp_v, bank_r_rresp_v;
+    logic [NBANKS*32-1:0]   bank_r_rdata_v;
+    // Host output selection.
+    logic [31:0] host_r_rdata_v;
     logic [IDX_BITS-1:0] hbank_q;
-    logic        herr_q;
+    logic [IDX_BITS-1:0] bank_rsp_bank_q;   // bank the in-flight request targeted
+    logic hole_bvalid_q, hole_rvalid_q, hole_err_q;
 
     // ---- engine front-end state ------------------------------------------
     localparam logic [2:0] E_IDLE = 3'd0, E_REQ = 3'd1, E_RSP = 3'd2, E_ERR = 3'd3;
@@ -150,53 +173,145 @@ module rk_ew_aperture #(
     wire [NBANKS*16-1:0] bank_rsp_rdata;
     wire [NBANKS-1:0]    bank_rsp_error;
 
-    // Port owner: alternates per transaction so neither client can starve.
-    logic eng_owns_q;
-    wire no_txn = (hstate_q == H_IDLE) && (estate_q == E_IDLE);
-    wire host_wants = (hstate_q == H_IDLE) && s_axil_awvalid && s_axil_arvalid ? 1'b1 : 1'b0;
-    wire host_req_w = (hstate_q == H_IDLE) && s_axil_awvalid;
-    wire host_req_r = (hstate_q == H_IDLE) && s_axil_arvalid;
-    wire eng_req    = (estate_q == E_IDLE) && engine_req_valid;
+    // Port owner. The host owns a bank while any per-bank bridge has an
+    // accepted, unfinished transaction (bank_host_busy) or while a hole response
+    // is pending; the engine may only take a bank when the host holds none.
+    // This is the same discipline the proven ew-int aperture uses.
+    wire host_active = (|bank_host_busy) | hole_bvalid_q | hole_rvalid_q;
+    wire no_txn = !host_active && (estate_q == E_IDLE);
+    wire eng_req = (estate_q == E_IDLE) && engine_req_valid;
+    wire grant_eng = no_txn && eng_req;
 
-    wire grant_host = no_txn && host_req_w;
-    wire grant_eng  = no_txn && !host_req_w && eng_req;
+    // ---- per-bank host bridges + engine mux ------------------------------
+    // Mirrors rtl/rk_ew_int_aperture.sv:229-260 (the PROVEN pattern).
+    logic host_addr_hit;
+    assign host_addr_hit = in_aperture(host_awaddr_q) || in_aperture(host_araddr_q);
 
-    // ---- per-bank request routing ---------------------------------------
     for (genvar g = 0; g < NBANKS; g = g + 1) begin : g_banks
-        wire hsel = (hbank_q == IDX_BITS'(g));
-        wire esel = (ebank_q == IDX_BITS'(g));
-        // Exactly one client drives this bank: the one that owns the port for
-        // the transaction in flight. An unselected bank sees no request.
-        assign bank_req_valid[g] = (hstate_q != H_IDLE && hsel) ? 1'b1 :
-                                   (estate_q != E_IDLE && esel) ? 1'b1 : 1'b0;
-        assign bank_req_write[g] = (hstate_q != H_IDLE) ? hwrite_q : ewrite_q;
-        assign bank_req_addr[g*32 +: 32] = (hstate_q != H_IDLE) ? haddr_q : eaddr_q;
-        assign bank_req_wdata[g*16 +: 16] = (hstate_q != H_IDLE) ? hwdata_q[15:0]
-                                                                : ewdata_q;
-        assign bank_rsp_ready[g] = 1'b1;
+        localparam logic [31:0] BANK_BASE =
+            (g == 0) ? BANK_A_BASE :
+            (g == 1) ? BANK_B_BASE :
+            (g == 2) ? BANK_D_BASE :
+            (g == 3) ? BANK_S_BASE :
+            (g == 4) ? BANK_C_BASE : BANK_T_BASE;
+        localparam int unsigned BANK_BYTES =
+            (g == 0) ? BANK_A_BYTES :
+            (g == 1) ? BANK_B_BYTES :
+            (g == 2) ? BANK_D_BYTES :
+            (g == 3) ? BANK_S_BYTES :
+            (g == 4) ? BANK_C_BYTES : BANK_T_BYTES;
+
+        wire bank_sel_w = (hbank_q == IDX_BITS'(g));
+        wire eng_req_owner = (estate_q == E_REQ) && (ebank_q == IDX_BITS'(g));
+        wire eng_rsp_owner = (estate_q == E_RSP) && (ebank_q == IDX_BITS'(g));
+
+        wire bridge_req_valid, bridge_req_ready, bridge_req_write;
+        wire [31:0] bridge_req_addr;
+        wire [15:0] bridge_req_wdata;
+        wire bridge_rsp_valid, bridge_rsp_ready;
+        wire [15:0] bridge_rsp_rdata;
+        wire bridge_rsp_error;
+        wire bank_awready, bank_wready, bank_arready, bank_bvalid, bank_rvalid;
+        assign bank_awready_v[g] = bank_awready;
+        assign bank_wready_v[g] = bank_wready;
+        assign bank_arready_v[g] = bank_arready;
+        wire [1:0] bank_bresp, bank_rresp;
+        wire [31:0] bank_rdata;
+
+        wire host_enable = rst_n && !page_busy;
+        // Select from the LIVE address on the accept cycle; the bridge registers
+        // the address internally, so a stale capture must not gate it.
+        wire live_write_sel = s_axil_awvalid && s_axil_wvalid
+                              && (bank_sel(s_axil_awaddr) == IDX_BITS'(g))
+                              && bank_hit(s_axil_awaddr);
+        wire live_read_sel  = s_axil_arvalid
+                              && (bank_sel(s_axil_araddr) == IDX_BITS'(g))
+                              && bank_hit(s_axil_araddr);
+        wire host_sel = live_write_sel || live_read_sel;
+
+        rk_axil_mem_bridge #(.BASE(BANK_BASE), .BYTES(33'(BANK_BYTES))
+        ) host_bridge (
+            .clk(clk), .rst_n(rst_n), .host_enable(host_enable),
+            .busy(bank_host_busy[g]),
+            .s_axil_awaddr(s_axil_awaddr), .s_axil_awprot(s_axil_awprot),
+            .s_axil_awvalid(s_axil_awvalid && host_sel),
+            .s_axil_awready(bank_awready),
+            .s_axil_wdata(s_axil_wdata), .s_axil_wstrb(s_axil_wstrb),
+            .s_axil_wvalid(s_axil_wvalid && host_sel),
+            .s_axil_wready(bank_wready),
+            .s_axil_bresp(bank_bresp), .s_axil_bvalid(bank_bvalid),
+            .s_axil_bready(s_axil_bready),
+            .s_axil_araddr(s_axil_araddr), .s_axil_arprot(s_axil_arprot),
+            .s_axil_arvalid(s_axil_arvalid && host_sel),
+            .s_axil_arready(bank_arready),
+            .s_axil_rdata(bank_rdata), .s_axil_rresp(bank_rresp),
+            .s_axil_rvalid(bank_rvalid),
+            .s_axil_rready(s_axil_rready),
+            .mem_req_valid(bridge_req_valid), .mem_req_ready(bridge_req_ready),
+            .mem_req_write(bridge_req_write), .mem_req_addr(bridge_req_addr),
+            .mem_req_wdata(bridge_req_wdata),
+            .mem_rsp_valid(bridge_rsp_valid), .mem_rsp_ready(bridge_rsp_ready),
+            .mem_rsp_rdata(bridge_rsp_rdata), .mem_rsp_error(bridge_rsp_error)
+        );
+
+        // Request-port mux: the engine owns only its selected bank and only in
+        // the request phase; the host bridge owns the bank otherwise.
+        assign bank_req_valid[g] = eng_req_owner ? 1'b1 : bridge_req_valid;
+        assign bank_req_write[g] = eng_req_owner ? ewrite_q : bridge_req_write;
+        assign bank_req_addr[g*32 +: 32] = eng_req_owner ? eaddr_q : bridge_req_addr;
+        assign bank_req_wdata[g*16 +: 16] = eng_req_owner ? ewdata_q
+                                                          : bridge_req_wdata;
+        assign bridge_req_ready = eng_req_owner ? 1'b0 : bank_req_ready[g];
+        assign bank_rsp_ready[g] = eng_rsp_owner ? 1'b1 : bridge_rsp_ready;
+        assign bridge_rsp_valid = (eng_rsp_owner || eng_req_owner) ? 1'b0
+                                                                  : bank_rsp_valid[g];
+        assign bridge_rsp_rdata = bank_rsp_rdata[g*16 +: 16];
+        assign bridge_rsp_error = bank_rsp_error[g];
+
+        // The host's AXI response comes from whichever bank the request selected.
+        // Per-bank response vectors (declared above; NEVER assigned from two
+        // generate iterations -- that is a multiple-driver error).
+        assign bank_b_bvalid_v[g] = bank_bvalid;
+        assign bank_b_bresp_v[g*2 +: 2] = bank_bresp;
+        assign bank_r_rvalid_v[g] = bank_rvalid;
+        assign bank_r_rdata_v[g*32 +: 32] = bank_rdata;
+        assign bank_r_rresp_v[g*2 +: 2] = bank_rresp;
     end
 
-    // One bank's response is routed back to the client that owns it.
-    wire [NBANKS-1:0] bank_rsp_v;
-    for (genvar g = 0; g < NBANKS; g = g + 1) begin : g_bank_rsp
-        assign bank_rsp_v[g] = bank_rsp_valid[g];
-    end
+    // ---- host response selection (selected bank) --------------------------
+    assign host_r_rdata_v  = bank_r_rdata_v[hbank_q*32 +: 32];
 
-    wire hbank_rsp = (hstate_q != H_IDLE) ? bank_rsp_valid[hbank_q] : 1'b0;
-    wire ebank_rsp = (estate_q != E_IDLE) ? bank_rsp_valid[ebank_q] : 1'b0;
+    // ---- host AXI slave outputs -------------------------------------------
+    // The per-bank bridges own the ready/valid handshakes. A request that decodes
+    // to NO bank (an aperture HOLE) must still be answered -- with SLVERR, never
+    // a hang -- so a hole is turned into an explicit error response here.
 
-    // ---- host AXI slave --------------------------------------------------
-    // Register the request, then run one bank transaction, then respond. Holes
-    // inside the decoded aperture and protected access are explicit SLVERR.
-    assign s_axil_awready = rst_n && (hstate_q == H_IDLE) && !page_busy;
-    assign s_axil_wready  = rst_n && (hstate_q == H_IDLE) && !page_busy;
-    assign s_axil_arready = rst_n && (hstate_q == H_IDLE) && !page_busy;
-    assign s_axil_bvalid  = rst_n && (hstate_q == H_WRESP || hstate_q == H_ERR);
-    assign s_axil_rvalid  = rst_n && (hstate_q == H_RRESP || hstate_q == H_ERR);
-    assign s_axil_bresp   = (hstate_q == H_ERR || herr_q) ? 2'b10 : 2'b00;
-    assign s_axil_rresp   = (hstate_q == H_ERR || herr_q) ? 2'b10 : 2'b00;
-    assign s_axil_rdata   = hstate_q == H_RRESP ? bank_rsp_rdata[hbank_q*16 +: 16]
-                                                : 16'h0;
+    // Holes: decoded inside the 1 MiB aperture but in no physical bank.
+    wire hole_write = s_axil_awvalid && s_axil_wvalid && in_aperture(s_axil_awaddr)
+                      && !bank_hit(s_axil_awaddr);
+    wire hole_read  = s_axil_arvalid && !(s_axil_awvalid && s_axil_wvalid)
+                      && in_aperture(s_axil_araddr) && !bank_hit(s_axil_araddr);
+
+    // Ready comes from the SELECTED bank's bridge (they arbitrate per channel),
+    // gated by ownership and by a pending hole response. Leaving the real ready
+    // outputs undriven (as an earlier version did) makes every host access hang.
+    // (bank_*ready_v are declared once, above the generate block.)
+    assign s_axil_awready = rst_n && !page_busy && !hole_bvalid_q
+                          && bank_awready_v[hbank_q];
+    assign s_axil_wready  = rst_n && !page_busy && !hole_bvalid_q
+                          && bank_wready_v[hbank_q];
+    assign s_axil_arready = rst_n && !page_busy && !hole_rvalid_q
+                          && bank_arready_v[hbank_q];
+
+    assign s_axil_bvalid  = (|bank_b_bvalid_v) | hole_bvalid_q;
+    assign s_axil_rvalid  = (|bank_r_rvalid_v) | hole_rvalid_q;
+    // Report the SELECTED bank's real response code, not a hardwired OKAY: a
+    // downstream SLVERR must reach the host, not be silently swallowed.
+    assign s_axil_bresp   = (hole_bvalid_q && hole_err_q) ? 2'b10
+                          : bank_b_bresp_v[hbank_q*2 +: 2];
+    assign s_axil_rresp   = (hole_rvalid_q && hole_err_q) ? 2'b10
+                          : bank_r_rresp_v[hbank_q*2 +: 2];
+    assign s_axil_rdata   = hole_rvalid_q ? 32'h0 : host_r_rdata_v;
 
     // ---- engine serialized master ---------------------------------------
     assign engine_req_ready = rst_n && (estate_q == E_IDLE);
@@ -208,55 +323,44 @@ module rk_ew_aperture #(
     // ---- ownership / sequencing ------------------------------------------
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            hstate_q <= H_IDLE; herr_q <= 1'b0;
-            haddr_q <= '0; hwdata_q <= '0; hprot_q <= '0; hstrb_q <= '0;
-            hwrite_q <= 1'b0; hbank_q <= '0;
+            host_awaddr_q <= '0; host_wdata_q <= '0; host_araddr_q <= '0;
+            host_awprot_q <= '0; host_arprot_q <= '0; host_wstrb_q <= '0;
+            hole_bvalid_q <= 1'b0; hole_rvalid_q <= 1'b0; hole_err_q <= 1'b0;
+            hbank_q <= '0; bank_rsp_bank_q <= '0;
             estate_q <= E_IDLE; eerr_q <= 1'b0;
             eaddr_q <= '0; ewdata_q <= '0; ewrite_q <= 1'b0; ebank_q <= '0;
-            eng_owns_q <= 1'b0;
         end else begin
-            // ---------- host write path ----------
-            if (hstate_q == H_IDLE && s_axil_awvalid && s_axil_wvalid && !page_busy) begin
-                // Both AW and W in the same cycle (a host may assert them together;
-                // the earlier page wrappers deadlocked on this).
-                haddr_q <= s_axil_awaddr; hprot_q <= s_axil_awprot;
-                hwdata_q <= s_axil_wdata; hstrb_q <= s_axil_wstrb;
-                hwrite_q <= 1'b1;
-                if (s_axil_awprot != 3'b000 || s_axil_wstrb != 4'hf ||
-                    !in_aperture(s_axil_awaddr) || !bank_hit(s_axil_awaddr)) begin
-                    herr_q <= 1'b1; hstate_q <= H_ERR;
-                end else begin
-                    herr_q <= 1'b0; hbank_q <= bank_sel(s_axil_awaddr);
-                    hstate_q <= H_WRITE;
-                end
+            // ---------- host request capture (one transaction at a time) -----
+            // The address/data are latched so the per-bank bridge sees a stable
+            // request; the bridge then performs the correct LO+HI halfword pair.
+            // Write request: capture the AW address/data channels. The write
+            // bank is latched from AW specifically.
+            if (s_axil_awvalid && s_axil_awready) begin
+                host_awaddr_q <= s_axil_awaddr; host_awprot_q <= s_axil_awprot;
+                hbank_q <= bank_sel(s_axil_awaddr);
+                bank_rsp_bank_q <= bank_sel(s_axil_awaddr);
             end
-            // ---------- host read path ----------
-            if (hstate_q == H_IDLE && !(s_axil_awvalid && s_axil_wvalid) &&
-                s_axil_arvalid && !page_busy) begin
-                haddr_q <= s_axil_araddr; hprot_q <= s_axil_arprot;
-                hwrite_q <= 1'b0;
-                if (s_axil_arprot != 3'b000 || !in_aperture(s_axil_araddr) ||
-                    !bank_hit(s_axil_araddr)) begin
-                    herr_q <= 1'b1; hstate_q <= H_ERR;
-                end else begin
-                    herr_q <= 1'b0; hbank_q <= bank_sel(s_axil_araddr);
-                    hstate_q <= H_READ;
-                end
+            if (s_axil_wvalid && s_axil_wready) begin
+                host_wdata_q <= s_axil_wdata; host_wstrb_q <= s_axil_wstrb;
             end
-            if (hstate_q == H_WRITE && bank_req_ready[hbank_q]) hstate_q <= H_WRESP;
-            if (hstate_q == H_READ  && bank_req_ready[hbank_q]) hstate_q <= H_RRESP;
-            if ((hstate_q == H_WRESP) && s_axil_bvalid && s_axil_bready) hstate_q <= H_IDLE;
-            if ((hstate_q == H_RRESP) && s_axil_rvalid && s_axil_rready) hstate_q <= H_IDLE;
-            if ((hstate_q == H_ERR) && !(s_axil_bvalid && !s_axil_bready) &&
-                !(s_axil_rvalid && !s_axil_rready)) begin
-                if (!s_axil_bready && !s_axil_rready) hstate_q <= H_ERR;
-                else hstate_q <= H_IDLE;
+            // Read request: capture the AR address. It has priority for the
+            // response bank ONLY when it is the transaction in flight.
+            if (s_axil_arvalid && s_axil_arready) begin
+                host_araddr_q <= s_axil_araddr; host_arprot_q <= s_axil_arprot;
+                hbank_q <= bank_sel(s_axil_araddr);
+                bank_rsp_bank_q <= bank_sel(s_axil_araddr);
             end
+
+            // ---------- aperture HOLE -> explicit SLVERR, never a hang --------
+            if (hole_write) begin hole_bvalid_q <= 1'b1; hole_err_q <= 1'b1; end
+            else if (hole_bvalid_q && s_axil_bready) hole_bvalid_q <= 1'b0;
+            if (hole_read) begin hole_rvalid_q <= 1'b1; hole_err_q <= 1'b1; end
+            else if (hole_rvalid_q && s_axil_rready) hole_rvalid_q <= 1'b0;
 
             // ---------- engine path ----------
             if (grant_eng) begin
                 eaddr_q <= engine_req_addr; ewdata_q <= engine_req_wdata;
-                ewrite_q <= engine_req_write; eng_owns_q <= 1'b1;
+                ewrite_q <= engine_req_write;
                 if (!in_aperture(engine_req_addr) || !bank_hit(engine_req_addr)) begin
                     eerr_q <= 1'b1; estate_q <= E_ERR;
                 end else begin
@@ -266,10 +370,10 @@ module rk_ew_aperture #(
             end
             if (estate_q == E_REQ && bank_req_ready[ebank_q]) estate_q <= E_RSP;
             if (estate_q == E_RSP && engine_rsp_ready) begin
-                estate_q <= E_IDLE; eng_owns_q <= 1'b0;
+                estate_q <= E_IDLE;
             end
             if (estate_q == E_ERR && engine_rsp_ready) begin
-                estate_q <= E_IDLE; eng_owns_q <= 1'b0; eerr_q <= 1'b0;
+                estate_q <= E_IDLE; eerr_q <= 1'b0;
             end
         end
     end
@@ -306,8 +410,8 @@ module rk_ew_aperture #(
     end
 
     // ---- status ----------------------------------------------------------
-    assign memory_ready = rst_n && !page_busy &&
-                          (hstate_q == H_IDLE) && (estate_q == E_IDLE);
-    assign busy = (hstate_q != H_IDLE) || (estate_q != E_IDLE) || page_busy;
+    assign memory_ready = rst_n && !page_busy && !host_active &&
+                          (estate_q == E_IDLE);
+    assign busy = host_active || (estate_q != E_IDLE) || page_busy;
     assign irq = 1'b0;
 endmodule

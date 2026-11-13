@@ -94,7 +94,9 @@ module rk_ew_int_page_axi #(
     output logic        page_done,
     output logic        page_error,
     output logic [7:0]  page_error_code,
-    output logic        irq
+    output logic        irq,
+    // FINDING 6: real task count (computed at :207), previously unexported.
+    output logic [31:0] completed_tasks
 );
     localparam int unsigned DEPTH = (MAX_COMMAND_QWORDS > 44) ? MAX_COMMAND_QWORDS : 44;
     localparam logic [31:0] TAIL_KEY0 = 32'h0101_0010;  // PC_REG.BASE_ADDRESS
@@ -205,6 +207,9 @@ module rk_ew_int_page_axi #(
     assign core_error = (st_q == FINISH_ERR) || (page_cancel && st_q != IDLE);
     assign core_error_code = core_error && page_cancel ? 8'd6 : page_code_q;
     assign core_completed_tasks = (st_q == FINISH_OK) ? 32'd1 : 32'd0;
+    // FINDING 6: expose the already-computed count.
+    assign completed_tasks = core_completed_tasks;
+
 
     // A raw command BO is valid for the page form only when it has one of the
     // three captured shapes and fits inside the command bank at an 8-byte
