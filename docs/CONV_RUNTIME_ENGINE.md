@@ -27,9 +27,11 @@ The classified conv-simple dispatcher sweep is not yet green:
 `build/dispatcher-corpus/conv-simple-classified-after-c32-width-fix-20261113.log`
 records the earlier 5/9 runnable-candidate result and five manifest-BLOCKED
 proposals skipped. The focused C32 1x1 investigation below removes its decoder
-refusal, but the candidate remains unqualified because it has no device BO.
-The captured 18x18 engine-refused case and two INT8 cases (no bias-buffer
-aperture mapping) also remain unresolved.
+refusal, but the saved candidate output does not match the RK3588 device BO; the
+device output is now pinned as the case oracle so a fresh dispatcher run will
+report that mismatch rather than `NO DEVICE ORACLE`. The captured 18x18 case is
+admitted at its exact 324-pixel input extent, but RTL replay is still pending.
+Two INT8 cases (no bias-buffer aperture mapping) also remain unresolved.
 
 ### 2026-11-13 C32 1x1 FP32/input-pack gate
 
@@ -49,16 +51,39 @@ and no operand/output fixup is introduced.
 Focused Verilator dispatcher replay completed with `RESULT_CODE=00`. All 2,048
 FP32 values (8,192 output bytes) were compared separately against the capture's
 declared **host-only** NumPy oracle at its `atol=0.1, rtol=1e-5`: 1,890 exact,
-maximum absolute delta 1.90734863e-6, zero tolerance failures. The corpus runner
-correctly records the selected case as not comparable / `NO DEVICE ORACLE`, so
-this is an RTL simulation candidate result, not a silicon numerical pass. New
-contract tests pass 2/2 and the full runtime golden-model listing passes 13/13.
+maximum absolute delta 1.90734863e-6, zero tolerance failures. A real RK3588
+mainline Rocket BO is also present under
+`build/rk3588-example-captures/results/conv-simple-20261105T215921Z/`; its
+capture record binds the exact input, weight and source-command hashes. Only
+QWORDs 18/24/32 were relocated for that submission. Against this device BO, the
+saved RTL dump is only 493/2,048 FP32 words bit-exact, 524/2,048 within the
+declared tolerance, and has maximum absolute delta 32.6407309. The device BO and
+host `expected.bin` differ in 5,941/8,192 bytes, consistent with the documented
+structural output-layout divergence in `docs/CONV_SIMPLE_FIXTURES.md`. The real
+device output is now pinned at the canonical case path and selected as the
+corpus oracle; this exposes an unresolved engine/layout mismatch, not a pass.
+The Python input-pack contract tests pass, and the golden-model registry now
+includes this C32 capture. None of this is FPGA execution.
 Evidence context: capture seed 42; Verilator 5.020; source revision `c515a096`;
 decoder SHA-256 `bc5786441d33702b2147729059c28b5cb0d35a18ccc1ff9c2ac0e20f394a8afc`.
 The focused receipt is
 `build/dispatcher-corpus/c32-1x1-fp32-input-pack-gate-20261113.md`.
 The unified bitstream is still stale, and no FPGA execution or programming has
 occurred.
+
+### 2026-11-13 C16/H18/W18 input-store bound
+
+The source-backed `conv_simple_fp16_3x3_c16_h18_w18_oc16` capture has a complete
+8,192-byte RK3588 device BO; its case manifest records all 4,096 halfwords as
+identical to the host oracle. Its 18×18 input is 324 pixels, and the prior
+`MAX_INPUT_PIXELS=320` was the recorded decoder refusal. The runtime decoder,
+front-store depth and Python golden model now share a strict 324-pixel bound.
+The front store grows from 10,240 to 10,368 halfwords; its existing 15-bit
+index can address the resulting store. A focused Python contract test passes
+3/3: the captured 324-pixel geometry decodes, a consistent synthetic 325-pixel
+stream is refused with code 2, and RTL/model/store bounds match. This is not an
+RTL simulation result: the fresh decoder/dispatcher replay and area measurement
+remain pending, as does any new unified-image build.
 
 Direction chosen by the user on 2026-11-10: *"Make the conv engine geometry
 runtime-decoded is more like real NPU"*. Today every captured conv task needs a
@@ -160,9 +185,11 @@ every fixture's actual BO file sizes):
 | validity | `IH == (OH-1)*stride + KH`, `IW == (OW-1)*stride + KW` (explicit-zero-frame captures become plain valid convolutions on the expanded input, which is exactly what the register fields describe) |
 
 The golden model `tests/conv/runtime/conv_runtime_model.py` implements this
-map. `python3 tests/conv/runtime/conv_runtime_model.py` decodes all 13 command
-streams with **0 field-map problems** and every derived BO size equal to the
-actual fixture file size; this is the offline evidence table for the RTL.
+map. The historical 13-stream listing predates the C32 device capture and the
+18x18 case. The current registry contains 14 capture/fixture streams plus the
+separate unpinned bundle; a fresh Python listing passes 15/15 with no field-map
+problems. This is offline model evidence only; the updated RTL still needs a
+guarded decoder replay.
 
 ## 3. Decoder architecture and fail-closed policy
 
@@ -187,7 +214,8 @@ actual fixture file size; this is the offline evidence table for the RTL.
    the same gate the strict per-profile decoders apply.
 5. **Supported-geometry gate**: `KH,KW <= 5`, `stride <= 2 && stride_x==stride_y`,
    `IC <= 32`, `IC <= align_c <= 32`, `C2 in {4,8}`, `OC <= 32`, `C1_BLOCKS <= 4`,
-   `IH*IW <= 320` (store bound), weight halfwords <= 4608, square depthwise
+   `IH*IW <= 324` (store bound, including the captured C16/H18/W18 case),
+   weight halfwords <= 4608, square depthwise
    kernel. A self-consistent stream outside these bounds is **refused** with
    the unsupported-geometry code rather than executed with a widened
    interpretation.
@@ -207,8 +235,8 @@ frame contract exactly (`frame_data[511:0]`, `frame_weight[8191:0]`, masks,
 elaboration-time loop bound and address expression with a runtime counter and a
 runtime delta register:
 
-* **Storage is sized for the corpus maxima**, not per case:
-  `input_store[0:320*32-1]`, `weight_store[0:4607]` (single-port RAMs, same
+* **Storage is sized for the admitted capture maxima**, not per case:
+  `input_store[0:324*32-1]`, `weight_store[0:4607]` (single-port RAMs, same
   structure that keeps Vivado inferring block RAM; ~7 RAMB36).
 * **Load phase** walks the weight BO linearly and the input BO pixel-major /
   plane / real-channel with the decoded `pack_c2`, `align_c`-derived plane
@@ -274,14 +302,14 @@ flag disagreement, unsupported kernel `>5`, X/Z DMA address.
 
 | Artifact | Role | Status |
 |---|---|---|
-| `tests/conv/runtime/conv_runtime_model.py` | golden runtime decoder + field-map evidence checker/twin of the RTL decoder | **PASS**: 13/13 command streams decode with 0 field-map problems; every derived BO size equals the actual fixture file size |
-| `tests/conv/runtime/tb_runtime_decode_unit.sv` + `run_decode_unit.py` | decoder-only unit bench: replays all 13 command streams through the RTL decoder and diffs every config field against the golden model | **PASS 13/13** (`build/runtime-conv-lab/decode-unit/iverilog-20261109T224052Z/report.json`): geometry, packing, OC blocking, weight mode, BO sizes, loop constants and masks all equal the golden model; compile clean. One semantic bug found and fixed: the FP32-layout `block_plane_bytes` step was derived from input pixels instead of output atoms (invisible in the sole FP32 case, where both are 64) |
-| `rtl/cmac/experimental/runtime/rk_conv_runtime_decode.sv` | strict canonical-sequence decoder, donor-formula derive/compare, buffer gate, bounded-geometry gate | drafted; Icarus-verified parse-clean in an earlier guarded syntax pass (heavy re-compile pending the Lead's window) |
-| `rtl/cmac/experimental/runtime/rk_conv_runtime_front.sv` | generalized runtime-counted front, corpus-sized single-port operand stores | drafted |
+| `tests/conv/runtime/conv_runtime_model.py` | golden runtime decoder + field-map evidence checker/twin of the RTL decoder | **CURRENT OFFLINE PASS 15/15** (Python 3.12.3; 2026-11-13): 0 field-map problems and every derived BO size equals its actual file. Includes the C32 device capture and C16/H18/W18 capture; this does not validate RTL. |
+| `tests/conv/runtime/tb_runtime_decode_unit.sv` + `run_decode_unit.py` | decoder-only unit bench: RTL config fields vs golden model | **HISTORICAL PASS 13/13** (`build/runtime-conv-lab/decode-unit/iverilog-20261109T224052Z/report.json`): the current 15-stream registry and 324-pixel RTL bound have not been replayed. Fresh guarded replay is blocked because `build/verif/host_guard/safe_run.sh` is absent. One prior semantic bug was found/fixed: FP32 `block_plane_bytes` used input pixels instead of output atoms. |
+| `rtl/cmac/experimental/runtime/rk_conv_runtime_decode.sv` | strict canonical-sequence decoder, donor-formula derive/compare, buffer gate, bounded-geometry gate | earlier guarded syntax pass was parse-clean; current 324-pixel bound edit has not been RTL-compiled |
+| `rtl/cmac/experimental/runtime/rk_conv_runtime_front.sv` | generalized runtime-counted front, corpus-sized single-port operand stores | current 10,368-halfword input-store depth has not been RTL-compiled |
 | `rtl/cmac/experimental/runtime/rk_conv_runtime_fp32_output.sv` | runtime-configurable FP32 `[c1][pixel][c2]` placement (unchanged `rk_cmac_fp32_writer`) | drafted |
 | `rtl/cmac/experimental/runtime/rk_conv_runtime_core.sv` | decode + front + unchanged `rk_frame_stage`/`rk_cmac_cacc_fp16_array` + runtime-selected output stage + one arbitrated memory master | drafted |
 | `tests/conv/runtime/tb_conv_runtime_equiv.sv` | adopted per-profile core vs runtime engine equivalence bench (same stream/BOs; complete read/write sequence and complete memory-image compare) + decoder negative controls | drafted |
-| `tests/conv/runtime/run_runtime_equiv.py` | fixture rebuild, guarded compile/run, output-BO-vs-capture compare, source-hash-bound receipts under `build/runtime-conv-lab/` | drafted; offline setup/compare logic self-checked for all 13 cases |
+| `tests/conv/runtime/run_runtime_equiv.py` | fixture rebuild, guarded compile/run, output-BO-vs-capture compare, source-hash-bound receipts under `build/runtime-conv-lab/` | drafted; offline setup/compare logic was historically self-checked for 13 cases; current 15-case registry has not been RTL-replayed |
 
 Verification sequence (heavy jobs only through
 `build/verif/host_guard/safe_run.sh`, one at a time):
@@ -294,13 +322,14 @@ Verification sequence (heavy jobs only through
 5. synth-only area estimate with the parameterised maxima
    (`BENCH_CPUS=4-7 BENCH_CPU_QUOTA=200`, Tcl caps `general.maxThreads 2`).
 
-Heavy-job status: **blocked by hardware** — the verification host's cooling has
-failed (idle Tctl 92–100 °C with the fans reporting 3200 RPM), so no
-simulation can complete; the Lead has put all launches on indefinite hold. One
-attempted subset run was interrupted by thermal guard kills after a clean
-compile; its partial results are recorded as **non-evidence** in
-`build/runtime-conv-lab/PARTIAL_SIGNAL_NON_EVIDENCE.md`. The decoder-only unit
-receipt (13/13 config-field PASS) is unaffected. The runner now supports split
+Historical heavy-job status: the verification host's cooling failed (idle Tctl
+92–100 °C with the fans reporting 3200 RPM); one attempted subset run was
+interrupted by thermal guard kills after a clean compile, with partial results
+recorded as **non-evidence** in
+`build/runtime-conv-lab/PARTIAL_SIGNAL_NON_EVIDENCE.md`. Current blocker on this
+checkout: the required `build/verif/host_guard/safe_run.sh` is absent, so no new
+guarded RTL simulation is authorized by the project workflow. The decoder-only
+unit receipt remains historical 13/13 evidence only. The runner supports split
 `--leg primary` / `--leg controls` submissions so each post-repair window can be
 short; this section will be replaced with the signed receipts (case -> PASS/FAIL,
 complete BO bytes, source hashes) when a stable window exists.
@@ -327,7 +356,8 @@ Vivado 2026.1 refuses to infer block RAM for the prototype front's plain
 unpacked-array operands in out-of-context synthesis (it offers only to dissolve
 them into flip-flops, which would make the area number meaningless). The D1
 area number therefore covers an **explicit simple-dual-port BRAM mapping** of
-the same two stores, `input_store` (163,840 bits, 16-bit x 10,240) and
+the two stores at the time of that estimate, `input_store` (163,840 bits,
+16-bit x 10,240) and
 `weight_store` (73,728 bits, 16-bit x 4,608), via
 `rtl/cmac/experimental/runtime/rk_runtime_sdp_bram.sv`, instantiated in
 `rk_conv_runtime_front.sv` under `` `ifdef SYNTHESIS ``. The weight store is
@@ -347,6 +377,11 @@ receipts remain valid for the simulation path; the source file hash changes only
 by the `` `ifdef SYNTHESIS `` block. S1 page integration will adopt this
 explicit memory mapping in the built image and re-run equivalence, so the
 synthesized design and the simulated design are the same memory mapping.
+
+The 2026-11-13 input-bound WIP increases `input_store` to 10,368 halfwords
+(165,888 bits). The D1 area estimate above describes the earlier 10,240-entry
+store; it is not an area result for the current source. A fresh OOC synthesis is
+required before carrying forward any utilization estimate.
 
 Expected shape (to be replaced by the measured receipt):
 
@@ -388,8 +423,9 @@ and front storage.
   as two accepted sequences or add an evidenced layout field.
 * **Row padding**: all captured cases have `width_stride == IW`; a stream with
   padded rows is refused (`unsupported`), not silently mis-walked.
-* **Bounded geometry**: store sizing is the corpus maxima (320 input pixels,
-  4608 weight halfwords, OC<=32, C1_BLOCKS<=4), not full RK3588 CNA limits.
+* **Bounded geometry**: the current capture-bounded WIP admits up to 324 input
+  pixels (the captured C16/H18/W18 profile), 4608 weight halfwords, OC<=32, and
+  C1_BLOCKS<=4; this is not the full RK3588 CNA limit.
 * **CBUF schedule fields**: the front streams operands from memory and does not
   implement CBUF, so `feature_grains`/`data_bank`/`cbuf_entries` are validated
   against the donor formulas rather than consumed. The split-OC

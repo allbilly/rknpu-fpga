@@ -12,6 +12,11 @@ number.** Every figure in this block was read out of the file cited beside it on
 2026-11-13. The rows it corrects — the **B0 unified-bitstream rows**, **O1** and
 **O2s** — are **annotated in place and kept as history**, not deleted.
 
+The 104/114 corpus and `0180fb41…` bitstream figures below are the measured
+baseline before the follow-up runtime-conv WIP in N2e. N2e records the newer
+source/test status; it does not claim that the corpus or unified image has been
+re-qualified.
+
 **Two headline numbers, both measured today:**
 
 * corpus: **104 of 114** cases pass (Section N0), and the earlier claim that 4 of
@@ -92,12 +97,43 @@ recorded in O2c/O2k/O2m, and it is the reason O2s is marked superseded below.
 |---|---|---:|---|
 | N2a | `conv_simple_fp16_3x3_c8_h8_w8_oc16_samepad`, `..._stride2`, `..._unpadded_pack`, `conv_simple_fp16_grouped_3x3_c8_h8_w8_oc8_g2`, `simple_conv_int8_addition_c8_h8_w8_oc32` | 5 | **BLOCKED captures with an authored reason** — no `job.json` exists in any of the five case dirs (checked 2026-11-13), and each carries a written `blocker` in `build/rk3588-example-captures/conv-simple/manifest.json` (`No source path encodes a convolution stride`, `No SAME-padding path exists in the named sources`, `cannot be packed safely`, `grouped path cannot be expressed safely`, `addition-input knobs are not a usable ABI`). The stager correctly refuses. **Corpus-coverage gap, not an engine defect.** |
 | N2b | `simple_conv_int8_5x5_c8_h8_w8_oc32`, `simple_conv_int8_depthwise_3x3_c64_h8_w8_oc64_g64` | 2 | **Genuine engine FEATURE GAP.** Both declare a `bias` buffer (`int32`) that the command stream patches at **QWORD 61** (`patch: {"regcmd_index": 61, "buffer": "bias", "kind": "value32"}` in both `job.json`s), and the stager refuses because there is no bias bank (`buffer 'bias' has no aperture bank mapping; refusing to place it somewhere arbitrary`). Verified against the RTL: `grep -in bias rtl/cmac/experimental/runtime/` returns **0 hits**, and there is **no bias input port anywhere** in `rtl/` or `fpga/` (a search for a port declaration whose name contains `bias` returns 0 hits). **No runtime RTL module consumes a bias input** — so this is a missing engine FEATURE (plus the missing bank), not merely an unwired buffer. (Precision on that grep: the word `bias` does appear in 4 RTL files, but only in **arithmetic** senses — 30/63 exponent bias in `rtl/vendor/nvdla/NV_NVDLA_CACC_CALC_fp_48b.v:164-167`, the donor Booth-row bias `0x55550000` in `rtl/cmac/experimental/rk_cmac_fp16_lane_dsp.sv:25-28`, and a comment about lane seeding in `rtl/ppu/rk_ppu_pool_int_k2s2.sv:14`. None is a conv bias operand port.) Both cases also need a uint8 output/requant path (`rk_conv_runtime_core.sv:153` offers only `use_fp16` / fp32 output). |
-| N2c | `conv_simple_fp16_1x1_c32_h8_w8_oc32` | 1 | **Oracle recoverable, not yet wired.** No `device_out.bin` and no `tests/conv/fixtures/<case>/` directory at all; the sweep reports `NO DEVICE ORACLE ... (not compared)`. The real device capture **does exist**: `build/rk3588-example-captures/results/conv-simple-20261105T215921Z/conv-simple/conv_simple_fp16_1x1_c32_h8_w8_oc32/out.bin` (8192 B), with `capture.json` recording `status: OK`, `submit_ret: 0`, `errors: []`. **Not an unknown engine failure.** Extra measured fact, recorded so it is not mistaken for a pass once the oracle is wired: today the job **ends in `RESULT_CODE=0x07`** (engine error forwarded) with engine code **0x02** (`rk_conv_runtime_decode.sv` "unsupported or inconsistent value/derived geometry", `CORE err=1 code=02 fault=1 decerr=1`), so the C32 shape also needs an engine/decode examination — root cause **not** determined in this pass. |
+| N2c | `conv_simple_fp16_1x1_c32_h8_w8_oc32` | 1 | **Baseline report had no device oracle; that capture gap is now fixed, mismatch is not.** The canonical case now contains `device_out.bin` (8,192 B, SHA-256 `eed99e39…`) copied from the RK3588 result, and the family manifest pins the device-capture record, source command/input/weight hashes and the three address relocations. The previously saved RTL output (`build/dispatcher-corpus/conv-simple/conv_simple_fp16_1x1_c32_h8_w8_oc32_out.hex`) is only 493/2,048 FP32 words bit-exact to the device BO, 524/2,048 within the declared tolerance, maximum absolute delta 32.6407309; it matches the host oracle instead. This is an **unresolved device-output/layout mismatch**, not a pass and not yet an attribution to RTL versus command/output-layout interpretation. The dispatcher corpus has not been rerun since wiring the oracle; fresh guarded replay is pending. |
 | N2d | `fp32_max_k2s2_zero_write_c4_h2w2`, `int32_max_k2s2_zero_write_c4_h2w2` | 2 | **Explicitly NOT-READY** (no band page in `build/rk3588-example-captures/pooling/manifest.json` `ready_cases`; `summary: {ready 19, blocked 2, total 21}`). Skipped and counted separately — **never as passes, never silently dropped.** |
 
-Totals: 5 blocked captures + 2 bias/feature-gap + 1 recoverable oracle + 2 not-READY
-= **10**. Of those, exactly **2** are engine-feature work (N2b); none is an
-unexplained numerical failure.
+Totals in the measured baseline report: 5 blocked captures + 2 bias/feature-gap
++ 1 then-unwired oracle + 2 not-READY = **10**. The N2c oracle is now pinned,
+but its device mismatch remains unresolved and has not been replayed through the
+dispatcher since that update. Of these baseline unresolved cases, exactly **2**
+are the identified engine-feature work (N2b); N2c is an open comparison against
+the measured device surface, not an accepted numerical result.
+
+### N2e. Post-report runtime-conv WIP — 2026-11-13
+
+These changes are development work after the measured 104/114 sweep above; they
+do **not** update that whole-corpus count. The C32 device BO described in N2c is
+now wired into its canonical capture manifest with hash/provenance checks. The
+runtime-conv decoder, input store, and Python model now admit the exact captured
+18×18 (324-pixel) extent and retain an explicit refusal at 325 pixels. Python
+golden-model listing passes 15/15 streams with no field-map problems; the two
+focused runtime-conv contracts pass 5/5; `make generated-check` passes. No fresh
+RTL compile, decoder replay, dispatcher replay, unified-image build, or FPGA run
+has been made for these WIP changes. The required `build/verif/host_guard/
+safe_run.sh` is absent on this host, so guarded RTL evidence is blocked. The
+committed unified image and the 104/114 corpus report remain the last measured
+baseline, not qualification of the current sources. Source base for this change
+is commit `46d8eb7e`; the tests ran on the working tree after these edits. Tool
+versions: Python 3.12.3, Icarus Verilog 14.0-devel, Verilator 5.020. No RTL
+simulation was run for the changed decoder/front. C32 capture seed is 42. The
+changed RTL SHA-256 values are `rk_conv_runtime_decode.sv`
+`6012c001ffbbe2bf4763f505d35e5538a93d7bdf0828c919b3eead4702e669ae` and
+`rk_conv_runtime_front.sv`
+`367a54eca8883ac85d011ceda1b49dd3a53eafbf4bd7ef848d8d4e5ec0a2a5ed`.
+`PATH=/home/a/tools/oss-cad-suite/bin:$PATH make test` reached the
+dual-endpoint contract suite after generated, pooling, conv-simple, and focused
+runtime-conv checks passed, then stopped at one missing workspace receipt:
+`test_conv_fp32_page_has_a_passing_mode_6_receipt` found no mode-6 receipt under
+`build/`. The suite was not fully green; no evidence artifact was fabricated to
+satisfy that contract.
 
 ### N3. Bitstream state — verified from the build's own reports
 

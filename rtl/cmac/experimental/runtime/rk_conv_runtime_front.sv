@@ -74,7 +74,7 @@ module rk_conv_runtime_front #(
     output logic         frame_last,
     output logic         frame_last_output
 );
-    localparam int unsigned MAX_INPUT_PIXELS = 320;
+    localparam int unsigned MAX_INPUT_PIXELS = 324;
     localparam int unsigned MAX_WEIGHT_HALFWORDS = 4608;
     localparam int unsigned INPUT_WORD_BITS = 15;
     localparam int unsigned WEIGHT_BITS = 13;
@@ -90,7 +90,7 @@ module rk_conv_runtime_front #(
     // Operand storage: simulation keeps the plain arrays (accepted receipts
     // bind the simulation path); synthesis uses the explicit SDP-BRAM mapping
     // below, because Vivado 2026.1 cannot infer block RAM for the plain-array
-    // pattern in this prototype. Geometry is identical (16-bit, 10240 / 4608
+    // pattern in this prototype. Geometry is identical (16-bit, 10368 / 4608
     // entries) and the read path is the same registered read.
 `ifndef SYNTHESIS
     logic [15:0] input_store [0:MAX_INPUT_PIXELS*32-1];

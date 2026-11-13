@@ -40,7 +40,7 @@
     "Device-free preparation only: no ssh/scp, no board access, no FPGA programming.",
     "Every READY case is a single terminal PC record: PC_BASE_ADDRESS=0 and PC_REGISTER_AMOUNTS=0 in the tail.",
     "All address operands are value32 patches bound to named input/weight/bias/out buffers.",
-    "No out.bin is shipped; the worker writes it.  expected.bin is a host NumPy oracle.",
+    "The initial device-free queue ships no out.bin; later RK captures are pinned as device_out.bin.  expected.bin remains the host NumPy oracle where recorded.",
     "The FP16 module is imported directly.  The INT8 module is executed with only its module-level DRM setup block removed.",
     "Per-case data seeds and source hashes are recorded here; the case files are deterministic for the recorded NumPy version.",
     "The FP16 1x1 cases follow the source run_shape output-precision policy (FP32 output).  The separate Rocket probe helper run_shape_rocket hardcodes out_fp16=True; mainline-Rocket execution of this FP32-output stream is not separately evidenced by the source.",
@@ -561,6 +561,17 @@
         }
       ],
       "oracle": {
+        "kind": "device-capture",
+        "file": "device_out.bin",
+        "device": "RK3588 mainline Rocket /dev/accel/accel0",
+        "capture_record": "results/conv-simple-20261105T215921Z/conv-simple/conv_simple_fp16_1x1_c32_h8_w8_oc32/capture.json",
+        "captured_utc": "2026-11-05T22:00:35Z",
+        "capture_status": "OK",
+        "submit_ret": 0,
+        "comparison_scope": "Complete 8192-byte output BO",
+        "warning": "This measured device surface disagrees structurally with expected.bin; do not infer the FP32 output layout from the host oracle."
+      },
+      "host_oracle": {
         "kind": "numpy_naive_valid_conv",
         "source": "expt/conv_simple.py::compute_expected (verbatim)",
         "file": "expected.bin",
@@ -578,14 +589,29 @@
           "atol": 0.1,
           "rtol": 1e-05
         },
-        "warning": "Host-side oracle only.  Not a device capture and not evidence of silicon numerics."
+        "warning": "Host-side oracle only; it is not the measured device surface for this case."
+      },
+      "device_capture": {
+        "capture_record_sha256": "ba944160774fe24cdcadb43c622adc34ee9a44634a7737ea52fb019ed6ed1149",
+        "addresses": {
+          "input": 4096,
+          "weight": 8192,
+          "out": 12288
+        },
+        "device_output_sha256": "eed99e3981bf849cafd1060d247b14c9fd30766698c2f59696a97796ac09e062",
+        "source_regcmd_sha256": "7728fa11555aa15d178c61a0c5251756238517d3272737448a62afa57c76d2c7",
+        "patched_regcmd_sha256": "efe390a3f1a31fe1d41fb4c4a9582974b28895c5713e08f288bfa0ffda69d744",
+        "input_sha256": "48c124e86e56c9f76c366ffd7bf3bdac6beccacc8b9e94b9e0c67cd66a14ecb1",
+        "weight_sha256": "83a788c633329656e5ba9e5f4e4fa6130d65373ec471e5221f3296be3897329a",
+        "only_patched_qwords": [18, 24, 32]
       },
       "hashes": {
         "job.json": "7fe54a433361b87a1c8f772eba278db745faf1382f01f6a1ba1180de2e36a71d",
         "regcmd.bin": "7728fa11555aa15d178c61a0c5251756238517d3272737448a62afa57c76d2c7",
         "input.bin": "48c124e86e56c9f76c366ffd7bf3bdac6beccacc8b9e94b9e0c67cd66a14ecb1",
         "weight.bin": "83a788c633329656e5ba9e5f4e4fa6130d65373ec471e5221f3296be3897329a",
-        "expected.bin": "344fadea489de461d92ea7e949d2cd501058d54f46c72dba4854796b93c0808c"
+        "expected.bin": "344fadea489de461d92ea7e949d2cd501058d54f46c72dba4854796b93c0808c",
+        "device_out.bin": "eed99e3981bf849cafd1060d247b14c9fd30766698c2f59696a97796ac09e062"
       },
       "blocker": null,
       "depthwise": false,

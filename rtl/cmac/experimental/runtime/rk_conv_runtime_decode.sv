@@ -85,8 +85,10 @@ module rk_conv_runtime_decode (
     output logic        error,
     output logic [7:0]  error_code
 );
-    // Capture-bounded engine limits (corpus maxima with explicit headroom).
-    localparam int unsigned MAX_INPUT_PIXELS = 320;
+    // Capture-bounded engine limits. 324 pixels is the largest currently
+    // admitted capture (C16/H18/W18); larger geometries remain explicitly
+    // unsupported until separately evidenced and provisioned.
+    localparam int unsigned MAX_INPUT_PIXELS = 324;
     localparam int unsigned MAX_WEIGHT_HALFWORDS = 4608;
     localparam int unsigned MAX_KERNEL = 5;
     localparam int unsigned MAX_CHANNELS = 32;

@@ -142,10 +142,10 @@ RDMA_PREFIX = [(T_RDMA, 0x5004), (T_RDMA, 0x5034), (T_RDMA, 0x5044)]
 SEQUENCE_54 = [(T_DPU, 0x4004)] + RDMA_PREFIX + BODY + PC_TAIL
 SEQUENCE_52 = [(T_DPU, 0x4004)] + BODY + PC_TAIL + [(0, 0)]  # last = padding
 
-# Buffer-size / supported-geometry bounds of the capture-bounded engine. These
-# are the corpus maxima plus explicit headroom; a stream outside them is
+# Buffer-size / supported-geometry bounds of the capture-bounded engine. 324 is
+# the largest currently admitted capture (C16/H18/W18); a larger stream is
 # refused, never silently executed with a widened interpretation.
-MAX_INPUT_PIXELS = 320
+MAX_INPUT_PIXELS = 324
 MAX_WEIGHT_HALFWORDS = 4608
 MAX_OUTPUT_BLOCKS = 4
 MAX_KERNEL = 5
@@ -587,7 +587,8 @@ def decode(words: list[int]) -> dict:
 
 
 # ---------------------------------------------------------------------------
-# Fixture registry: the 12 pinned fixtures plus the unpinned 1x1 READY capture
+# Fixture registry: 12 pinned test fixtures, two additional device-captured
+# conv-simple cases under the frozen capture corpus, and the unpinned 1x1 READY
 # bundle (its written output region is byte-exact, its BO padding is unknown).
 CASES = {
     'conv_3x3_valid_c4_h9_w9_oc4': 'conv-fp16',
@@ -602,6 +603,12 @@ CASES = {
     'conv_simple_fp16_5x5_c4_h8_w8_oc16': 'conv-simple',
     'conv_simple_fp16_3x3_c16_h8_w8_oc32': 'conv-simple',
     'conv_simple_fp16_1x1_c4_h8_w8_oc16': 'conv-simple',
+    'conv_simple_fp16_1x1_c32_h8_w8_oc32': 'conv-simple',
+    'conv_simple_fp16_3x3_c16_h18_w18_oc16': 'conv-simple',
+}
+CAPTURE_CASES = {
+    'conv_simple_fp16_1x1_c32_h8_w8_oc32',
+    'conv_simple_fp16_3x3_c16_h18_w18_oc16',
 }
 BUNDLE_CASES = ('conv_1x1_valid_c8_h5_w5_oc8',)
 
@@ -616,8 +623,18 @@ def weight_file(family: str) -> str:
 
 def load_case(case: str) -> dict:
     family = CASES[case]
-    fixture = FIXTURES / case
-    manifest = json.loads((fixture / 'manifest.json').read_text())
+    fixture = (BUNDLES / family / 'cases' / case if case in CAPTURE_CASES
+               else FIXTURES / case)
+    manifest_path = fixture / 'manifest.json'
+    if manifest_path.is_file():
+        manifest = json.loads(manifest_path.read_text())
+    else:
+        # Some newly captured conv-simple cases are registered in the family
+        # manifest and deliberately have no duplicate per-case manifest.
+        family_manifest = json.loads(
+            (BUNDLES / family / 'manifest.json').read_text())
+        manifest = next(row for row in family_manifest['cases']
+                        if row['case'] == case)
     if family == 'conv-fp16':
         addresses = manifest['command']['addresses']
         patches = json.loads((fixture / 'job.json').read_text())['patches']
@@ -628,7 +645,10 @@ def load_case(case: str) -> dict:
         expected = (fixture / 'expected.bin').read_bytes()
         device = (fixture / 'device_out.bin').read_bytes()
     else:
-        addresses = manifest['command_stream']['addresses']
+        addresses = (manifest.get('command_stream', {}).get('addresses') or
+                     manifest.get('device_capture', {}).get('addresses'))
+        if addresses is None:
+            raise DecodeError(3, f'{case}: manifest has no command DMA addresses')
         patches = json.loads((fixture / 'job.json').read_text())['patches']
         raw = (fixture / 'regcmd.bin').read_bytes()
         input_bytes = (fixture / 'input.bin').stat().st_size
