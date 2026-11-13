@@ -142,7 +142,7 @@ class OpDispatchPoolTests(unittest.TestCase):
         # the band base regardless of the case, every non-page-0 case silently runs
         # page 0's engine -- which is how pooling once looked like 19 engine
         # failures. Assert the reported page and base.
-        self.assertRegex(out, rf'page={PAGE} base=0004', 
+        self.assertRegex(out, rf'page={PAGE} base=0004',
                          f'{label}: the bench did not launch the requested page '
                          f'{PAGE}\n{out}')
 
