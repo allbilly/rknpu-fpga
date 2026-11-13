@@ -63,7 +63,11 @@ module rk_conv_runtime_page_axi (
     output logic        page_busy,
     output logic        page_done,
     output logic        page_error,
-    output logic [7:0]  page_error_code
+    output logic [7:0]  page_error_code,
+    // FINDING 6 (2026-11-13): the real completed-task count, not a constant.
+    // This page already latches it into `result_q[15:8]` (:389); it simply had
+    // no port, so the unified top had to invent `32'd1` for every slot.
+    output logic [31:0] completed_tasks
 );
 
     // AXI4-Lite protection signals are accepted for interface compatibility
@@ -72,7 +76,13 @@ module rk_conv_runtime_page_axi (
     wire unused_prot = s_axil_awprot[0] | s_axil_arprot[0];
     localparam logic [31:0] DEVICE_ID   = 32'h524B_4356;
     localparam logic [31:0] ABI_VERSION = 32'h0001_0000;
-    localparam int unsigned MAX_CMDS    = 54;
+    // INT8 family (2026-11-13): the quantized captures carry 70 QWORDs -- the
+    // same 50-word CNA body as the 52-word family with 17 registers spliced in
+    // (CNA_PAD_CON0/1, the batch-scale ALU block, BS_OW_OP, OUT_CVT_*,
+    // RDMA bias/weight) plus a 2-word preamble and 1 padding word. Measured in
+    // build/unified-image/int8_stream_alignment.json. 54 refused those streams
+    // at the submit gate before any datapath question was asked.
+    localparam int unsigned MAX_CMDS    = 70;
 
     // ---- engine -------------------------------------------------------
     logic        eng_rst_n;
@@ -92,7 +102,9 @@ module rk_conv_runtime_page_axi (
     logic [7:0]  d_taps;
     logic        d_fp16;
 
-    rk_conv_runtime_core #(.ATOMIC_C(16), .ATOMIC_K(16)) core (
+    // The unified conv page keeps the selected C32/K16 compute group: the
+    // 16-channel output atom is a K dimension, not the input reduction width.
+    rk_conv_runtime_core #(.ATOMIC_C(32), .ATOMIC_K(16)) core (
         .clk, .rst_n(eng_rst_n),
         .cmd_valid, .cmd_ready, .cmd_data, .cmd_last,
         .busy(core_busy), .acknowledged(core_ack),
@@ -122,7 +134,8 @@ module rk_conv_runtime_page_axi (
         page_state_t;
     page_state_t st_q;
     logic [63:0] capture [0:MAX_CMDS-1];
-    logic [5:0]  fetch_idx, stream_idx, last_index_q;
+    // 7 bits: MAX_CMDS is 70, and a 6-bit index wraps at 64.
+    logic [6:0]  fetch_idx, stream_idx, last_index_q;
     logic [31:0] fetch_addr, amount_q;
     // A command word is 64 bits and the memory master port is 16 bits wide (one
     // halfword per beat), so every QWORD needs FOUR beats. The previous form
@@ -137,6 +150,9 @@ module rk_conv_runtime_page_axi (
                        (st_q == STREAM) || (st_q == RUN);
     assign page_done  = (st_q == DONE);
     assign page_error = (st_q == ERR) || core_error || page_cancel;
+    // FINDING 6: expose the already-latched task count.
+    assign completed_tasks = {24'd0, result_q[15:8]};
+
     assign page_error_code = page_cancel ? 8'd6 :
                              core_error  ? core_error_code : 8'd0;
 
@@ -293,9 +309,13 @@ module rk_conv_runtime_page_axi (
                                 // Stream boundary: 52 words -> index 50,
                                 // 54 words -> index 53 (the proven leg A/B
                                 // harness's CMD_LAST_INDEX).
+                                // Stream boundary per family:
+                                //   52 words -> cmd_last at index 50 (the
+                                //     trailing QWORD is padding)
+                                //   54/70 words -> cmd_last at the last index
                                 last_index_q <= (reg_start_amount == 32'd52)
-                                                ? 6'd50
-                                                : (reg_start_amount - 6'd1);
+                                                ? 7'd50
+                                                : (7'(reg_start_amount) - 7'd1);
                                 fetch_addr <= reg_start_address;
                                 fetch_idx <= '0; stream_idx <= '0;
                                 fetch_beat <= 2'd0; fetch_acc <= '0;
@@ -332,7 +352,7 @@ module rk_conv_runtime_page_axi (
                             fetch_acc <= '0;
                             capture[fetch_idx] <= fetch_acc |
                                                   (64'(mem_rsp_rdata) << 48);
-                            if (fetch_idx + 1 == amount_q) begin
+                            if ((fetch_idx + 7'd1) == 7'(amount_q)) begin
                                 eng_rst_n <= 1'b1;
                                 stream_idx <= '0;
                                 st_q <= STREAM;
@@ -350,14 +370,28 @@ module rk_conv_runtime_page_axi (
                         // word or a stale `cmd_last`; that surfaced as decoder
                         // code 3 (cmd_last asserted on the wrong word) for the
                         // 52-QWORD family.
-                        // The engine's stream boundary is NOT the last captured
-                        // word: the 52-QWORD family carries a trailing zero
-                        // padding word after the stream, and the 54-QWORD
-                        // family likewise ends at index 53. The proven leg A/B
-                        // harness drives `cmd_last` at index 50 (52 family) or
-                        // 53 (54 family) — i.e. `amount_q - 2` or
-                        // `amount_q - 1`. Deriving it any other way makes the
-                        // decoder reject with code 3 (framing).
+                        //
+                        // `cmd_last` is a FRAMING MARKER, not the end of the
+                        // transfer. It is asserted at index 50 (52-word family)
+                        // or 53 (54-word family); the decoder validates it
+                        // against exactly that position. But the decoder only
+                        // leaves its STREAM state when it FIRES the word at
+                        // index 51 (52 family) / 53 (54 family), so the 52-word
+                        // family carries a trailing zero PADDING word at index
+                        // 51 that must also be delivered.
+                        //
+                        // Leaving STREAM on `cmd_last` therefore UNDER-SENDS the
+                        // 52-word family by one word: the page jumped to RUN at
+                        // index 50, never delivered word 51, and the decoder sat
+                        // in STREAM at word_index_q=51 with busy=1 forever. The
+                        // job reported `active=1 valid=0 err=0` and hung — the
+                        // silent-hang defect recorded in
+                        // build/merged-image/RUNTIME_CONV_DEFECT_1x1C1_20261112.md.
+                        // The 54-word family was unaffected only because its
+                        // marker index (53) happens to be its final word.
+                        //
+                        // Correct condition: stream EVERY captured word and
+                        // leave STREAM after the last one is accepted.
                         if (!cmd_valid && (stream_idx < amount_q)) begin
                             cmd_data <= capture[stream_idx];
                             cmd_last <= (stream_idx == last_index_q);
@@ -365,7 +399,7 @@ module rk_conv_runtime_page_axi (
                         end else if (cmd_valid && cmd_ready) begin
                             cmd_valid <= 1'b0;
                             stream_idx <= stream_idx + 1;
-                            if (cmd_last) st_q <= RUN;
+                            if ((stream_idx + 7'd1) == 7'(amount_q)) st_q <= RUN;
                         end
                     end
                     RUN: if (core_done || core_error) begin

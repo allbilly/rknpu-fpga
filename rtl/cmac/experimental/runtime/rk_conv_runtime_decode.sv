@@ -324,6 +324,11 @@ module rk_conv_runtime_decode (
     logic [3:0]  d_kernels;
     logic [2:0]  d_c1_blocks;
     logic        d_dw, d_spatial, d_nhwc, d_fp16;
+    // 52-word families only: the OC-major weight BO order of conv_gemm's
+    // `_pack_default`, selected by the redundant WEIGHT_SIZE0 word when the tap
+    // axis is a unit axis (see the derive block below).
+    logic        d_oc_major;
+    logic [31:0] d_cvt0_exp;
     logic [2:0]  d_out_precision;
     logic [31:0] d_taps, d_pixels, d_atoms_calc, d_per_kernel, d_weight_lanes;
     logic [31:0] d_chunks, d_weight_hw, d_weight_bytes, d_frame_weight;
@@ -357,7 +362,19 @@ module rk_conv_runtime_decode (
         if (family54_q) begin
             d_nhwc = 1'b0;
             d_pack_c2 = 4'd8;
-        end else if (d_ic > 6'd1 && d_ic <= 6'd4 &&
+        // NHWC pack: CVT_CON5 = (1<<IC)-1 selects the single interleaved plane
+        // whose pixel stride is IC FP16 elements (pack_c2 == IC).
+        // IC == 1 is a REAL device profile, not an edge case:
+        //   conv_gemm.py `_conv_input_pack_c2` returns 2 for in_c == 1 (:248-250),
+        //   `should_use_nhwc_pack(1, 2)` is true (`c2//channels == 2`, :240-241),
+        //   so `use_nhwc` is set (:275-276) and CNA_CONV_CON1 is emitted with
+        //   (1<<30)|(1<<29)|((7+in_c)<<12) (:486-490) = 0x6000_8120 - exactly
+        //   the value in the frozen `conv_1x1_c1_oc6_h4w4` device capture
+        //   (manifest.json:37,51,79-81). Its input.bin is 2 bytes/pixel
+        //   contiguous, so pack_c2 must be IC (1), not an aligned 4/8.
+        // IC 2..4 keep the previously evidenced NHWC widths (C4 is exercised by
+        // four frozen captures); IC > 4 is the vendor/C16 path, never NHWC.
+        end else if (d_ic >= 6'd1 && d_ic <= 6'd4 &&
                      w_cvt5 == ((32'd1 << d_ic) - 32'd1)) begin
             d_nhwc = 1'b1;
             d_pack_c2 = {1'b0, d_ic[2:0]};
@@ -392,14 +409,46 @@ module rk_conv_runtime_decode (
         d_pixels = {26'd0, d_ih} * {26'd0, d_iw};
         d_atoms_calc = {26'd0, d_oh} * {26'd0, d_ow};
         d_per_kernel = d_taps * {26'd0, d_align_c} * 32'd2;
+        // --- 52-word weight order (the one seam the register stream does not
+        // encode as a dedicated field; docs/CONV_RUNTIME_ENGINE.md:329-332).
+        // Two donor orders are reachable in this family:
+        //   conv_simple.py `_pack_kh_major`  -> 16-OC chunked (handled below);
+        //   conv_gemm.py `_pack_default`     -> [OC][kh][kw][aligned_in]
+        //                                      (conv_gemm.py:307-312).
+        // They differ. But when TAPS == 1 the tap axis is a unit axis, so
+        // [OC][1][1][c] and [1][1][OC][c] are the SAME byte order: the two
+        // layouts are provably identical and no selector field is needed.
+        // The redundant CNA_WEIGHT_SIZE0/1 words are the only evidence of
+        // which order the BO holds, so they select it, and every other gate
+        // still re-derives and compares. Restricted to OC <= 8 (one output
+        // block), because `_pack_default` packs all OC contiguously with no
+        // block stride, and to taps == 1 where the equivalence is provable.
+        d_oc_major = !family54_q && !d_dw && (d_taps == 32'd1) &&
+                     (d_oc <= 6'd8) &&
+                     (w_ws0 == ({26'd0, d_kernels} * {26'd0, d_align_c} << 1)) &&
+                     (w_ws1 == d_per_kernel);
         d_weight_lanes = d_dw ? {26'd0, d_align_c} :
-                         family54_q ?
+                         (family54_q || d_oc_major) ?
                          ({26'd0, d_kernels} * {26'd0, d_align_c}) :
                          (32'd16 * {26'd0, d_align_c});
-        d_chunks = (family54_q || d_dw) ? 32'd1 :
+        d_chunks = (family54_q || d_dw || d_oc_major) ? 32'd1 :
                    (({26'd0, d_oc} + 32'd15) >> 4);
         d_weight_hw = d_taps * d_weight_lanes * d_chunks;
         d_weight_bytes = d_weight_hw * 32'd2;
+        // CNA_CVT_CON0 (packing-family control) has TWO donor conventions in
+        // the 52-word family, and the register stream carries no selector
+        // field for which template wrote it:
+        //   conv_simple.py:327  `0x0b if is_spatial and not is_depthwise else 1`
+        //                       (keyed on the kernel, ignores NHWC);
+        //   conv_gemm.py:516-518 / conv_legacy.py:518-520
+        //                       `(use_nhwc<<3)|(use_nhwc<<1)|1` (keyed on NHWC).
+        // Both conventions are observed in the frozen corpus, and they differ
+        // for a NHWC 1x1: conv_simple 1x1 C4 records 0x01 while the conv_gemm
+        // 1x1 C1 records 0x0b. The weight order selected above identifies the
+        // template, so the expected value is DERIVED from it rather than
+        // widened to a bare {0x01,0x0b} set.
+        d_cvt0_exp = d_oc_major ? (d_nhwc ? 32'h0b : 32'h01) :
+                                  (d_spatial ? 32'h0b : 32'h01);
         d_frame_weight = d_dw ? {28'd0, d_kernels} :
                                ({28'd0, d_kernels} * {26'd0, d_ic});
         d_input_bytes = d_alloc_planes * d_pixels * {26'd0, d_pack_c2} * 32'd2;
@@ -476,7 +525,12 @@ module rk_conv_runtime_decode (
             else if (d_ic == 6'd0 || d_ic > 6'(MAX_CHANNELS) ||
                      d_ic_align < d_ic || d_ic_align > 6'(MAX_CHANNELS))
                 check_code = 8'd2;
-            else if (d_pack_c2 != 4'd4 && d_pack_c2 != 4'd8)
+            // C2 in {4,8} for the dense/chunked packs; the NHWC pack is a
+            // single interleaved plane of IC FP16 elements per pixel, so its
+            // C2 equals IC (1..4). IC == 1 is the frozen conv_1x1_c1 device
+            // capture, whose input BO really is 2 bytes/pixel.
+            else if (d_pack_c2 != 4'd4 && d_pack_c2 != 4'd8 &&
+                     !(d_nhwc && ({2'd0, d_pack_c2} == d_ic)))
                 check_code = 8'd2;
             else if (d_oc == 6'd0 || d_oc > 6'(MAX_CHANNELS))
                 check_code = 8'd2;
@@ -502,8 +556,12 @@ module rk_conv_runtime_decode (
                 check_code = 8'd2;
             else if (d_weight_hw > 32'(MAX_WEIGHT_HALFWORDS))
                 check_code = 8'd2;
-            else if (!d_fp16 && (d_pack_c2 != 4'd4 ||
-                                 (d_kernels[1:0] != 2'b00)))
+            // FP32 output atoms contain four 32-bit lanes. This output packing
+            // is independent of the input BO's C2 pack (conv_simple C32 uses
+            // input C2=8 while its FP32 output still uses C2=4; see the donor's
+            // `FP16_ATOM_ELEMENTS / FP32_BYTES` output unpack at lines 726-729).
+            // Keep only the output-lane grouping requirement here.
+            else if (!d_fp16 && (d_kernels[1:0] != 2'b00))
                 check_code = 8'd2;
         end
         // --- redundant geometry cross-checks ---
@@ -540,7 +598,7 @@ module rk_conv_runtime_decode (
                 else if (!d_dw && w_cvt5 != 32'h0) check_code = 8'd2;
                 else if (d_dw && w_cvt5 != 32'h7) check_code = 8'd2;
             end else begin
-                if (w_cvt0 != (d_spatial ? 32'h0b : 32'h01))
+                if (w_cvt0 != d_cvt0_exp)
                     check_code = 8'd2;
                 else if (d_nhwc &&
                          w_cvt5 != ((32'd1 << d_ic) - 32'd1))
@@ -670,9 +728,15 @@ module rk_conv_runtime_decode (
                         cfg_output_channels <= d_oc;
                         cfg_kernels <= d_kernels;
                         cfg_c1_blocks <= d_c1_blocks;
+                        // 0 = kh-major [ky][kx][OC][align_c] (54-word vendor
+                        // family, and the 52-word taps==1 OC-major BO, which
+                        // is byte-identical to kh-major at taps==1);
+                        // 1 = depthwise [ky][kx][C2];
+                        // 2 = chunked [oc_chunk][ky][kx][16 OC lanes][align_c].
                         cfg_weight_mode <= d_dw ? 2'd1 :
-                                           (family54_q ? 2'd0 : 2'd2);
-                        cfg_chunk_lanes <= (family54_q || d_dw) ? 5'd0 : 5'd16;
+                                           (family54_q || d_oc_major) ? 2'd0 : 2'd2;
+                        cfg_chunk_lanes <= (family54_q || d_dw || d_oc_major) ?
+                                           5'd0 : 5'd16;
                         cfg_align_c <= d_align_c;
                         cfg_output_fp16 <= d_fp16;
                         cfg_output_atom_lanes <= d_fp16 ? 4'd8 : 4'd4;

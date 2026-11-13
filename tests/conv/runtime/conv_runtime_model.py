@@ -530,6 +530,8 @@ def decode(words: list[int]) -> dict:
     else:
         output_bytes = out_c * atoms * 4
         output_atom_lanes = 4
+    if not out_fp16 and kernels % output_atom_lanes:
+        raise DecodeError(2, 'FP32 output kernel lanes do not fill a four-lane atom')
     if c1_blocks > MAX_OUTPUT_BLOCKS:
         raise DecodeError(2, 'decoded output blocking exceeds the engine bound')
 

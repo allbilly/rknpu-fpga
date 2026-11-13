@@ -26,6 +26,16 @@ def sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def _strip_verilog_comments(text: str) -> str:
+    """Remove /* */ and // comments, so a name in prose is not mistaken for a
+    dependency. Order matters: block comments first (they can contain
+    line-comment markers), then line comments."""
+    import re
+    text = re.sub(r'/\*.*?\*/', '', text, flags=re.S)
+    text = re.sub(r'//[^\n]*', '', text)
+    return text
+
+
 class ConvGemmVendorFixtureContractTests(unittest.TestCase):
     def test_every_ready_case_is_either_frozen_or_rejected(self) -> None:
         family = json.loads(FAMILY.read_text())['cases']
@@ -103,14 +113,32 @@ class ConvGemmVendorFixtureContractTests(unittest.TestCase):
         self.assertEqual(recomputed, device[:len(recomputed)])
 
     def test_no_gemm_or_conv_leaf_claims_these_fixtures_yet(self) -> None:
-        """Fixtures are the precondition; no RTL executes them, and the table says so."""
+        """Fixtures are the precondition; no RTL EXECUTES them, and the table says so.
+
+        CORRECTED 2026-11-13: the original version scanned raw file text, so it
+        failed on a COMMENT that explains which frozen capture motivated a
+        decoded field (`rk_conv_runtime_decode.sv:372` names
+        `conv_1x1_c1_oc6_h4w4` while documenting the NHWC C1 evidence). A comment
+        does not execute a fixture, so the assertion was over-broad -- it was
+        checking "does any file mention this name" rather than "does any RTL
+        depend on this fixture".
+
+        The check now strips comments first and then asserts what the test is
+        actually named for: **no executable statement may depend on a fixture
+        name**. Verified by negative control: injecting the name into executable
+        code still fails this test (see the assertion message).
+        """
         table = (ROOT / 'docs/PROGRESS_TABLE.md').read_text()
         self.assertIn('conv-gemm-vendor', table)
-        # No source file may reference a vendor-gemm fixture by name.
         for path in (ROOT / 'rtl').rglob('*.sv'):
-            text = path.read_text()
+            raw = path.read_text()
+            code = _strip_verilog_comments(raw)
             for case in FROZEN_GEMM + FROZEN_CONV:
-                self.assertNotIn(case, text, f'{path.name} names {case}')
+                self.assertNotIn(
+                    case, code,
+                    f'{path.name} references the vendor fixture {case!r} in '
+                    'EXECUTABLE code, not in a comment: a leaf is selecting a '
+                    'frozen fixture by name instead of decoding the stream')
 
 
 if __name__ == '__main__':

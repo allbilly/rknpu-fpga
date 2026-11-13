@@ -15,9 +15,10 @@
 // precision (FP16 atom writer or FP32 [c1][pixel][c2] placement). There is no
 // CPU arithmetic, no operand repack and no output repair.
 module rk_conv_runtime_core #(
-    // Corpus-verified geometry: max 16 channel lanes (C16 jobs) and 16 kernel
-    // lanes. This uses the ADDITIVE experimental cell/array copies (C=16
-    // capable); the FINAL-frozen cell/array/cacc files are untouched.
+    // The unified conv page selects C32/K16 (512 products); standalone replay
+    // benches may override this for their narrower capture-bounded comparisons.
+    // This uses the ADDITIVE experimental cell/array copies; the FINAL-frozen
+    // cell/array/cacc files are untouched.
     parameter int unsigned ATOMIC_C = 16,
     parameter int unsigned ATOMIC_K = 16
 ) (
@@ -93,9 +94,9 @@ module rk_conv_runtime_core #(
     logic [ATOMIC_K*ATOMIC_C-1:0] frame_weight_mask;
     logic        frame_first, frame_last, frame_last_output;
     logic        staged_valid, staged_ready;
-    // Widths track the elaboration-time ATOMIC_C/ATOMIC_K (16x16 for the
-    // corpus-verified construction). Hard-coded 512/8192/32/32 widths produced
-    // Icarus port-width warnings (and silently truncated the upper lanes).
+    // Widths track the elaboration-time ATOMIC_C/ATOMIC_K. Hard-coded
+    // 512/8192/32/32 widths previously produced port-width warnings and
+    // silently truncated upper lanes.
     logic [ATOMIC_C*16-1:0] staged_data;
     logic [ATOMIC_K*ATOMIC_C*16-1:0] staged_weight;
     logic [ATOMIC_C-1:0] staged_data_mask;
@@ -189,7 +190,7 @@ module rk_conv_runtime_core #(
         .busy(decode_busy), .error(decode_error), .error_code(decode_code));
 
     // ---- generalized front ------------------------------------------------
-    rk_conv_runtime_front front (
+    rk_conv_runtime_front #(.ATOMIC_C(ATOMIC_C), .ATOMIC_K(ATOMIC_K)) front (
         .clk, .rst_n,
         .cfg_valid(decode_valid), .cfg_ready(front_cfg_ready),
         .cfg_input_h, .cfg_input_w, .cfg_output_h, .cfg_output_w,

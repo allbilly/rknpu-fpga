@@ -51,6 +51,7 @@ PPU_RAW_DMA_RTL = $(PPU_C3_PROFILE_RTL) $(PPU_C8_PROFILE_RTL) $(PPU_PAD1_PROFILE
 .PHONY: jtag-axil-bridge-test jtag-dual-test jtag-dual-four-state-test jtag-dual-image
 .PHONY: cmac-fp32-writer-test cmac-output-fp32-test cmac-gemm-fp32-test cmac-gemm-fp32-four-state-test
 .PHONY: conv-simple-fp32-test axi-mem-slave-test gemm-fp32-axi-test
+.PHONY: conv-runtime-fp32-pack-contract-test
 all: model-test
 test: ppu-fixture-set-contract-test
 test: ppu-int-k2s2-test
@@ -59,6 +60,7 @@ test: ppu-int-k2s2-contract-test
 test: ppu-i8-dma-contract-test
 test: ppu-board-contract-test
 test: conv-simple-contract-test
+test: conv-runtime-fp32-pack-contract-test
 test: conv-gemm-vendor-fixture-test
 test: dual-endpoint-contract-test
 test: axil-mem-bridge-test
@@ -150,6 +152,8 @@ board-electrical-evidence-test: generated-check
 	$(PYTHON) -m unittest tests.test_board_electrical_evidence -v
 conv-gemm-vendor-fixture-test: generated-check
 	$(PYTHON) -m unittest tests.conv.test_conv_gemm_vendor_fixture_contract -v
+conv-runtime-fp32-pack-contract-test:
+	$(PYTHON) tests/conv/test_conv_runtime_fp32_pack_contract.py -v
 conv-gemm-vendor-fixture-refresh:
 	$(PYTHON) tools/conv/freeze_vendor_fixtures.py --all-admissible
 axil-mem-bridge-test: generated-check

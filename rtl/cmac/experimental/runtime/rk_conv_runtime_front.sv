@@ -16,7 +16,7 @@
 // The emit walk uses counters and precomputed deltas; there is no runtime
 // division. Bounded spatial schedule, not a full NVDLA CBUF/CSC model.
 module rk_conv_runtime_front #(
-    // Corpus-verified lanes: max 16 channel lanes (C16 jobs) and 16 kernel
+    // The unified runtime page selects C32 input lanes and 16 output-kernel
     // lanes, provided by the additive experimental cell/array copies.
     parameter int unsigned ATOMIC_C = 16,
     parameter int unsigned ATOMIC_K = 16

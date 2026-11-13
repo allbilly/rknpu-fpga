@@ -22,7 +22,7 @@
 //     dropped or duplicated;
 //   * cancel/error clears the slice and never emits a stale frame.
 module rk_runtime_frame_stage #(
-    // Corpus-verified geometry: max 16 channel lanes and 16 kernel lanes.
+    // Runtime conv parameters select C32 input lanes and K16 output lanes.
     parameter int unsigned ATOMIC_C = 16,
     parameter int unsigned ATOMIC_K = 16
 ) (

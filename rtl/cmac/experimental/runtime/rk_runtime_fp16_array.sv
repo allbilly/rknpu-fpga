@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // ADDITIVE EXPERIMENTAL COPY (task-13): frozen rk_cmac_fp16_array is NOT
-// modified; this copy instantiates rk_runtime_fp16_cell (C=16 capable).
+// modified; this copy instantiates rk_runtime_fp16_cell (C=32 capable).
 `timescale 1ns/1ps
 // One RK3588 core's proposed FP16 geometry: C32 x K16 = 512 parallel
 // products per accepted frame. This is an internal CSC->CMAC->CACC boundary,
