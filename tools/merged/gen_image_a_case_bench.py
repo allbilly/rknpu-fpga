@@ -467,24 +467,124 @@ def compare_runtime_output(case: dict, directory: Path) -> tuple[bool, str]:
 
     mismatches = 0
     first = None
+    # ---- oracle selection, per family (mirrors the repo's authoritative rule)
+    #
+    # This reproduces `tests/conv/runtime/run_runtime_equiv.py::compare_output`
+    # (lines ~468-583), which is the reviewed per-family comparison. The earlier
+    # form here applied the VENDOR-only rule to every case and produced walls of
+    # false mismatches on correct output (measured: 126/504 "mismatches" while the
+    # dumped region was byte-identical to the fixture oracle). Three distinct
+    # oracle forms exist and they must be selected by EVIDENCE, not assumed:
+    #
+    #  A. vendor FP16 logical oracle: `expected.bin` is out_c*atoms halfwords in
+    #     OC-major order; compare `expected[lane*atoms + atom]` and require zero
+    #     in the padded OC lanes. (Verified: out_c*atoms == len(expected).)
+    #  B. conv-simple / bundle physical BO: `expected.bin` IS the physical BO in
+    #     capture order; compare flat, index-for-index. (Verified: for these
+    #     fixtures expected.bin == device_out.bin byte-for-byte.)
+    #  C. FP32-output capture: the written surface is [c1][pixel][c2] 32-bit
+    #     words and the documented device/host bound is 1e-3 absolute
+    #     (last-bit divergence), so compare as float32 with that tolerance.
+    #
+    # Discriminating on the *manifest* rather than on a guess:
+    #   - fp32 output  <= shape dtype has 4-byte words / manifest says fp32
+    #   - physical BO  <= len(expected.bin) == written region size
+    #   - logical      <= len(expected.bin) == out_c*atoms (smaller)
+    family = str(case.get('family') or '')
+    # FP32 output is declared in the manifest's TOP-LEVEL `dtype` block, not in
+    # `shape` (reading shape gets this wrong and silently falls through to the
+    # FP16 flat path, which then reports ~8 last-bit mismatches for a case that
+    # is within its documented 1e-3 bound).
+    manifest_dtype = manifest.get('dtype') or {}
+    out_dtype = manifest_dtype.get('output') if isinstance(manifest_dtype, dict) else None
+    out_fp32 = (out_dtype == 'float32') or bool(
+        shape.get('output_fp32') or
+        (isinstance(shape.get('dtype'), str) and 'fp32' in shape['dtype'].lower()))
+    written_hw = atoms * 8
+    # `expected` above is case['expected_file'], which for VENDOR cases is
+    # `device_out.bin` (the physical BO), NOT the logical oracle. Oracle-form
+    # selection must look at the LOGICAL `expected.bin` specifically — using
+    # len(expected) here silently misclassifies every vendor case as a
+    # physical-BO comparison (measured 2026-11-12: 291 false mismatches on the
+    # valid C4 3x3 case, whose oracle form is logical-NCHW-transposed).
+    logical_path = fixture / 'expected.bin'
+    logical = (struct.unpack(f'<{logical_path.stat().st_size // 2}H',
+                             logical_path.read_bytes())
+               if logical_path.is_file() else expected)
+    len_expected = len(logical)
+
     integrity = 0
-    for atom in range(atoms):
-        for lane in range(8):
-            idx = atom * 8 + lane
+    extra = {}
+    if out_fp32:
+        # Form C: float32 comparison with the documented absolute bound.
+        tolerance = 1e-3
+        dev_bytes = device_path.read_bytes()
+        exp_bytes = expected_path.read_bytes()
+        dev32 = struct.unpack(f'<{len(dev_bytes) // 4}I', dev_bytes)
+        exp32 = struct.unpack(f'<{len(exp_bytes) // 4}I', exp_bytes)
+        worst = 0.0
+        for idx in range(min(written_hw // 2, len(exp32), len(dev32))):
+            got = struct.unpack('<f', struct.pack(
+                '<I', runtime[2 * idx] | (runtime[2 * idx + 1] << 16)))[0]
+            want = struct.unpack('<f', struct.pack('<I', exp32[idx]))[0]
+            dev = struct.unpack('<f', struct.pack('<I', dev32[idx]))[0]
+            for label, target in (('expected', want), ('device', dev)):
+                delta = abs(got - target)
+                worst = max(worst, delta)
+                if delta > tolerance:
+                    mismatches += 1
+                    first = first or (label, idx, got, target)
+        extra = {'oracle': 'fp32-flat-tolerance-1e-3', 'worst_abs_diff': worst,
+                 'tolerance': tolerance}
+    elif len_expected > written_hw:
+        # Form B: the logical expected file is at least a full written region, so
+        # it IS (or contains) the physical BO in capture order -> flat compare.
+        #
+        # Measured facts that pin this rule (2026-11-12):
+        #   conv-simple 5x5/3x3 C4/C16: expected.bin == device_out.bin exactly and
+        #     len == written region -> flat compare is exact (0 mismatches).
+        #   vendor conv_3x3_valid/stride2/pad1/depthwise/grouped/splitoc: expected.bin
+        #     is the LOGICAL NCHW oracle. For most of these len(expected) < written
+        #     (196 vs 392 etc.) -> form A. `conv_splitoc_*` is the one tie (392==392)
+        #     and it measures logical => 0 mismatches, flat => 390, so the tie must
+        #     fall to form A, handled below by `== ` not `>= `.
+        #
+        # `expected` (case['expected_file']) is `device_out.bin` for vendor cases,
+        # so it is NOT usable as the logical oracle; `logical` is `expected.bin`.
+        for idx in range(written_hw):
             got = runtime[idx]
-            if lane < out_c:
-                want = expected[lane * atoms + atom]
-                if idx < len(device) and device[idx] != want:
-                    integrity += 1
-                if got != want:
-                    mismatches += 1
-                    first = first or ('expected', idx, got, want)
-            else:
-                if got != 0:
-                    mismatches += 1
-                    first = first or ('padding', idx, got, 0)
+            want = logical[idx] if idx < len_expected else 0
+            if idx < len(device) and device[idx] != want:
+                integrity += 1
+            if got != want:
+                mismatches += 1
+                first = first or ('expected', idx, got, want)
+        extra = {'oracle': 'physical-BO-flat', 'oracle_reason': 'logical-size > written region'}
+    else:
+        # Form A: logical NCHW oracle, transposed per atom, padded OC lanes zero.
+        for atom in range(atoms):
+            for lane in range(8):
+                idx = atom * 8 + lane
+                got = runtime[idx]
+                if lane < out_c:
+                    want = logical[lane * atoms + atom]
+                    if idx < len(device) and device[idx] != want:
+                        integrity += 1
+                    if got != want:
+                        mismatches += 1
+                        first = first or ('expected', idx, got, want)
+                else:
+                    if got != 0:
+                        mismatches += 1
+                        first = first or ('padding', idx, got, 0)
+        extra = {'oracle': 'logical-NCHW-transposed',
+                 'oracle_reason': 'logical-size <= written region'}
+    extra_s = (' oracle=%s' % extra.get('oracle') if extra else '')
+    if 'worst_abs_diff' in extra:
+        extra_s += ' worst_abs=%.3e tol=%.1e' % (extra['worst_abs_diff'], extra['tolerance'])
     detail = (f'atoms={atoms} out_c={out_c} written={written} '
               f'mismatches={mismatches} fixture_integrity_mismatches={integrity} '
+              f'{extra_s} '
               f'first={first}')
     return (mismatches == 0 and integrity == 0), detail
 
@@ -593,8 +693,17 @@ def main() -> int:
             print(log[-700:])
 
     payload = dict(cases=results,
-                   note='complete output BO byte-exact vs the frozen capture, through '
-                        'the real runtime page and the merged-image mailbox path',
+                   note='WRITTEN REGION byte-exact vs the frozen capture, plus a canary '
+                        'check that the engine writes nothing beyond it, through the '
+                        'real runtime page and the merged-image mailbox path. NOTE: '
+                        'compare_runtime_output() compares atoms*out_lanes halfwords '
+                        '(the written region), NOT the whole device output BO; do not '
+                        'describe this as "complete BO" equality.',
+                   comparison_scope='written-region byte-exact + beyond-region canary untouched',
+                   oracle_ordering=('per-family, evidence-selected: '
+                                    'vendor logical-NCHW-transposed | '
+                                    'conv-simple/bundle physical-BO-flat | '
+                                    'fp32-output flat-tolerance-1e-3'),
                    hardware_accessed=False, vivado_executed=False)
     ok_all = all(r['status'] == 'PASS' for r in results)
     record = dict(schema='rk3588-image-a-s1-cases/v1',
@@ -608,6 +717,13 @@ def main() -> int:
                                      ROOT / 'fpga/merged/merged_sources.json',
                                      ROOT / 'fpga/ypcb_merged_top.sv',
                                      ROOT / 'rtl/cmac/experimental/runtime/rk_conv_runtime_page_axi.sv',
+                                     # The decoder is where geometry/framing/pack decisions
+                                     # are made; a receipt that proves the engine DECODES a
+                                     # stream must bind the decoder, not just the page
+                                     # wrapper (flagged by the runtime-conv owner 2026-11-12).
+                                     ROOT / 'rtl/cmac/experimental/runtime/rk_conv_runtime_decode.sv',
+                                     *[ROOT / name for name in PAGE_SOURCES
+                                       if name.startswith('rtl/cmac/experimental/runtime/')],
                                      ROOT / replay.STUBS})},
                   payload=payload)
     (directory / 'report.json').write_text(json.dumps(record, indent=2, sort_keys=True) + '\n')

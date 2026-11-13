@@ -55,7 +55,7 @@ CONSTRAINTS = 'fpga/jtag_dual.xdc'
 CDC = 'fpga/host/mailbox_cdc.tcl'
 BITSTREAM = 'host-merged.bit'
 PROFILE = 'host-jtag-image-a'
-PAGE_MASK_BITS = 7
+PAGE_MASK_BITS = 7            # default; each profile may override via page_mask_bits
 
 # Page table contract (docs/MERGED_IMAGE_PLAN.md §3.2); the profile must match it.
 EXPECTED_PAGES = {
@@ -89,12 +89,48 @@ IMAGE_B_PAGES = {
                                  ref='rk_ew_int_aperture'),
 }
 
+# The UNIFIED image (the project's final goal, handoff.md 0.1): one bitstream
+# carrying every engine behind one command processor. Address map is the one
+# produced and justified in fpga/ypcb_unified_top.sv's banner and in
+# build/unified-image/UNIFIED_TOP_REPORT_20261112.md section 3. Notably the
+# pooling band moved 0x0001_0000 -> 0x0004_0000 to resolve the A/B collision.
+UNIFIED_PAGES = {
+    'memory': dict(target='T_MEMORY', base=0x0000_0000, bytes=65536, bit=0,
+                   id=None, ref='rk_bram'),
+    'conv_runtime_page': dict(target='T_RKCV', base=0x0001_0000, bytes=4096,
+                              bit=1, id='524b4356',
+                              ref='rk_conv_runtime_page_axi'),
+    'gemm_page': dict(target='T_RKCM', base=0x0001_1000, bytes=4096, bit=2,
+                      id='524b434d', ref='rk_cmac_gemm_axi'),
+    'pool_band_page': dict(target='T_RKPP_BAND', base=0x0004_0000, bytes=77824,
+                           bit=3, id='524b5050', ref='rk_ppu_pool_band_axi'),
+    'ew_page': dict(target='T_RKEW', base=0x0002_3000, bytes=4096, bit=4,
+                    id='524b4557', ref='rk_ew_axi'),
+    'ew_aperture_page': dict(target='T_EW_APERTURE', base=0x1000_0000,
+                             bytes=1048576, bit=5, id='524b4557',
+                             ref='rk_ew_aperture'),
+    'ew_int_page': dict(target='T_EWINT', base=0x0002_4000, bytes=4096, bit=6,
+                        id='524b4549', ref='rk_ew_int_page_axi'),
+    'ew_int_aperture_page': dict(target='T_EWINT_APERTURE', base=0x1100_0000,
+                                 bytes=1048576, bit=7, id='524b4549',
+                                 ref='rk_ew_int_aperture'),
+    # The OP-DISPATCH command page ("RKOP"). The page table previously listed
+    # only the eight historical identities, so bit 8 could not be described and
+    # the 8-bit mask was "complete". The dispatcher is the goal's central
+    # requirement, so it belongs in the required set.
+    'op_dispatch': dict(target='T_DISPATCH', base=0x0002_0000, bytes=4096,
+                        bit=8, id='524b4f50', ref='rk_op_dispatch'),
+}
+UNIFIED_REQUIRED_PAGES = sorted(UNIFIED_PAGES)
+UNIFIED_S0_REQUIRED = {'memory'}
+
 # Two-image split: each image has its own fail-closed profile. Everything that
 # is image-specific lives here; the renderer/verifier logic is shared.
 PROFILES = {
     'image-a': dict(
         profile=PROFILE, spec=SPEC, template=TEMPLATE, top=TOP, part=PART,
         defines=['DESIGNWARE_NOEXIST', 'SYNTHESIS'], pages=EXPECTED_PAGES,
+        page_mask_bits=7,
         s0_required=S0_REQUIRED_PAGES, reserved_from=3,
         bitstream=BITSTREAM,
         build_inputs=(
@@ -110,8 +146,14 @@ PROFILES = {
         profile='host-jtag-image-b', spec='fpga/image_b/image_b_sources.json',
         template='fpga/image_b/build_image_b.tcl.in', top='ypcb_image_b_top',
         part=PART, defines=['DESIGNWARE_NOEXIST'], pages=IMAGE_B_PAGES,
+        page_mask_bits=7,
         s0_required={'memory', 'pool_band_page'}, reserved_from=6,
-        bitstream='host-image-b.bit',
+        # Must equal the filename fpga/image_b/build_image_b.tcl.in actually
+        # writes. It used to say host-image-b.bit while the template writes
+        # host-merged.bit, so a real emission was recorded as
+        # bitstream_emitted=False. render_text() now fails closed on any
+        # mismatch between this field and the template's write_bitstream line.
+        bitstream='host-merged.bit',
         build_inputs=(
             'tests/merged/test_image_b_contract.py',
             'tools/merged/ew_aperture_audit.py',
@@ -122,6 +164,42 @@ PROFILES = {
         scope=('Image B S3/S4 scaffolding package: rendered gates only, page '
                'slaves are scaffold placeholders. Not a built image; no '
                'bitstream; no hardware.')),
+    # The FINAL GOAL image. 8-bit page mask (all eight allocated, so
+    # reserved_from=8 means "no reserved bits"), and SYNTHESIS is REQUIRED here
+    # because the runtime conv front's explicit SDP-BRAM mapping lives under
+    # `ifdef SYNTHESIS` (rtl/cmac/experimental/runtime/rk_conv_runtime_front.sv:148).
+    'unified': dict(
+        profile='host-jtag-unified', spec='fpga/unified/unified_sources.json',
+        template='fpga/unified/build_unified.tcl.in', top='ypcb_unified_top',
+        part=PART, defines=['DESIGNWARE_NOEXIST', 'SYNTHESIS'],
+        # NINE bits, not eight. The top declares `parameter logic [8:0] PAGE_MASK`
+        # and gates the OP-DISPATCH page (0x0002_0000) on bit 8
+        # (fpga/ypcb_unified_top.sv:149,185,385). With page_mask_bits=8 the
+        # rendered generic was `8'b11111111`, Vivado zero-EXTENDED it into 9 bits
+        # as `9'b011111111` (build/unified-image/unified-disp6-20261112T135030Z/
+        # stdout.log:162), bit 8 = 0, and the dispatch page decoded UNMAPPED --
+        # i.e. the emitted bitstream could not accept a task descriptor at all.
+        # Reproduced with -GPAGE_MASK=9'b011111111:
+        #   UNIFIED_TOP_PROBE_FAIL dispatch page not decoded
+        # See build/unified-image/PAGE_MASK_WIDTH_AUDIT.md.
+        pages=UNIFIED_PAGES, page_mask_bits=9,
+        s0_required=UNIFIED_S0_REQUIRED, reserved_from=9,
+        # Same rule as image-b: bind to what the template writes, not to a
+        # hoped-for name. The 2026-11-11 unified build wrote host-merged.bit and
+        # was recorded as bitstream_emitted=False purely because this field said
+        # host-unified.bit; the log and the 18,735,213-byte file both prove the
+        # emission. Fixed here and enforced in render_text().
+        bitstream='host-merged.bit',
+        build_inputs=(
+            'tests/merged/test_merged_map_contract.py',
+            'tools/merged/ew_aperture_audit.py',
+            'docs/MERGED_IMAGE_PLAN.md',
+            'docs/MERGED_INTEGRATION_NOTES.md',
+        ),
+        scope=('UNIFIED image (final goal): all engines on one AXI4-Lite slave '
+               'behind the USER2 mailbox. Skeleton: lints and elaborates only. '
+               'pooling and EW-FP16 are instantiated but functionally blocked '
+               'by defects outside the top. No bitstream; no hardware.')),
 }
 DEFAULT_PROFILE = 'image-a'
 
@@ -144,6 +222,10 @@ REQUIRED_GATES = (
     'Waivers are forbidden',
 )
 FORBIDDEN_TCL = ('open_hw', 'program_hw', 'write_cfgmem', 'reset_hw')
+# `write_bitstream -force [file join $out NAME]` -- the receipt binds the emitted
+# artifact by name, so NAME must equal the profile's `bitstream` field.
+EAGER_EMIT_TARGET = re.compile(r'write_bitstream\s+-force\s+\[\s*file\s+join\s+'
+                               r'\$out\s+([A-Za-z0-9_.-]+)\s*\]')
 
 BUILD_INPUTS = PROFILES[DEFAULT_PROFILE]['build_inputs']
 
@@ -164,10 +246,11 @@ def manifest_sha(files: dict) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
 
-def page_mask_value(names) -> int:
+def page_mask_value(names, pages=None) -> int:
+    table = pages if pages is not None else EXPECTED_PAGES
     mask = 0
     for name in names:
-        mask |= 1 << EXPECTED_PAGES[name]['bit']
+        mask |= 1 << table[name]['bit']
     return mask
 
 
@@ -192,18 +275,23 @@ def validate_spec(spec: dict, root: Path = ROOT, profile: str = DEFAULT_PROFILE)
     for key, value in expected.items():
         if spec.get(key) != value:
             raise ProfileError(f'merged profile {key} changed: {spec.get(key)!r} != {value!r}')
+    bits = cfg['page_mask_bits']
     page_mask = spec.get('page_mask')
-    if not isinstance(page_mask, str) or not re.fullmatch(r'[01]{%d}' % PAGE_MASK_BITS, page_mask):
-        raise ProfileError('merged profile page_mask must be 7 binary digits')
+    if not isinstance(page_mask, str) or not re.fullmatch(r'[01]{%d}' % bits, page_mask):
+        raise ProfileError(f'{profile} page_mask must be {bits} binary digits')
     required_mask = spec.get('required_page_mask')
-    if not isinstance(required_mask, str) or not re.fullmatch(r'[01]{%d}' % PAGE_MASK_BITS, required_mask):
-        raise ProfileError('merged profile required_page_mask must be 7 binary digits')
+    if not isinstance(required_mask, str) or not re.fullmatch(r'[01]{%d}' % bits, required_mask):
+        raise ProfileError(f'{profile} required_page_mask must be {bits} binary digits')
     defines = spec.get('verilog_define')
     if defines != cfg['defines']:
         raise ProfileError(f'{profile} must define exactly {cfg["defines"]}')
     if int(page_mask, 2) >> cfg['reserved_from']:
-        raise ProfileError(f'{profile} page mask bits [{PAGE_MASK_BITS - 1}:'
-                           f'{cfg["reserved_from"]}] are reserved and must be zero')
+        if cfg['reserved_from'] >= bits:
+            detail = 'no reserved bits are defined'
+        else:
+            detail = (f'bits [{cfg["reserved_from"]}:{bits - 1}] are reserved '
+                      'and must be zero')
+        raise ProfileError(f'{profile} page mask: {detail}')
     pages = spec.get('pages')
     if not isinstance(pages, list) or sorted(p['name'] for p in pages) != sorted(cfg['pages']):
         raise ProfileError('image profile page table changed')
@@ -228,7 +316,7 @@ def validate_spec(spec: dict, root: Path = ROOT, profile: str = DEFAULT_PROFILE)
         if not (int(page_mask, 2) >> cfg['pages'][name]['bit']) & 1:
             raise ProfileError(f'required page {name} is not enabled by page_mask')
     required_bits = sum(1 << cfg['pages'][name]['bit'] for name in required)
-    if f'{required_bits:0{PAGE_MASK_BITS}b}' != required_mask:
+    if f'{required_bits:0{bits}b}' != required_mask:
         raise ProfileError('required_page_mask does not encode the required pages')
     if not set(cfg['s0_required']) <= set(required):
         raise ProfileError(f'{profile} profile must require at least '
@@ -283,6 +371,7 @@ def page_gates(spec: dict) -> str:
 def render_text(spec: dict, out: Path, source_sha: str, root: Path = ROOT,
                 profile: str = DEFAULT_PROFILE) -> str:
     cfg = profile_cfg(profile)
+    bits = cfg['page_mask_bits']
     if not re.fullmatch('[0-9a-f]{64}', source_sha):
         raise ProfileError('Invalid source manifest sha256')
     template = (root / cfg['template']).read_text()
@@ -307,9 +396,15 @@ def render_text(spec: dict, out: Path, source_sha: str, root: Path = ROOT,
         '@SOURCE_TAG@': source_sha[:8],
         '@PAGE_LIST@': ' '.join(spec['required_pages']),
         '@PAGE_MASK@': spec['page_mask'],
+        '@REQUIRED_PAGE_MASK@': spec['required_page_mask'],
+        '@PAGE_MASK_WIDTH@': str(cfg['page_mask_bits']),
         '@PAGE_GATES@': page_gates(spec),
     }
-    allowed = {'@PART@': 2}  # create_project + synth_design both name the part
+    allowed = {'@PART@': 2,     # create_project + synth_design both name the part
+               # Only templates that actually pass the required mask may carry
+               # these two tokens; older split templates legitimately do not.
+               '@REQUIRED_PAGE_MASK@': template.count('@REQUIRED_PAGE_MASK@'),
+               '@PAGE_MASK_WIDTH@': template.count('@PAGE_MASK_WIDTH@')}
     for token, value in replacements.items():
         count = template.count(token)
         expected = allowed.get(token, 1)
@@ -336,12 +431,64 @@ def render_text(spec: dict, out: Path, source_sha: str, root: Path = ROOT,
             raise ProfileError(f'Rendered Tcl lost the REF_NAME gate for {name}')
     if f'set page_mask {spec["page_mask"]}' not in template:
         raise ProfileError('Rendered Tcl page mask mismatch')
-    if "-generic PAGE_MASK=7'b$page_mask" not in template:
+    if f"-generic PAGE_MASK={bits}'b$page_mask" not in template:
         raise ProfileError('Rendered Tcl lost the page-mask generic')
+    # WIDTH GUARD: the rendered generic's width must equal the RTL parameter's
+    # declared width. A mismatch is SILENT in Vivado -- it zero-extends the
+    # smaller value, so `8'b11111111` became `9'b01111111` and cleared
+    # BIT_DISPATCH, disabling the op-dispatch page in the emitted bitstream
+    # (build/unified-image/PAGE_MASK_WIDTH_AUDIT.md). Nothing compared these two
+    # numbers before; this is that comparison.
+    top_src = root / 'fpga' / f"{cfg['top']}.sv"
+    if top_src.is_file():
+        # Strip // comments first: the top's banner text mentions the OLD
+        # `parameter logic [7:0] PAGE_MASK` and a naive search matches the prose
+        # instead of the declaration (it reported "8-bit" for a 9-bit parameter).
+        code = re.sub(r'//.*', '', top_src.read_text())
+        code = re.sub(r'/\*.*?\*/', '', code, flags=re.S)
+        # The SPEC's mask strings must also be that wide: a narrow spec silently
+        # produces a narrow rendered generic even when the profile agrees with
+        # the RTL, which is the same defect one layer up.
+        for field in ('page_mask', 'required_page_mask'):
+            value = spec.get(field)
+            if not isinstance(value, str) or not re.fullmatch(
+                    r'[01]{%d}' % (int(decl.group(1)) + 1 if (decl := re.search(
+                        r'parameter\s+logic\s*\[(\d+):0\]\s+PAGE_MASK\b', code))
+                    else bits), value):
+                raise ProfileError(
+                    f'{field}={value!r} is not the same width as the RTL '
+                    'PAGE_MASK parameter; the generic would be zero-extended at '
+                    'synthesis and high mask bits would be forced to 0')
+        decl = re.search(r'parameter\s+logic\s*\[(\d+):0\]\s+PAGE_MASK\b', code)
+        if decl:
+            rtl_bits = int(decl.group(1)) + 1
+            if rtl_bits != bits:
+                raise ProfileError(
+                    f'PAGE_MASK width mismatch: the renderer supplies {bits} bits '
+                    f'but {top_src.name} declares a {rtl_bits}-bit parameter. '
+                    'Vivado ZERO-EXTENDS the narrower generic, so bit(s) '
+                    f'[{bits}:{rtl_bits - 1}] would be forced to 0 and every page '
+                    'gated on them would silently decode as UNMAPPED. Fix '
+                    'page_mask_bits to match the RTL, never the other way round.')
     define_line = 'set_property verilog_define {' + ' '.join(cfg['defines']) + \
                   '} [current_fileset]'
     if define_line not in template:
         raise ProfileError(f'Rendered Tcl lost the required verilog_define: {define_line}')
+    # The receipt's bitstream_emitted flag is computed as
+    # `out/implementation/<cfg['bitstream']>.is_file()`, so that name MUST be the
+    # one the rendered Tcl actually writes. Two profiles (image-b, unified) once
+    # declared a filename their template never produced, and a real emission was
+    # recorded as bitstream_emitted=False. Fail closed rather than silently
+    # under-report or over-report a physical artifact.
+    emit_targets = EAGER_EMIT_TARGET.findall(template)
+    if not emit_targets:
+        raise ProfileError('Rendered Tcl has no write_bitstream target; '
+                           'cannot bind the bitstream_emitted receipt flag')
+    for target in emit_targets:
+        if target != cfg['bitstream']:
+            raise ProfileError(
+                f"{profile} profile bitstream name {cfg['bitstream']!r} does not "
+                f"match the template's write_bitstream target {target!r}")
     return template
 
 

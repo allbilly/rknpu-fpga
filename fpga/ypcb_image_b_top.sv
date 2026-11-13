@@ -431,13 +431,21 @@ module ypcb_image_b_top #(
         .busy(page_busy[0]), .irq(page_irq[0])
     );
 
+    // EW page job-active, exported by rk_ew_axi for the aperture's page_busy.
+    // The wording here is load-bearing: `ew_page_busy` is DRIVEN BY THE PAGE
+    // (`.busy(ew_page_busy)` on the rk_ew_axi instance below), and it then
+    // drives `page_busy[1]` so `any_engine_busy` sees the EW job. Writing it the
+    // other way round (`assign ew_page_busy = page_busy[1]`) makes two drivers
+    // fight over one net -- an elaboration error, and a real one: image_b would
+    // not compile at all. Image B only.
+    wire ew_page_busy;
+
     // S4: the real EW control/status page. `rk_ew_axi` drives an AXI4 master
     // with bursts; in this image it is instantiated as the page's register/status
     // front end and its memory traffic is served by the EW sparse aperture
     // through the engine port below (no burst adapter is required for the
     // audited staging path, which uses 64-byte lines).
     wire ew_aperture_mem_ready;   // declared before ew_page uses it
-    wire ew_page_busy;
     wire [15:0] ew_engine_rsp_rdata_ap;
     wire        ew_engine_rsp_valid_ap, ew_engine_rsp_error_ap;
     rk_ew_axi #(.TIMEOUT_CYCLES(65536), .MAX_TASKS(4095)) ew_page (
@@ -456,6 +464,7 @@ module ypcb_image_b_top #(
         .s_axil_rready(s_axil_rready && (read_state_q == R_RESPONSE) &&
                        (read_target_q == T_RKEW)),
         .irq(page_irq[1]),
+        .busy(ew_page_busy),
         // The AXI4 master is unused in this image: the audited staging path
         // reaches the banks through the aperture's serialized engine port, and
         // tying the master off keeps its burst cost out of the build while the
@@ -474,7 +483,11 @@ module ypcb_image_b_top #(
         .m_axi_rid(4'd0), .m_axi_rdata(512'd0), .m_axi_rresp(2'b00),
         .m_axi_rlast(1'b0), .m_axi_rvalid(1'b0), .m_axi_rready()
     );
-    assign ew_page_busy = page_busy[1];
+    // Direction: the PAGE drives `ew_page_busy`; this top publishes it onto
+    // `page_busy[1]` so `any_engine_busy` and the aperture ownership handshake
+    // both see the EW job. The reverse assignment (page_busy[1] -> ew_page_busy)
+    // is what an early edit wrote and it is a second driver of a page output.
+    assign page_busy[1] = ew_page_busy;
 
     // S4: the real EW sparse aperture (six physical banks totalling 100 KiB
     // inside the 1 MiB decode; every other decoded address is an explicit hole).

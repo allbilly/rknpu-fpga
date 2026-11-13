@@ -1,0 +1,314 @@
+# SPDX-License-Identifier: MIT
+# Build script for the SMALL DUAL-TRANSPORT image (PCIe BAR0 + USER2 JTAG mailbox
+# -> one 64 KiB window).
+#
+# Why a separate script instead of the merged renderer: the merged renderer's
+# fail-closed profiles validate a fixed page map, and this image has NO engine
+# pages at all -- it is a transport composition. Reusing that validator would
+# mean inventing a fake page table, which is exactly the kind of silent
+# misrepresentation this project's evidence rules forbid.
+#
+# Differences from the established image scripts, and why:
+#   * The XDMA core is a BLACKBOX whose netlist is supplied by
+#     `read_checkpoint -cell` from the freshly generated OOC checkpoint. This is
+#     the same pattern `rtl/ddr/pcie_snapshot_publication/synth.tcl` already uses
+#     (`xdma_probe` placeholder + `read_checkpoint -cell`), so it is a proven
+#     mechanism, not an invention.
+#   * Both `sys_clk` (50 MHz, AA28) and `pcie_refclk` (100 MHz, J8) exist, plus
+#     the XDMA-generated `axi_aclk`. They are declared asynchronous by
+#     fpga/ypcb_pcie.xdc.
+#   * Everything else -- the board/voltage env gates, the route/timing/DRC gates,
+#     the no-waiver rule, pinned pins -- is the SAME gate family as every other
+#     emitted image. No gate is relaxed for PCIe.
+
+# ---- inputs, substituted by the runner ------------------------------------
+set root @ROOT@
+# Output directory comes from the caller, so ONE rendered script can be run from
+# any fresh directory and always writes its reports next to the build. (It used
+# to bake the render path in, which sent a later build's reports back into the
+# render tree and made the timing gate fail with "Missing the Design Timing
+# Summary" on an otherwise fully routed design.)
+if {$argc < 1} { error "Usage: vivado -source build.tcl -tclargs <fresh-output-dir>" }
+set out [file normalize [lindex $argv 0]]
+set part @PART@
+set top @TOP@
+set clock_ns 20.0
+set xdma_dcp @XDMA_DCP@
+
+# ---- board / voltage admission (identical family to the other images) ------
+foreach variable {RK_CONFIRM_BOARD RK_CONFIG_VOLTAGE RK_CFGBVS RK_LED_ACTIVE_LOW RK_EMIT_BITSTREAM RK_MERGED_SOURCE_SHA} {
+    if {![info exists ::env($variable)]} {
+        error "Admission gate: environment variable $variable is not set."
+    }
+}
+if {$::env(RK_CONFIRM_BOARD) ne "YPCB_00338_1P1"} {
+    error "Admission gate: RK_CONFIRM_BOARD must name the audited board YPCB_00338_1P1."
+}
+if {$::env(RK_LED_ACTIVE_LOW) ni {0 1}} { error "RK_LED_ACTIVE_LOW must be 0 or 1." }
+set emit_polarity $::env(RK_LED_ACTIVE_LOW)
+if {$::env(RK_EMIT_BITSTREAM) ni {0 1}} { error "RK_EMIT_BITSTREAM must be 0 or 1." }
+set emit_bitstream $::env(RK_EMIT_BITSTREAM)
+if {($::env(RK_CONFIG_VOLTAGE) in {1.5 1.8} && $::env(RK_CFGBVS) ne "GND") ||
+    ($::env(RK_CONFIG_VOLTAGE) in {2.5 3.3} && $::env(RK_CFGBVS) ne "VCCO")} {
+    error "Incompatible RK_CONFIG_VOLTAGE/RK_CFGBVS pair; verify the actual board supplies and strap."
+}
+if {[string index $::env(RK_MERGED_SOURCE_SHA) 0] eq "" ||
+    ![regexp {^[0-9a-f]{64}$} $::env(RK_MERGED_SOURCE_SHA)]} {
+    error "RK_MERGED_SOURCE_SHA must be a 64-hex source manifest."
+}
+if {![file exists $xdma_dcp]} {
+    error "Missing XDMA OOC checkpoint: $xdma_dcp (generate it with build/pcie-image/xdma-ooc/create_xdma_ooc.tcl)."
+}
+# fresh output directory: an existing directory would overwrite earlier evidence.
+if {[file exists $out]} { error "Refusing to reuse a fresh output directory: $out" }
+file mkdir $out
+
+# ---- synthesis ------------------------------------------------------------
+create_project -in_memory -part $part
+set_property include_dirs [list $root/rtl $root/rtl/host $root/rtl/vendor/nvdla $root/tests] [current_fileset]
+set_property verilog_define {DESIGNWARE_NOEXIST} [current_fileset]
+@READ_SOURCES@
+read_verilog -sv [list $root/rtl/ddr/pcie_snapshot_publication/source/hdl/179/xdma_probe_stub.sv]
+read_xdc [list $root/fpga/ypcb_pcie.xdc]
+synth_design -top $top -part $part -generic LED_ACTIVE_LOW=$emit_polarity
+
+# Bind the real XDMA netlist to the blackbox. Exactly one blackbox is expected.
+set boxes [get_cells -hier -filter {IS_BLACKBOX && !IS_PRIMITIVE}]
+if {[llength $boxes] != 1} { error "Expected exactly one XDMA blackbox, found [llength $boxes]." }
+if {[get_property REF_NAME $boxes] ne "xdma_probe"} {
+    error "Expected the XDMA placeholder ref name xdma_probe."
+}
+read_checkpoint -cell [get_property NAME $boxes] $xdma_dcp
+if {[llength [get_cells -hier -filter {IS_BLACKBOX && !IS_PRIMITIVE}]] != 0} {
+    error "Unresolved blackbox after XDMA checkpoint binding."
+}
+
+set_property CONFIG_VOLTAGE $::env(RK_CONFIG_VOLTAGE) [current_design]
+set_property CFGBVS $::env(RK_CFGBVS) [current_design]
+
+source $root/fpga/host/mailbox_cdc.tcl
+rk_host_cdc_constrain
+
+# ---- structure gates -----------------------------------------------------
+set clocks [get_clocks -quiet sys_clk]
+if {[llength $clocks] != 1} { error "Expected exactly one sys_clk constraint." }
+set clock_period [get_property PERIOD [lindex $clocks 0]]
+if {![string is double -strict $clock_period] ||
+    [catch {expr {double($clock_period) == 20.0}} expected_clock] || !$expected_clock} {
+    error "Expected the unchanged 20.000 ns sys_clk constraint."
+}
+set refclk [get_clocks -quiet pcie_refclk]
+if {[llength $refclk] != 1} { error "Expected exactly one pcie_refclk constraint." }
+# The PCIe core must actually be present, not silently optimised away.
+set gtx [get_cells -hier -filter {REF_NAME == GTXE2_CHANNEL}]
+if {[llength $gtx] != 8} { error "Expected eight GTXE2_CHANNEL primitives (Gen2 x8), found [llength $gtx]." }
+set pcie [get_cells -hier -filter {REF_NAME == PCIE_2_1}]
+if {[llength $pcie] != 1} { error "Expected exactly one PCIE_2_1 block, found [llength $pcie]." }
+set bscan [get_cells -hierarchical -filter {REF_NAME == BSCANE2}]
+if {[llength $bscan] != 1} { error "Expected exactly one USER2 BSCANE2 primitive." }
+if {[get_property JTAG_CHAIN [lindex $bscan 0]] != 2} { error "Expected JTAG_CHAIN=2." }
+set brams [get_cells -hierarchical -filter {REF_NAME == RAMB18E1 || REF_NAME == RAMB36E1}]
+if {[llength $brams] == 0} { error "No block RAM inferred for the shared window." }
+# Both transports must survive synthesis: the arbiter and the CDC must exist.
+set arb [get_cells -hier -filter {(ORIG_REF_NAME == rk_axil_dual_transport) || (REF_NAME == rk_axil_dual_transport)}]
+if {[llength $arb] != 1} { error "The dual-transport arbiter was optimised away or duplicated." }
+set cdc [get_cells -hier -filter {(ORIG_REF_NAME == rk_axil_cdc) || (REF_NAME == rk_axil_cdc)}]
+if {[llength $cdc] != 1} { error "The PCIe AXI-Lite CDC was optimised away or duplicated." }
+foreach port {SYS_CLK pcie_refclk_clk_p pcie_refclk_clk_n pcie_perstn} {
+    if {[get_ports -quiet $port] eq ""} { error "Missing required board port $port." }
+}
+
+# ---- XDMA post-bind constraints -----------------------------------------
+# These CANNOT live in the pre-synthesis XDC: before read_checkpoint the core is
+# a blackbox, so neither its GTX cells nor its axi_aclk exist and every
+# reference resolves to nothing (which produced both a set_property error and an
+# empty set_clock_groups critical warning in the first attempt). Applied here,
+# after the netlist is bound, they select real objects.
+#
+# Lane placement: the card's lanes are on GT banks 116/115,
+# lane i -> GTXE2_CHANNEL_X0Y(23 - i)
+# (~/openTPU/boards/ypcb-00338/constraints/otpu_top_ld.xdc:39-51, whose comment
+# records that the XDMA's own constraints place them one quad lower, which is
+# illegal with the refclk in bank 116 -- hence the explicit LOCs).
+# The bound XDMA netlist nests the GT lanes under
+#   <u_xdma>/inst/xdma_0_pcie2_to_pcie3_wrapper_i/pcie2_ip_i/inst/inst/gt_top_i/
+#       pipe_wrapper_i/pipe_lane[<i>].gt_wrapper_i/gtx_channel.gtxe2_channel_i
+# (query `get_cells -hier -filter {REF_NAME == GTXE2_CHANNEL}` on the checkpoint
+# to confirm; 8 cells). The lane index is written with ESCAPED brackets in a
+# property NAME, so the search uses a REF_NAME filter and an index parsed from
+# the name rather than a glob.
+# Lane index is parsed from the cell NAME rather than matched with a glob:
+# the name contains literal brackets ("pipe_lane[3].gt_wrapper_i/...") and Tcl
+# glob escaping inside a -filter expression is unreliable (probed: a filter with
+# \[0\] matched zero cells). Iterating the eight GTXE2_CHANNEL cells and
+# reading the index out of the string is exact and does not depend on escaping.
+set gt_cells [get_cells -hier -filter {REF_NAME == GTXE2_CHANNEL}]
+if {[llength $gt_cells] != 8} {
+    error "Expected eight GTXE2_CHANNEL cells from the XDMA checkpoint, found [llength $gt_cells]."
+}
+foreach cell $gt_cells {
+    set name [get_property NAME $cell]
+    if {![regexp {pipe_lane\[([0-9]+)\]} $name -> lane]} {
+        error "Could not parse the GT lane index from '$name'."
+    }
+    switch $lane {
+        0 { set_property LOC GTXE2_CHANNEL_X0Y23 $cell }
+        1 { set_property LOC GTXE2_CHANNEL_X0Y22 $cell }
+        2 { set_property LOC GTXE2_CHANNEL_X0Y21 $cell }
+        3 { set_property LOC GTXE2_CHANNEL_X0Y20 $cell }
+        4 { set_property LOC GTXE2_CHANNEL_X0Y19 $cell }
+        5 { set_property LOC GTXE2_CHANNEL_X0Y18 $cell }
+        6 { set_property LOC GTXE2_CHANNEL_X0Y17 $cell }
+        7 { set_property LOC GTXE2_CHANNEL_X0Y16 $cell }
+        default { error "Unexpected GT lane index $lane (expected 0..7)." }
+    }
+    puts "pcie lane $lane -> GTXE2_CHANNEL_X0Y[expr {23 - $lane}]"
+}
+# The core's AXI clock is generated internally; declare it and isolate it from
+# sys_clk and the reference clock (three unrelated clock trees).
+set xdma_aclk_pin [get_pins -hier -quiet *u_xdma*/axi_aclk]
+if {[llength $xdma_aclk_pin] == 0} { error "Could not find the XDMA axi_aclk pin." }
+create_clock -name xdma_aclk -period 4.000 [lindex $xdma_aclk_pin 0]
+set_clock_groups -asynchronous \
+    -group [get_clocks -quiet sys_clk] \
+    -group [get_clocks -quiet xdma_aclk] \
+    -group [get_clocks -quiet pcie_refclk]
+
+write_checkpoint -force [file join $out post_synth.dcp]
+report_utilization -file [file join $out utilization_synth.rpt]
+report_utilization -hierarchical -file [file join $out utilization_synth_hier.rpt]
+
+# ---- XDMA pblock: the documented fix for XDMA-internal userclk2 timing -----
+# The routed design's ONLY violations were inside XDMA's own clock domains:
+#   userclk2  WNS -1.144 ns, 163 failing endpoints
+#   userclk1  WNS -0.046 ns,   1 failing endpoint
+# EVERY clock this design creates passed: sys_clk +10.927, pcie_refclk +9.029,
+# xdma_aclk +0.860, jtag_tck +156.963.
+#
+# This is a KNOWN property of the PCIe IP, documented in the reference tree:
+#   ~/openTPU/boards/ypcb-00338/vivado/create_project.tcl:186-187 --
+#     "OTPU_XDMA_PBLOCK ... e.g. CLOCKREGION_X1Y3:CLOCKREGION_X1Y6 around the
+#      PCIe block at X1Y4: with the MXU array right of DSP X1-X8 the placer moved
+#      most of the XDMA to X0Y5-Y7 (r150m: userclk2 -0.176 ns)"
+#   ~/openTPU/boards/ypcb-00338/vivado/userclk1_reroute.tcl:1-13 --
+#     the 500 MHz userclk1 paths into the PCIe block's TX/RX block RAMs are
+#     "route only and neither placement nor phys_opt moves them".
+# The mitigation the reference uses is a pblock that keeps the XDMA next to the
+# PCIe block instead of letting the placer scatter it across the die.
+#
+# Region choice: CLOCKREGION_X1Y3:CLOCKREGION_X1Y6 surrounds the PCIe block.
+# If this does not close userclk2, the design is NOT silently accepted: the
+# timing gate below refuses to emit a bitstream, and the honest status stays
+# "PCIe IP does not close at Gen2 x8 on this placement".
+create_pblock xdma_region
+add_cells_to_pblock xdma_region [get_cells u_xdma]
+resize_pblock xdma_region -add {CLOCKREGION_X1Y3:CLOCKREGION_X1Y6}
+
+# ---- implementation -------------------------------------------------------
+opt_design
+place_design
+phys_opt_design
+route_design
+write_checkpoint -force [file join $out routed.dcp]
+report_utilization -file [file join $out utilization.rpt]
+report_route_status -file [file join $out route_status.rpt]
+report_timing_summary -delay_type min_max -report_unconstrained -file [file join $out timing.rpt]
+report_pulse_width -file [file join $out pulse_width.rpt]
+check_timing -verbose -file [file join $out check_timing.rpt]
+report_drc -file [file join $out drc.rpt]
+rk_host_cdc_audit $out
+
+# ---- timing / constraint gates (same family as the emitted images) --------
+foreach check {no_clock unconstrained_internal_endpoints} {
+    set detail [check_timing -override_defaults $check -no_header -return_string]
+    set channel [open [file join $out check_timing_${check}.rpt] w]
+    puts $channel $detail
+    close $channel
+    set heading [format {(?im)^\s*(?:[0-9]+\.\s*)?checking\s+%s(?:\s*\([0-9]+\))?\.?\s*$} $check]
+    if {![regexp $heading $detail]} {
+        error "Unrecognized $check timing report; no bitstream is emitted."
+    }
+    set summaries 0
+    foreach line [split $detail \n] {
+        if {[regexp {^\s*There are ([0-9]+) .+} $line -> count]} {
+            incr summaries
+            if {$count != 0} { error "Unresolved $check timing findings ($count); no bitstream is emitted." }
+        } elseif {[regexp -nocase {there are} $line]} {
+            error "Unrecognized $check timing count; no bitstream is emitted."
+        }
+    }
+    if {$summaries == 0} { error "Missing $check timing count; no bitstream is emitted." }
+}
+
+# ---- timing gate (Design Timing Summary, per-clock aware) ----------------
+# `report_timing_summary` takes no -delay_type (that is `report_timing`), so the
+# first version of this gate died with "ERROR: [Vivado 12-1248] '-delay_type'
+# setup not recognized" AFTER a fully routed design existed. The report file is
+# the source of truth; parse it.
+set timing_rpt [file join $out timing.rpt]
+set fh [open $timing_rpt r]
+set text [read $fh]
+close $fh
+# NOTE: the report writes "| Design Timing Summary" with a LEADING BAR, so an
+# anchored `^\s*Design` pattern never matches. That bug made this gate refuse a
+# design whose timing report was present and complete -- it refused for the
+# wrong reason, which is its own kind of evidence failure. The leading `|` is
+# optional in the pattern below.
+if {![regexp {(?im)^[|\s]*Design Timing Summary} $text]} {
+    error "Missing the Design Timing Summary; no bitstream is emitted."
+}
+# The summary row after the WNS(ns)/----/# separator.
+# Tolerate a leading bar/whitespace on every row (the report is bar-delimited).
+set summary_pat {(?m)^[|\s]*WNS\(ns\)[^\n]*\n[|\s-]*\n[|\s]*(-?[0-9.]+)[|\s]+(-?[0-9.]+)[|\s]+([0-9]+)[|\s]+([0-9]+)[|\s]+(-?[0-9.]+)}
+if {![regexp $summary_pat $text -> wns tns tns_fail tns_tot whs]} {
+    error "Could not parse the Design Timing Summary; no bitstream is emitted."
+}
+puts "design timing: WNS=$wns TNS=$tns failing=$tns_fail endpoints=$tns_tot WHS=$whs"
+if {$wns < 0 || $tns_fail != 0} {
+    error "Negative setup slack (WNS $wns ns, $tns_fail failing endpoints): no bitstream is emitted."
+}
+if {$whs < 0} { error "Negative hold slack ($whs ns): no bitstream is emitted." }
+set met [regexp -all {(?im)^\s*All user specified timing constraints are met\.?\s*$} $text]
+if {$met != 1} {
+    # Report WHICH clock fails, so a refusal is actionable rather than a bare
+    # number. This matters: in the first two builds the aggregate summary looked
+    # like a design failure while every project clock passed and the only
+    # violations were inside the XDMA IP.
+    puts "=== PER-CLOCK SLACK AT THIS REFUSAL ==="
+    set intra [regexp -all -inline {(?im)^\s*Intra Clock Table.*?\n\n} $text]
+    if {[llength $intra]} { puts [lindex $intra end] }
+    error "Timing constraints are not met; no bitstream is emitted."
+}
+if {[llength [get_waivers]] != 0} { error "Waivers are forbidden for an emitted image." }
+
+# ---- reviewed emission (same gate family as fpga/host/emit.tcl.in) --------
+if {$emit_bitstream} {
+    if {[report_route_status -boolean_check ROUTED_FULLY] != 1 ||
+        [report_route_status -boolean_check ERRORS_IN_ROUTES] != 0} {
+        error "Routing is not clean; no bitstream is emitted."
+    }
+    foreach {name pin direction} {SYS_CLK AA28 input pcie_refclk_clk_p J8 input pcie_perstn Y26 input} {
+        set port [get_ports -quiet $name]
+        if {[llength $port] != 1} { error "Expected one exact physical port: $name" }
+        if {[get_property PACKAGE_PIN $port] ne $pin ||
+            [get_property DIRECTION $port] ne $direction} {
+            error "Changed pin/direction for $name."
+        }
+    }
+    if {[get_property CONFIG_VOLTAGE [current_design]] != 1.8 ||
+        [get_property CFGBVS [current_design]] ne "GND"} {
+        error "Changed configuration-bank pair; emission requires the reviewed 1.8/GND values."
+    }
+    # Source identity metadata only; no datapath, placement or timing change.
+    set source_tag [string range $::env(RK_MERGED_SOURCE_SHA) 0 7]
+    set_property BITSTREAM.CONFIG.USR_ACCESS 0x$source_tag [current_design]
+    report_drc -ruledecks bitstream_checks -file [file join $out bitstream_drc.rpt]
+    foreach violation [get_drc_violations] {
+        set severity [string toupper [get_property SEVERITY $violation]]
+        if {$severity ni {WARNING ADVISORY INFO}} { error "Unreviewed bitstream DRC finding: $violation" }
+    }
+    write_bitstream -force [file join $out host-merged.bit]
+    puts "Dual-transport image bitstream written; NOT programmed. Candidate image, review pending."
+} else {
+    puts "RK_EMIT_BITSTREAM not set: stopped at routed checkpoint, no .bit generated."
+}

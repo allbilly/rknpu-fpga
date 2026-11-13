@@ -50,3 +50,24 @@ endmodule
 module BUFG (input wire I, output wire O);
     assign O = I;
 endmodule
+
+// IBUFDS_GTE2: GT reference-clock differential input buffer. `ypcb_dual_transport_top`
+// instantiates it directly because XDMA v4.2 does not contain one (verified: zero
+// IBUFDS_GTE2 instances in the generated xdma_0.sv, and the YPCB reference design
+// supplies it externally via util_ds_buf/C_BUF_TYPE=IBUFDSGTE). SIMULATION ONLY:
+// a differential receiver has no meaning here, so O mirrors the positive input.
+module IBUFDS_GTE2 #(
+    // Matches the real unisim parameter set (the first two are STRINGS).
+    parameter CLKCM_CFG = "TRUE",
+    parameter CLKRCV_TRST = "TRUE",
+    parameter [1:0] CLKSWING_CFG = 2'b11
+) (
+    input  wire I,
+    input  wire IB,
+    input  wire CEB,
+    output wire O,
+    output wire ODIV2
+);
+    assign O = I;
+    assign ODIV2 = I;
+endmodule
