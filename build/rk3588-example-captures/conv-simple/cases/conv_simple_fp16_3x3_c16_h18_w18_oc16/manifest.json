@@ -1,0 +1,65 @@
+{
+  "case": "conv_simple_fp16_3x3_c16_h18_w18_oc16",
+  "status": "READY",
+  "description": "FP16 3x3 valid conv C16/H18/W18 -> OC16. AUTHORED from the donor LIST_SHAPES try-NONE entry and DEVICE-CAPTURED on the RK3588 2026-11-13; host oracle and device BO agree 4096/4096 halfwords.",
+  "source_example": "/home/a/rk3588/examples/expt/conv_simple.py",
+  "command_stream": {
+    "qwords": 52,
+    "address_qwords": [
+      18,
+      24,
+      32
+    ],
+    "buffers": [
+      "input",
+      "weight",
+      "out"
+    ],
+    "addresses": {
+      "input": 4096,
+      "weight": 16384,
+      "out": 24576
+    }
+  },
+  "dtype": {
+    "input": "float16",
+    "weight": "float16",
+    "output": "float16"
+  },
+  "shape": {
+    "name": "conv_simple_fp16_3x3_c16_h18_w18_oc16",
+    "batch": 1,
+    "in_c": 16,
+    "in_h": 18,
+    "in_w": 18,
+    "out_c": 16,
+    "weight_in_c": 16,
+    "kh": 3,
+    "kw": 3,
+    "groups": 1,
+    "stride": 1
+  },
+  "files": {
+    "input.bin": {
+      "bytes": 10368
+    },
+    "weight.bin": {
+      "bytes": 4608
+    },
+    "expected.bin": {
+      "bytes": 8192
+    },
+    "device_out.bin": {
+      "bytes": 8192
+    },
+    "regcmd.bin": {
+      "bytes": 416
+    }
+  },
+  "comparison": {
+    "scope": "complete captured output BO",
+    "tolerance": 0.0,
+    "mismatches_expected": 0,
+    "note": "host oracle and device BO are byte-identical (sha256 dfb52b3c7206952f...); device-captured 2026-11-13"
+  }
+}

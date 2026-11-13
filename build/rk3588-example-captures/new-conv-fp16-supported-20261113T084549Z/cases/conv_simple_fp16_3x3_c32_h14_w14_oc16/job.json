@@ -1,0 +1,49 @@
+{
+  "case": "conv_simple_fp16_3x3_c32_h14_w14_oc16",
+  "source_example": "/home/a/rk3588/examples/expt/conv_simple.py",
+  "description": "donor simple_conv LIST_SHAPES-supported geometry, constrained to the runtime channel/output envelope",
+  "timeout_ns": 6000000000,
+  "tasks": [
+    {
+      "regcmd_offset_words": 0,
+      "regcmd_words": 51
+    }
+  ],
+  "buffers": [
+    {
+      "name": "input",
+      "size": 12544,
+      "input": "input.bin",
+      "direction": "in"
+    },
+    {
+      "name": "weight",
+      "size": 9216,
+      "input": "weight.bin",
+      "direction": "in"
+    },
+    {
+      "name": "out",
+      "size": 4608,
+      "direction": "out",
+      "output": "out.bin"
+    }
+  ],
+  "patches": [
+    {
+      "regcmd_index": 18,
+      "buffer": "input",
+      "kind": "value32"
+    },
+    {
+      "regcmd_index": 24,
+      "buffer": "weight",
+      "kind": "value32"
+    },
+    {
+      "regcmd_index": 32,
+      "buffer": "out",
+      "kind": "value32"
+    }
+  ]
+}

@@ -1,0 +1,71 @@
+[
+ {
+  "case": "conv_simple_fp16_3x3_c32_h14_w14_oc128",
+  "in_c": 32,
+  "in_h": 14,
+  "in_w": 14,
+  "out_c": 128,
+  "k": 3,
+  "list_shapes_status": "supported",
+  "result": "OK",
+  "regcmd_qwords": 52,
+  "out_fp16": null
+ },
+ {
+  "case": "conv_simple_fp16_3x3_c16_h18_w18_oc16",
+  "in_c": 16,
+  "in_h": 18,
+  "in_w": 18,
+  "out_c": 16,
+  "k": 3,
+  "list_shapes_status": "try-NONE",
+  "result": "OK",
+  "regcmd_qwords": 52,
+  "out_fp16": null
+ },
+ {
+  "case": "conv_simple_fp16_3x3_c32_h14_w14_oc64",
+  "in_c": 32,
+  "in_h": 14,
+  "in_w": 14,
+  "out_c": 64,
+  "k": 3,
+  "list_shapes_status": "try-NONE",
+  "result": "OK",
+  "regcmd_qwords": 52,
+  "out_fp16": null
+ },
+ {
+  "case": "conv_simple_fp16_3x3_c4_h9_w9_oc4",
+  "in_c": 4,
+  "in_h": 9,
+  "in_w": 9,
+  "out_c": 4,
+  "k": 3,
+  "list_shapes_status": "supported",
+  "result": "REFUSED",
+  "reason": "expected raw channel padding: c1=2 c2=8 out_c=4"
+ },
+ {
+  "case": "conv_simple_fp16_3x3_c3_h5_w5_oc16",
+  "in_c": 3,
+  "in_h": 5,
+  "in_w": 5,
+  "out_c": 16,
+  "k": 3,
+  "list_shapes_status": "post-recovery",
+  "result": "REFUSED",
+  "reason": "expected raw spatial padding in selected FP16 shape"
+ },
+ {
+  "case": "conv_simple_fp16_3x3_c32_h7_w7_oc128",
+  "in_c": 32,
+  "in_h": 7,
+  "in_w": 7,
+  "out_c": 128,
+  "k": 3,
+  "list_shapes_status": "try-NONE",
+  "result": "REFUSED",
+  "reason": "expected raw spatial padding in selected FP16 shape"
+ }
+]

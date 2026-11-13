@@ -52,9 +52,9 @@
     "numeric_check.json"
   ],
   "summary": {
-    "ready": 7,
-    "blocked": 5,
-    "total": 12
+    "ready": 8,
+    "blocked": 6,
+    "total": 14
   },
   "coverage": {
     "1x1": [
@@ -63,7 +63,8 @@
     ],
     "3x3": [
       "conv_simple_fp16_3x3_c4_h8_w8_oc16",
-      "conv_simple_fp16_3x3_c16_h8_w8_oc32"
+      "conv_simple_fp16_3x3_c16_h8_w8_oc32",
+      "conv_simple_fp16_3x3_c32_h14_w14_oc16"
     ],
     "5x5": [
       "conv_simple_fp16_5x5_c4_h8_w8_oc16",
@@ -86,7 +87,8 @@
       "conv_simple_fp16_1x1_c32_h8_w8_oc32",
       "conv_simple_fp16_3x3_c16_h8_w8_oc32",
       "simple_conv_int8_5x5_c8_h8_w8_oc32",
-      "simple_conv_int8_depthwise_3x3_c64_h8_w8_oc64_g64"
+      "simple_conv_int8_depthwise_3x3_c64_h8_w8_oc64_g64",
+      "conv_simple_fp16_3x3_c32_h14_w14_oc16"
     ],
     "stride_2_blocked": [
       "conv_simple_fp16_3x3_c8_h8_w8_oc16_stride2"
@@ -98,7 +100,8 @@
       "conv_simple_fp16_1x1_c32_h8_w8_oc32",
       "conv_simple_fp16_3x3_c16_h8_w8_oc32",
       "simple_conv_int8_5x5_c8_h8_w8_oc32",
-      "simple_conv_int8_depthwise_3x3_c64_h8_w8_oc64_g64"
+      "simple_conv_int8_depthwise_3x3_c64_h8_w8_oc64_g64",
+      "conv_simple_fp16_3x3_c32_h14_w14_oc16"
     ],
     "padding_same_blocked": [
       "conv_simple_fp16_3x3_c8_h8_w8_oc16_samepad"
@@ -114,7 +117,8 @@
       "float16": [
         "conv_simple_fp16_3x3_c4_h8_w8_oc16",
         "conv_simple_fp16_5x5_c4_h8_w8_oc16",
-        "conv_simple_fp16_3x3_c16_h8_w8_oc32"
+        "conv_simple_fp16_3x3_c16_h8_w8_oc32",
+        "conv_simple_fp16_3x3_c32_h14_w14_oc16"
       ],
       "uint8": [
         "simple_conv_int8_5x5_c8_h8_w8_oc32",
@@ -1156,6 +1160,219 @@
         "BLOCKED.md": "066a48fd8f0877fb7d6010d0d97c05a690de73a7089cb614ea900a7982387390"
       },
       "blocker": "The source's addition-input knobs are not a usable ABI.  use_shape() reads addition_input/add_tensor (kernel_6_18/simple_conv.py:83-84), but build_conv_regs() uses them only to change CNA_PAD_CON1 and the single-channel CVT scale (lines 523-531); add_tensor is never written to an address register.  write_buffers() allocates and packs only input/weight/bias/output (lines 675-691), and npu_submit() submits no addition tensor BO (lines 298-305).  A residual case would require a vendor-only addition-input stream and a second feature buffer, which these sources do not construct."
+    },
+    {
+      "case": "conv_simple_fp16_3x3_c16_h18_w18_oc16",
+      "status": "READY_DEVICE_CAPTURED_ENGINE_REFUSED",
+      "description": "FP16 3x3 valid conv, C16/H18/W18 -> OC16 (16 output channels = exactly one 16-channel plane, so the device plane stride cannot appear). AUTHORED from the donor LIST_SHAPES try-NONE entry; device-captured 2026-11-13.",
+      "source_example": "/home/a/rk3588/examples/expt/conv_simple.py",
+      "source_lines": {
+        "shape_and_params": "expt/conv_simple.py:228-238,297-311",
+        "pack_input": "expt/conv_simple.py:364-374",
+        "pack_weights": "expt/conv_simple.py:351-361",
+        "make_regs": "expt/conv_simple.py:383-440"
+      },
+      "oracle": {
+        "kind": "device-capture",
+        "file": "device_out.bin",
+        "labelled": "RK3588 device output BO, captured 2026-11-13 under the exclusive board lock; byte-identical to the host oracle (4096/4096 halfwords)"
+      },
+      "dtype": {
+        "input": "float16",
+        "weight": "float16",
+        "output": "float16"
+      },
+      "shape": {
+        "name": "conv_simple_fp16_3x3_c16_h18_w18_oc16",
+        "batch": 1,
+        "in_c": 16,
+        "in_h": 18,
+        "in_w": 18,
+        "out_c": 16,
+        "weight_in_c": 16,
+        "kh": 3,
+        "kw": 3,
+        "groups": 1,
+        "stride": 1
+      },
+      "buffers": [
+        {
+          "name": "input",
+          "size": 10368,
+          "input": "input.bin",
+          "direction": "in"
+        },
+        {
+          "name": "weight",
+          "size": 4608,
+          "input": "weight.bin",
+          "direction": "in"
+        },
+        {
+          "name": "out",
+          "size": 8192,
+          "direction": "out",
+          "output": "out.bin"
+        }
+      ],
+      "patches": [
+        {
+          "buffer": "input",
+          "kind": "value32",
+          "regcmd_index": 18
+        },
+        {
+          "buffer": "weight",
+          "kind": "value32",
+          "regcmd_index": 24
+        },
+        {
+          "buffer": "out",
+          "kind": "value32",
+          "regcmd_index": 32
+        }
+      ],
+      "tasks": [
+        {
+          "regcmd_offset_words": 0,
+          "regcmd_words": 52
+        }
+      ],
+      "engine_status": {
+        "result_code": "0x07",
+        "core_error_code": "0x02",
+        "reason": "18x18 = 324 input pixels > MAX_INPUT_PIXELS = 320 (rk_conv_runtime_decode.sv:89,555). The runtime conv engine refuses this shape; the device captures it fine, so this is an ENGINE envelope limit, not a capture or oracle problem.",
+        "capture_result": "OK submit_ret=0, host oracle and device BO agree 4096/4096"
+      }
+    },
+    {
+      "case": "conv_simple_fp16_3x3_c32_h14_w14_oc16",
+      "status": "READY",
+      "description": "FP16 valid 3x3 conv C32/H14/W14 -> OC16, source-generated by the conv-simple donor and captured on RK3588 2026-11-13.",
+      "source_example": "/home/a/rk3588/examples/expt/conv_simple.py",
+      "source_lines": {
+        "shape": "expt/conv_simple.py:207-217,297-311",
+        "pack_input": "expt/conv_simple.py:364-374",
+        "pack_weights": "expt/conv_simple.py:351-361",
+        "make_regs": "expt/conv_simple.py:383-440",
+        "oracle": "expt/conv_simple.py:588-598"
+      },
+      "shape": {
+        "name": "conv_simple_fp16_3x3_c32_h14_w14_oc16",
+        "batch": 1,
+        "in_c": 32,
+        "in_h": 14,
+        "in_w": 14,
+        "out_c": 16,
+        "weight_in_c": 32,
+        "kh": 3,
+        "kw": 3,
+        "groups": 1,
+        "stride": 1
+      },
+      "dtype": {
+        "input": "float16",
+        "weight": "float16",
+        "output": "float16"
+      },
+      "layout": {
+        "input_raw": "donor FP16 packing; capture-bounded input BO",
+        "weight_raw": "donor kh-major packed weights",
+        "output_raw": "complete 16-channel, 12x12 FP16 output BO"
+      },
+      "tasks": 1,
+      "regcmd_words": 51,
+      "regcmd_file_words": 52,
+      "regcmd_fetch_words": 52,
+      "regcmd_padding_words": 1,
+      "regcmd_size_bytes": 416,
+      "buffers": [
+        {
+          "name": "input",
+          "size": 12544,
+          "input": "input.bin",
+          "direction": "in"
+        },
+        {
+          "name": "weight",
+          "size": 9216,
+          "input": "weight.bin",
+          "direction": "in"
+        },
+        {
+          "name": "out",
+          "size": 4608,
+          "direction": "out",
+          "output": "out.bin"
+        }
+      ],
+      "patches": [
+        {
+          "regcmd_index": 18,
+          "buffer": "input",
+          "kind": "value32"
+        },
+        {
+          "regcmd_index": 24,
+          "buffer": "weight",
+          "kind": "value32"
+        },
+        {
+          "regcmd_index": 32,
+          "buffer": "out",
+          "kind": "value32"
+        }
+      ],
+      "oracle": {
+        "kind": "device-capture",
+        "file": "device_out.bin",
+        "device": "RK3588 mainline Rocket /dev/accel/accel0",
+        "captured_utc": "2026-11-13T08:46:11Z",
+        "capture_status": "OK",
+        "submit_ret": 0,
+        "comparison": "Complete 4608-byte output BO. Host FP64->FP16 oracle differs in 1/2304 halfwords by one ULP (max 0.0009765625); device bytes are the simulation comparison reference."
+      },
+      "hashes": {
+        "input.bin": {
+          "bytes": 12544,
+          "sha256": "5639a6c5a7b312e5993e49d4dba75aa0b5f351ca75bd87787bab95152b11b862"
+        },
+        "weight.bin": {
+          "bytes": 9216,
+          "sha256": "cf2b710b04c48caf4cab8a7a4528ca88b382ea503dbf838ec8e8f3826feced83"
+        },
+        "expected.bin": {
+          "bytes": 4608,
+          "sha256": "615ae25202b7e389a0d2ad4e1d3b82d12db314300e72b5457ac67092f4b16bc3"
+        },
+        "device_out.bin": {
+          "bytes": 4608,
+          "sha256": "21adb65c5d3177b35e6f6d71a3326646f05c0e32cf1293efd9bb65333de66f59"
+        },
+        "regcmd.bin": {
+          "bytes": 416,
+          "sha256": "200d407efd0dbcfb60563013c3b3c2dd8de4386181565b0a72bbd937d5dd311f"
+        }
+      },
+      "blocker": null,
+      "seed": 42,
+      "dispatcher_simulation": {
+        "status": "PASS_RTL_SIMULATION",
+        "test_command": "python3 tools/merged/run_dispatcher_corpus.py --family conv-simple --case conv_simple_fp16_3x3_c32_h14_w14_oc16",
+        "simulator": "Verilator 5.055 devel rev v5.054-205-gf536f24e7",
+        "rtl_revision": "c515a0960abb6f418a313ee5332abe6dd5d5961f plus dirty-worktree changes",
+        "rtl_sha256": "2b662f4d2087692e5684d6e0bc08964aee6f54a5d730c2b4c33decfd2e730b60",
+        "result_code": "00",
+        "output_bytes": 4608,
+        "elements": 2304,
+        "bit_exact_elements": 2303,
+        "worst_abs_delta": 0.0009765625,
+        "tolerance_abs": 0.001,
+        "failures": 0,
+        "sim_output_sha256": "615ae25202b7e389a0d2ad4e1d3b82d12db314300e72b5457ac67092f4b16bc3",
+        "receipt": "build/dispatcher-corpus/new-c32-oc16-front-width-fix-20261113.log",
+        "fpga_execution": false
+      }
     }
   ],
   "parity_padding": {

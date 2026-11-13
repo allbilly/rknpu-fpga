@@ -1,0 +1,205 @@
+{
+  "addresses": {
+    "buffers": {
+      "input": 4096,
+      "out": 32768,
+      "weight": 20480
+    },
+    "regcmd": 0,
+    "tasks": [
+      0
+    ]
+  },
+  "buffers": [
+    {
+      "direction": "in",
+      "dma_address": 4096,
+      "handle": 2,
+      "input": "input.bin",
+      "input_sha256": "5639a6c5a7b312e5993e49d4dba75aa0b5f351ca75bd87787bab95152b11b862",
+      "mapping_size": 16384,
+      "mmap_offset": 4294971392,
+      "name": "input",
+      "output": null,
+      "role": "buffer",
+      "size": 12544
+    },
+    {
+      "direction": "in",
+      "dma_address": 20480,
+      "handle": 3,
+      "input": "weight.bin",
+      "input_sha256": "cf2b710b04c48caf4cab8a7a4528ca88b382ea503dbf838ec8e8f3826feced83",
+      "mapping_size": 12288,
+      "mmap_offset": 4294987776,
+      "name": "weight",
+      "output": null,
+      "role": "buffer",
+      "size": 9216
+    },
+    {
+      "direction": "out",
+      "dma_address": 32768,
+      "handle": 4,
+      "input": null,
+      "input_sha256": null,
+      "mapping_size": 8192,
+      "mmap_offset": 4295000064,
+      "name": "out",
+      "output": "out.bin",
+      "output_sha256": "21adb65c5d3177b35e6f6d71a3326646f05c0e32cf1293efd9bb65333de66f59",
+      "output_size": 4608,
+      "role": "buffer",
+      "size": 4608
+    }
+  ],
+  "capture_file": "/home/opencode-agent/rk3588-example-captures/runs/conv-fp16-c32oc16-20261113/conv-simple/conv_simple_fp16_3x3_c32_h14_w14_oc16/capture.json",
+  "case": "conv_simple_fp16_3x3_c32_h14_w14_oc16",
+  "case_dir": "/home/opencode-agent/rk3588-example-captures/queue-conv-fp16-c32oc16-20261113/cases/conv_simple_fp16_3x3_c32_h14_w14_oc16",
+  "cleanup_errors": [],
+  "description": "donor simple_conv LIST_SHAPES-supported geometry, constrained to the runtime channel/output envelope",
+  "device": {
+    "board_compatible": [
+      "xunlong,orangepi-5",
+      "rockchip,rk3588s"
+    ],
+    "kernel": "6.18.24-current-rockchip64",
+    "major": 261,
+    "minor": 0,
+    "path": "/dev/accel/accel0",
+    "sysfs_device": "/sys/devices/platform/rknn"
+  },
+  "device_path": "/dev/accel/accel0",
+  "durations": {
+    "allocate_ns": 179956,
+    "copy_inputs_ns": 19250,
+    "descriptor_ns": 10792,
+    "fini_all_ns": 16625,
+    "fini_ns": 13708,
+    "open_device_ns": 200955,
+    "output_prep_ns": 219330,
+    "patch_ns": 42000,
+    "prep_all_ns": 25375,
+    "prep_ns": 20999,
+    "prepare_output_dir_ns": 42291,
+    "submit_ns": 22166,
+    "total_ns": 1363229,
+    "wait_read_ns": 232455,
+    "write_outputs_ns": 127165
+  },
+  "errors": [],
+  "finished_utc": "2026-11-13T08:46:11Z",
+  "hashes": {
+    "command_stream": {
+      "file": "regcmd.bin",
+      "sha256": "bdaa4578716b029fe954354e35c5e4eb7c5464b3bd77fcb142a6307450eb40b3",
+      "size": 416
+    },
+    "inputs": {
+      "input": {
+        "file": "input.bin",
+        "sha256": "5639a6c5a7b312e5993e49d4dba75aa0b5f351ca75bd87787bab95152b11b862",
+        "size": 12544
+      },
+      "weight": {
+        "file": "weight.bin",
+        "sha256": "cf2b710b04c48caf4cab8a7a4528ca88b382ea503dbf838ec8e8f3826feced83",
+        "size": 9216
+      }
+    },
+    "job_json": "0c6b152fbf4c73da7453a9fd8d7ef0f5f9d350a08aeccaf7dd5cb3f2ced77978",
+    "outputs": {
+      "out": {
+        "file": "out.bin",
+        "sha256": "21adb65c5d3177b35e6f6d71a3326646f05c0e32cf1293efd9bb65333de66f59",
+        "size": 4608
+      }
+    },
+    "regcmd_patched": "bdaa4578716b029fe954354e35c5e4eb7c5464b3bd77fcb142a6307450eb40b3",
+    "regcmd_source": "200d407efd0dbcfb60563013c3b3c2dd8de4386181565b0a72bbd937d5dd311f"
+  },
+  "outputs": [
+    {
+      "buffer": "out",
+      "file": "out.bin",
+      "sha256": "21adb65c5d3177b35e6f6d71a3326646f05c0e32cf1293efd9bb65333de66f59",
+      "size": 4608
+    }
+  ],
+  "patches": [
+    {
+      "after": 144396663321006192,
+      "before": 144396663052570736,
+      "buffer": "input",
+      "dma_address": 4096,
+      "kind": "value32",
+      "mask": 281474976645120,
+      "regcmd_index": 18
+    },
+    {
+      "after": 144396664394748176,
+      "before": 144396663052570896,
+      "buffer": "weight",
+      "dma_address": 20480,
+      "kind": "value32",
+      "mask": 281474976645120,
+      "regcmd_index": 24
+    },
+    {
+      "after": 1153202981731057696,
+      "before": 1153202979583574048,
+      "buffer": "out",
+      "dma_address": 32768,
+      "kind": "value32",
+      "mask": 281474976645120,
+      "regcmd_index": 32
+    }
+  ],
+  "regcmd": {
+    "dma_address": 0,
+    "handle": 1,
+    "mapping_size": 4096,
+    "mmap_offset": 4294967296,
+    "name": "regcmd",
+    "role": "regcmd",
+    "sha256_patched": "bdaa4578716b029fe954354e35c5e4eb7c5464b3bd77fcb142a6307450eb40b3",
+    "sha256_source": "200d407efd0dbcfb60563013c3b3c2dd8de4386181565b0a72bbd937d5dd311f",
+    "size": 416
+  },
+  "schema": "rk3588-rocket-capture-v1",
+  "sizes": {
+    "buffers": {
+      "input": 12544,
+      "out": 4608,
+      "weight": 9216
+    },
+    "regcmd": 416
+  },
+  "source_example": "/home/a/rk3588/examples/expt/conv_simple.py",
+  "started_utc": "2026-11-13T08:46:11Z",
+  "status": "OK",
+  "submit_errno": null,
+  "submit_error": null,
+  "submit_ret": 0,
+  "tasks": [
+    {
+      "fetched_regcmd_bytes": 416,
+      "fetched_regcmd_words": 52,
+      "index": 0,
+      "regcmd_bytes": 408,
+      "regcmd_dma": 0,
+      "regcmd_offset_words": 0,
+      "regcmd_words": 51
+    }
+  ],
+  "timeout_ns": 6000000000,
+  "tool": {
+    "hostname": "orangepi5",
+    "kernel": "6.18.24-current-rockchip64",
+    "name": "rocket_run.py",
+    "python": "3.14.4",
+    "sha256": "a51de01f1b8da29e17142ec93f02995ba3a6187e6603a5a64f386d1ab3ab26cd",
+    "version": "1.0.0"
+  },
+  "tool_version": "1.0.0"
+}
