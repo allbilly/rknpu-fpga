@@ -27,6 +27,8 @@ What this gate asserts
      two files differ for a DOCUMENTED layout reason, not because one is wrong.
   3. The conv-simple output base is taken from the fixture manifest, and no
      corpus case places its output BO on top of its weight BO.
+  4. The newly pinned C32 1x1 capture is compared against its device BO, not
+     reported as `NO DEVICE ORACLE` or compared against the host repack.
 
 Read-only over frozen fixtures. No simulation.
 """
@@ -35,6 +37,7 @@ from __future__ import annotations
 import json
 import struct
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -73,14 +76,38 @@ class CorpusOracleTests(unittest.TestCase):
         inventory = module.case_inventory('conv-simple', capdir)
         blocked = inventory['conv_simple_fp16_3x3_c8_h8_w8_oc16_samepad']
         refused = inventory['conv_simple_fp16_3x3_c16_h18_w18_oc16']
+        c32 = inventory['conv_simple_fp16_1x1_c32_h8_w8_oc32']
         self.assertEqual(blocked['status'], 'BLOCKED')
         self.assertEqual(refused['status'], 'READY_DEVICE_CAPTURED_ENGINE_REFUSED')
+        self.assertEqual(c32['status'], 'READY')
         # The sweep must skip only the authored BLOCKED status. A captured case
         # that the engine refuses remains runnable and therefore remains a fail
         # until the engine actually supports it.
         src = SWEEP.read_text()
         self.assertIn("row.get('status') == 'BLOCKED'", src)
         self.assertIn("'READY_DEVICE_CAPTURED_ENGINE_REFUSED'", src)
+
+    def test_c32_capture_compares_against_its_device_bo(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('dispatcher_corpus', SWEEP)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+
+        case = 'conv_simple_fp16_1x1_c32_h8_w8_oc32'
+        fixture = ROOT / 'build/rk3588-example-captures/conv-simple/cases' / case
+        host = (fixture / 'expected.bin').read_bytes()
+        words = struct.unpack(f'<{len(host) // 4}I', host)
+        with tempfile.TemporaryDirectory() as temp:
+            dump = Path(temp) / 'host-oracle-dump.hex'
+            dump.write_text(''.join(f'{word:08x}\n' for word in words))
+            ok, detail, metrics = module.compare('conv-simple', case, dump)
+
+        self.assertFalse(ok, 'the host-layout output must not pass as device BO')
+        self.assertIn('vs device capture', detail)
+        self.assertNotIn('NO DEVICE ORACLE', detail)
+        self.assertEqual(metrics['oracle'], 'device_out.bin')
+        self.assertEqual(metrics['elements'], 2048)
+        self.assertGreater(metrics['failures'], 0)
 
     def test_gemm_scatter_rule_reproduces_the_device_surface(self):
         """`expected.bin` scattered by align_out must equal `device_out.bin`."""

@@ -51,7 +51,7 @@ PPU_RAW_DMA_RTL = $(PPU_C3_PROFILE_RTL) $(PPU_C8_PROFILE_RTL) $(PPU_PAD1_PROFILE
 .PHONY: jtag-axil-bridge-test jtag-dual-test jtag-dual-four-state-test jtag-dual-image
 .PHONY: cmac-fp32-writer-test cmac-output-fp32-test cmac-gemm-fp32-test cmac-gemm-fp32-four-state-test
 .PHONY: conv-simple-fp32-test axi-mem-slave-test gemm-fp32-axi-test
-.PHONY: conv-runtime-fp32-pack-contract-test conv-runtime-input-pixel-bound-test
+.PHONY: conv-runtime-fp32-pack-contract-test conv-runtime-input-pixel-bound-test corpus-oracle-test
 all: model-test
 test: ppu-fixture-set-contract-test
 test: ppu-int-k2s2-test
@@ -62,6 +62,7 @@ test: ppu-board-contract-test
 test: conv-simple-contract-test
 test: conv-runtime-fp32-pack-contract-test
 test: conv-runtime-input-pixel-bound-test
+test: corpus-oracle-test
 test: conv-gemm-vendor-fixture-test
 test: dual-endpoint-contract-test
 test: axil-mem-bridge-test
@@ -157,6 +158,8 @@ conv-runtime-fp32-pack-contract-test:
 	$(PYTHON) tests/conv/test_conv_runtime_fp32_pack_contract.py -v
 conv-runtime-input-pixel-bound-test:
 	$(PYTHON) tests/conv/test_conv_runtime_input_pixel_bound.py -v
+corpus-oracle-test:
+	$(PYTHON) -m unittest tests.merged.test_corpus_oracle -v
 conv-gemm-vendor-fixture-refresh:
 	$(PYTHON) tools/conv/freeze_vendor_fixtures.py --all-admissible
 axil-mem-bridge-test: generated-check

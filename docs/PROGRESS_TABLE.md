@@ -115,8 +115,9 @@ now wired into its canonical capture manifest with hash/provenance checks. The
 runtime-conv decoder, input store, and Python model now admit the exact captured
 18×18 (324-pixel) extent and retain an explicit refusal at 325 pixels. Python
 golden-model listing passes 15/15 streams with no field-map problems; the two
-focused runtime-conv contracts pass 5/5; `make generated-check` passes. No fresh
-RTL compile, decoder replay, dispatcher replay, unified-image build, or FPGA run
+focused runtime-conv contracts pass 5/5; the dispatcher corpus-oracle suite
+passes 6/6; stager preflight succeeds for both new captures; `make generated-check`
+passes. No fresh RTL compile, decoder replay, dispatcher replay, unified-image build, or FPGA run
 has been made for these WIP changes. The required `build/verif/host_guard/
 safe_run.sh` is absent on this host, so guarded RTL evidence is blocked. The
 committed unified image and the 104/114 corpus report remain the last measured

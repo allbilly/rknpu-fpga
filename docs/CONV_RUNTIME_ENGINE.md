@@ -85,6 +85,13 @@ stream is refused with code 2, and RTL/model/store bounds match. This is not an
 RTL simulation result: the fresh decoder/dispatcher replay and area measurement
 remain pending, as does any new unified-image build.
 
+Both this 18×18 case and the C32 1×1 case are present in the unified dispatcher's
+authored inventory. Device-free stager preflight passes for both, using their
+recorded bases and three address patches. The new C32 corpus-oracle contract
+passes 6/6 and confirms the corpus comparison selects `device_out.bin`; a
+synthetic host-oracle dump correctly fails that comparison. This is oracle and
+staging readiness only, not a dispatcher RTL run.
+
 Direction chosen by the user on 2026-11-10: *"Make the conv engine geometry
 runtime-decoded is more like real NPU"*. Today every captured conv task needs a
 per-profile elaboration variant of `rk_conv_3x3_valid_c4_front` /
