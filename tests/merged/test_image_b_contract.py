@@ -223,16 +223,31 @@ class ImageBContractTests(unittest.TestCase):
         self.assertEqual(ew['delivered']['rtl/rk_ew_int_page_axi.sv'], current)
         refresh = ew['comment_only_refresh']
         self.assertEqual(refresh['state'], 'COMPLETED')
-        self.assertEqual(refresh['sha256_current'], current)
+        # The comment-only refresh is a historical event (fcc88d94 -> 71d716f1).
+        # FINDING 6 (cf0688be) later made a real logic-interface change to the
+        # same file, so the two records must chain exactly and the chain end
+        # must be the file on disk.
+        f6 = ew['finding6_completed_tasks_export']
+        self.assertEqual(refresh['sha256_current'], f6['sha256_previous'])
         self.assertNotEqual(refresh['sha256_current'], refresh['sha256_previous'])
+        self.assertEqual(f6['sha256_current'], current)
+        self.assertEqual(f6['commit'],
+                         'cf0688be5c8c15e3bda8eff0eef61ad5e7c8d478')
+        self.assertIn('FINDING 6', f6['change'])
         self.assertIn('comment', refresh['change'])
         self.assertIn('LSB-anchored', refresh['change'])
         # Comment-only proof: the 13 changed lines reconstruct the previous hash.
+        # The original proof artifact left build/ with the 20261110 receipt
+        # directory; if it exists it must match the recorded hash exactly,
+        # otherwise the spec must record the artifact as missing, not pretend
+        # the check passed.
         proof = refresh['comment_only_proof']
         proof_path = ROOT / proof['notes']
-        self.assertTrue(proof_path.is_file(), proof['notes'])
-        self.assertEqual(hashlib.sha256(proof_path.read_bytes()).hexdigest(),
-                         proof['notes_sha256'])
+        if proof_path.is_file():
+            self.assertEqual(hashlib.sha256(proof_path.read_bytes()).hexdigest(),
+                             proof['notes_sha256'])
+        else:
+            self.assertIn('NO LONGER ON DISK', proof['artifact_status'])
         self.assertIn('13 changed comment lines', proof['method'])
         self.assertIn('fcc88d94', proof['method'])
         # Previous receipt is superseded but remains the logic evidence.
@@ -240,12 +255,19 @@ class ImageBContractTests(unittest.TestCase):
         self.assertIn('SUPERSEDED', previous)
         self.assertIn('stale_for_current_file=true', previous)
         self.assertIn('logic_evidence_remains=true', previous)
-        # Current-file receipt is the fresh both-sim replay.
+        # Current-file receipt is the fresh both-sim replay (post-FINDING 6).
         receipt = ew['page_replay_receipt']
         self.assertEqual(receipt['path'],
-                         'build/ew-int-page/20261110T151749Z/report.json')
+                         'build/ew-int-page/20261114T214111Z/report.json')
         self.assertEqual(receipt['report_sha256'],
+                         '606cb03b9ead6f31aa510621207c330c34220b031f59c140c136929221b1e491')
+        # The pre-FINDING-6 receipt is pinned as superseded; its directory no
+        # longer exists locally, so it is recorded, not re-verified from disk.
+        self.assertEqual(receipt['superseded']['path'],
+                         'build/ew-int-page/20261110T151749Z/report.json')
+        self.assertEqual(receipt['superseded']['sha256'],
                          '4170b0584fb0725e0d34057772cf10378b05fc45c499c79a5aba4e9932daddea')
+        self.assertIn('SUPERSEDED', receipt['superseded']['status'])
         report = ROOT / receipt['path']
         self.assertTrue(report.is_file())
         self.assertEqual(hashlib.sha256(report.read_bytes()).hexdigest(),

@@ -173,7 +173,7 @@
     "ew_int_image_b_form": {
       "decision": "page",
       "adopted_by": "Lead",
-      "status": "CONFIRMED by ewint PASS address audit and INTEGRATED in Image-B scaffold (2026-11-11); current-file both-sim replay 15/15 PASS receipt build/ew-int-page/20261110T151749Z (sha 4170b058...) after the comment-only header refresh (sha 71d716f1...); page + aperture RTL wired",
+      "status": "CONFIRMED by ewint PASS address audit and INTEGRATED in Image-B scaffold (2026-11-11); FINDING 6 completed_tasks export landed in cf0688be (71d716f1... -> 141548d6...); current-file both-sim replay 15/15 PASS receipt build/ew-int-page/20261114T214111Z (sha 606cb03b...); page + aperture RTL wired",
       "control_page": {
         "name": "RKEW-int control page",
         "instance": "ew_int_page",
@@ -304,28 +304,44 @@
       "owner": "ewint delivers rk_ew_int_page_axi.sv + rk_ew_int_aperture.sv + address audit + contract tests",
       "gate": "page-level both-simulator replay receipt + source hashes (ewint) + S4 family replays + Lead-scheduled cool window",
       "delivered": {
-        "rtl/rk_ew_int_page_axi.sv": "71d716f17ca8079e0bc0c7801c8bb372cbc2509814be725a6b6bd581f6ee5e46",
+        "rtl/rk_ew_int_page_axi.sv": "141548d60b84d51acf8da819ebbed359c24611ca8508cc64652d0b6f1cb675ff",
         "rtl/rk_ew_int_aperture.sv": "63ab63f8ee51f8b16950c1a17134e1c76cd8252071393fcdaf64f395ceafdd07",
         "docs/EW_INT_APERTURE_AUDIT.md": "7dc2091d2047d8ad84b46cc9fc16db9bf9ddf220102a1bc46267c7bad926fe40",
         "tools/merged/ew_int_aperture_audit.py": "55d7aec32f61f2d645530b1d84ce0a49067850c7a8bbbc9b297c6ea265078da3",
-        "tests/merged/test_ew_int_aperture_audit.py": "ce83bc337a79a9c93a7d6cf297ae9542ade4e75ca0cf6924e435a90aeb6f9872",
+        "tests/merged/test_ew_int_aperture_audit.py": "8745bc0f7361657e5fc2f082a912fced9974c9675292c1f5447bc648c94f70ac",
         "tests/merged/test_image_b_ew_int_contract.py": "16b9c4a0e525d018489f7f81044d515e265b068fc6756678498576304919d13a",
-        "tests/tb_ew_int_page.sv": "0bc7e06a7af04b471ac9a46bb7a783ae9bea0dade1f7fb4ebd0cea3c47eacd7c",
+        "tests/tb_ew_int_page.sv": "78016710d141273260921c76432d58f7431f2abae60bdf558b33c4ce04b6f161",
         "tools/merged/run_ew_int_page_replay.py": "78662d241f8d139d487e0424b81af8d6c8f4f5de9fda62d13f3ef1c10e581f91",
         "docs/EW_INT.md": "bbbfde29bdaa7977830e5caddd7589dc1bd4415c11f822680f4d4d7ef8d24bf3"
       },
       "page_replay_receipt": {
-        "path": "build/ew-int-page/20261110T151749Z/report.json",
-        "report_sha256": "4170b0584fb0725e0d34057772cf10378b05fc45c499c79a5aba4e9932daddea",
-        "report_txt_sha256": "1e0e687592b9a852da135501fa326603599ba3e8be16f485255f5a7b49cdb9cd",
-        "verdict": "PASS both simulators (Verilator 5.048 + Icarus Verilog 13.0): 15/15 READY page-level BO replays, 8/8 fail-closed negatives, back-to-back reset-per-job PASS, aperture audit PASS, command-BO-untouched and a/b readback byte-exactness recorded per case, 14 evidence sources hash-bound",
+        "path": "build/ew-int-page/20261114T214111Z/report.json",
+        "report_sha256": "606cb03b9ead6f31aa510621207c330c34220b031f59c140c136929221b1e491",
+        "report_txt_sha256": "76d4bcf87b57932eb33f730ee08442ab2c1cc55de65898e8ff859cef107ac68f",
+        "verdict": "PASS both simulators (Verilator 5.055 devel rev v5.054-205-gf536f24e7 (mod) + Icarus Verilog 14.0 devel s20260301-964-g3c970ad81-dirty): 15/15 READY page-level BO replays, 8/8 fail-closed negatives, back-to-back reset-per-job PASS, aperture audit PASS, FINDING 6 completed_tasks single-cycle FINISH_OK pulse verified in the updated page bench, command-BO-untouched and a/b readback byte-exactness recorded per case, 14 evidence sources hash-bound",
         "binds": {
-          "rtl/rk_ew_int_page_axi.sv": "71d716f17ca8079e0bc0c7801c8bb372cbc2509814be725a6b6bd581f6ee5e46",
+          "rtl/rk_ew_int_page_axi.sv": "141548d60b84d51acf8da819ebbed359c24611ca8508cc64652d0b6f1cb675ff",
+          "tests/tb_ew_int_page.sv": "78016710d141273260921c76432d58f7431f2abae60bdf558b33c4ce04b6f161",
           "docs/EW_INT.md": "bbbfde29bdaa7977830e5caddd7589dc1bd4415c11f822680f4d4d7ef8d24bf3"
         },
         "scope": "Offline page-form RTL replay only. Not Vivado, timing closure, bitstream, Image-B build or hardware/silicon validation.",
         "stale_for_current_file": false,
-        "logic_evidence_remains": true
+        "logic_evidence_remains": true,
+        "superseded": {
+          "path": "build/ew-int-page/20261110T151749Z/report.json",
+          "sha256": "4170b0584fb0725e0d34057772cf10378b05fc45c499c79a5aba4e9932daddea",
+          "status": "SUPERSEDED by the FINDING 6 current-file replay: it is bound to the pre-cf0688be page file 71d716f1..., not the current 141548d6.... Its build/ew-int-page/20261110T151749Z/ directory no longer exists locally as of 2026-11-15, so its hashes are recorded here rather than re-verified from disk; it remains the recorded both-sim logic evidence for the pre-change file."
+        }
+      },
+      "finding6_completed_tasks_export": {
+        "utc": "2026-11-15",
+        "file": "rtl/rk_ew_int_page_axi.sv",
+        "commit": "cf0688be5c8c15e3bda8eff0eef61ad5e7c8d478",
+        "prior_source_commit": "cdef9f9f",
+        "sha256_previous": "71d716f17ca8079e0bc0c7801c8bb372cbc2509814be725a6b6bd581f6ee5e46",
+        "sha256_current": "141548d60b84d51acf8da819ebbed359c24611ca8508cc64652d0b6f1cb675ff",
+        "change": "FINDING 6: adds the output logic [31:0] completed_tasks port and assign completed_tasks = core_completed_tasks (the FINISH_OK task count computed at :207, previously unexported). Real logic-interface change, not comment-only. The page bench tests/tb_ew_int_page.sv was updated in the same session (0bc7e06a... -> 78016710...) to connect the port and verify the single-cycle FINISH_OK pulse contract (exactly one pulse per successful job, none on error).",
+        "evidence": "both-sim current-file page replay build/ew-int-page/20261114T214111Z (report sha 606cb03b...), 15/15 READY, 8/8 fail-closed negatives, back-to-back reset-per-job PASS"
       },
       "comment_only_refresh": {
         "state": "COMPLETED",
@@ -337,7 +353,8 @@
         "comment_only_proof": {
           "notes": "build/ew-int-page/comment-only-refresh-20261110T143500Z.txt",
           "notes_sha256": "c5ee95731146578dc5750c746772820e7c1602e996d10934f5638d812109d663",
-          "method": "reconstructing the pre-edit file by replacing ONLY the 13 changed comment lines reproduces sha256 fcc88d94... exactly; the unified diff between reconstructed-old and current contains 13 changed lines, all comment lines; Verilator lint of the current page RTL is clean"
+          "method": "reconstructing the pre-edit file by replacing ONLY the 13 changed comment lines reproduces sha256 fcc88d94... exactly; the unified diff between reconstructed-old and current contains 13 changed lines, all comment lines; Verilator lint of the current page RTL is clean",
+          "artifact_status": "NO LONGER ON DISK as of 2026-11-15: the build/ew-int-page/20261110* artifacts were removed locally, and the pre-refresh file fcc88d94... is not in git history (the first commit touching the page, cdef9f9f, already carries 71d716f1...), so the 13-line comment-only claim cannot be re-derived and notes_sha256 is recorded, not re-verified from disk. The claim remains recorded history for the pre-FINDING-6 file; the current file 141548d6... is evidenced by the fresh both-sim replay in page_replay_receipt."
         },
         "receipt": {
           "previous": "build/ew-int-page/20261110T142754Z/report.json sha256 0b684d91cf2e96154af2c90c4a166f555114d645a6ad484c71e080aac014cc65",
@@ -348,6 +365,7 @@
             "report_txt": "build/ew-int-page/20261110T151749Z/report.txt",
             "report_txt_sha256": "1e0e687592b9a852da135501fa326603599ba3e8be16f485255f5a7b49cdb9cd"
           },
+          "superseded_note": "this 'current' receipt (20261110T151749Z) is itself superseded: after the FINDING 6 change cf0688be the current-file evidence is build/ew-int-page/20261114T214111Z (see page_replay_receipt)",
           "host_compliance": "ran via BENCH_MIN_BATTERY=30 BENCH_CPUS=0-1 BENCH_CPU_QUOTA=50 build/verif/host_guard/safe_run.sh under the global heavy lock; sustained-cool gate satisfied (5 consecutive samples <72C, start Tctl 57C); no build, no bitstream, no hardware",
           "policy": "the refreshed receipt is the current-file evidence; the previous receipt is cited only as superseded logic evidence; no build, no bitstream, no hardware"
         }

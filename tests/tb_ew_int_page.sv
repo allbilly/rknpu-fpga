@@ -80,7 +80,20 @@ module tb_ew_int_page;
     wire [15:0] page_mem_rsp_rdata;
     wire page_busy, page_done, page_error, page_irq, ap_memory_ready;
     wire [7:0] page_error_code;
+    wire [31:0] page_completed_tasks;
     wire ap_busy, ap_irq;
+
+    // FINDING 6 port contract (rk_ew_int_page_axi.sv:209, :397-399):
+    // completed_tasks is high only during the single FINISH_OK cycle and is
+    // back to 0 in IDLE before the host can read the result, so the TB counts
+    // non-zero cycles and checks exactly one per successful job and zero per
+    // error job (snapshot taken at each submit).
+    logic [31:0] completed_pulse_cycles;
+    always @(posedge clk) begin
+        if (!rst_n) completed_pulse_cycles <= 32'd0;
+        else if (page_completed_tasks !== 32'd0)
+            completed_pulse_cycles <= completed_pulse_cycles + 32'd1;
+    end
 
     rk_ew_int_page_axi page (
         .clk(clk), .rst_n(rst_n), .memory_ready(ap_memory_ready),
@@ -101,7 +114,8 @@ module tb_ew_int_page;
         .mem_rsp_valid(page_mem_rsp_valid), .mem_rsp_ready(page_mem_rsp_ready),
         .mem_rsp_rdata(page_mem_rsp_rdata), .mem_rsp_error(page_mem_rsp_error),
         .page_busy(page_busy), .page_done(page_done), .page_error(page_error),
-        .page_error_code(page_error_code), .irq(page_irq)
+        .page_error_code(page_error_code), .irq(page_irq),
+        .completed_tasks(page_completed_tasks)
     );
 
     rk_ew_int_aperture aperture (
@@ -334,6 +348,7 @@ module tb_ew_int_page;
         string outpref, name;
         integer words_n, word32_n, amount, ecode;
         logic [31:0] status, code, tasks, tag;
+        logic [31:0] pulse_before;
         logic [1:0] bresp;
         integer p;
         logic refusal;
@@ -379,6 +394,7 @@ module tb_ew_int_page;
                     if (status[0]) p = 200;
                 end
                 if (!status[0]) $fatal(1, "can_submit never asserted");
+                pulse_before = completed_pulse_cycles;
                 page_write(16'h0c, 32'd1, 4'hf, bresp);
                 if (bresp != 2'b00) $fatal(1, "submit bresp=%b", bresp);
                 status = 32'd0;
@@ -402,6 +418,9 @@ module tb_ew_int_page;
                     if (page_error) $fatal(1, "page_error asserted on success");
                     if (tasks != 32'd1) $fatal(1, "RESULT_TASKS=%0d expected 1", tasks);
                     if (tag != JOB_TAG) $fatal(1, "RESULT_TAG mismatch");
+                    if (completed_pulse_cycles != pulse_before + 32'd1)
+                        $fatal(1, "completed_tasks pulses %0d -> %0d (expected +1)",
+                               pulse_before, completed_pulse_cycles);
                     page_write(16'h0c, 32'd2, 4'hf, bresp);
                     if (bresp != 2'b00) $fatal(1, "success ack bresp=%b", bresp);
                 end else begin
@@ -409,6 +428,9 @@ module tb_ew_int_page;
                     if (page_error_code != 8'(ecode))
                         $fatal(1, "page_error_code=%0d expected %0d",
                                page_error_code, ecode);
+                    if (completed_pulse_cycles != pulse_before)
+                        $fatal(1, "completed_tasks pulses %0d -> %0d (expected 0 on error)",
+                               pulse_before, completed_pulse_cycles);
                     // Sticky error contract: the frozen control rejects new jobs
                     // and register writes until fabric reset.
                     page_write(16'h14, 32'(amount), 4'hf, bresp);

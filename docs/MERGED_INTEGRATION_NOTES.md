@@ -314,6 +314,22 @@ current-file evidence**. Profile field:
 `decisions.ew_int_image_b_form.page_replay_receipt` +
 `comment_only_refresh` (`state: COMPLETED`); build gate unchanged.
 
+**FINDING 6 supersession (2026-11-15):** commit `cf0688be` added the
+`completed_tasks` output port to the page — a real logic-interface change, not
+comment-only (`71d716f1…` → `141548d6…`), so the 2026-11-11 receipt above is
+itself superseded for current-file evidence. The fresh both-sim current-file
+replay `build/ew-int-page/20261114T214111Z/report.json` (sha `606cb03b…`,
+report.txt sha `76d4bcf8…`) PASSes 15/15 READY + 8/8 fail-closed negatives +
+back-to-back reset-per-job on Verilator 5.055 devel + Icarus 14.0 devel, with
+the updated page bench (`tests/tb_ew_int_page.sv` `78016710…`) verifying the
+single-cycle FINISH_OK pulse contract (one pulse per successful job, none on
+error). The 20261110T151749Z receipt directory and the comment-only proof
+artifact were removed from local `build/` and their pre-refresh file
+`fcc88d94…` is not in git history, so those hashes are recorded in
+`image_b_sources.json` (superseded / recorded, not re-verified from disk).
+Profile fields: `decisions.ew_int_image_b_form.page_replay_receipt` +
+`finding6_completed_tasks_export` + `comment_only_refresh`.
+
 Replays extend the existing frozen-tree tools rather than re-deriving
 expectations: conv-simple (`tools/conv/run_conv_simple_axi.py`), vendor conv
 (`tools/conv/run_3x3_valid_c4.py`), GEMM (`tools/dual/run_dual_endpoint.py`
