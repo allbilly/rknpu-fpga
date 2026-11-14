@@ -1,6 +1,6 @@
 # Plan: one unified RKNPU FPGA image
 
-Reviewed 2026-11-15 against WIP commit `8076c7aa849ebf4448cd8567c7fa3a0edc1b7a83` and the dirty worktree.
+Reviewed 2026-11-15 against WIP commit `06b755f9a0c256a17eb028776f7ece17c7118db7` (clean worktree at checkpoint).
 
 ## Start here: handoff for Qwen 27B or a new session
 
@@ -17,10 +17,10 @@ are not a list of jobs to restart.
 1. Read `AGENTS.md`, `README.md`, `docs/INTERFACE.md` and
    `docs/REVIEW_AND_PLAN.md`, then this handoff. The older inference/maintenance
    work in `docs/REVIEW_AND_PLAN.md` is a separate track.
-2. Run `git status --short` and `git rev-parse HEAD`. The prior source changes
-   are in WIP commit `8076c7aa`; this plan update and subsequent work may be
-   uncommitted. Preserve any new user edits. A commit ID alone does not identify
-   modified sources.
+2. Run `git status --short` and `git rev-parse HEAD`. All prior source changes,
+   the INT8/audit documents and the Task B PPU runner edits are in WIP commit
+   `06b755f9`; later plan updates may be uncommitted. Preserve any new user
+   edits. A commit ID alone does not identify modified sources.
 3. Check that the receipt paths below exist. Most `build/` files are local and
    will not exist in a clean checkout. A missing receipt means evidence is
    unavailable; it does not mean the test passed.
@@ -65,6 +65,22 @@ rechecked and match the handoff. The completed mixed receipt, partial corpus
 receipt, reconciliation and Task C render-check directory exist locally.
 The interrupted replay still has no `report.json`. Test counts below are
 retained prior results; this review is not a fresh simulation run.
+
+**Replay launched, 2026-11-15 (session of this review):** all prior work was
+committed as WIP commit `06b755f9a0c256a17eb028776f7ece17c7118db7` (worktree
+clean). The three Task C hashes were re-verified immediately before launch and
+match: unified top `2becf018…6b7d`, dispatcher `ffa6bee9…803` (full values in
+Task C below), actual-top bench `17cad9e1…7f6c0`. The fresh current-source
+replay is running in background shell `sh_1dbf07c5d001hX8KDQU8FrKCL2`
+(PID 311099), started 2026-11-14 21:22 UTC, output directory
+`build/unified-image/mixed-qwen-20261114T212208Z/`, command
+`PATH=/home/a/tools/oss-cad-suite/bin:$PATH python3 tools/merged/run_unified_top_mixed.py --out build/unified-image/mixed-qwen-20261114T212208Z`.
+Historical runtime is about 4.6 hours. On completion, apply the restart-card
+acceptance checklist (exit 0, `PASS_BOUNDED_SIX_FAMILY_MIXED_TOP`, no missing
+pass markers, passing conv/pooling_page0/gemm/gemm_repeat comparisons, recorded
+source hashes equal to the current files). Keep sources unchanged until it
+finishes; do not treat its partial artifacts as a result before `report.json`
+exists.
 
 ### Current state in plain language
 
@@ -223,14 +239,19 @@ comparison. No simulator process remained after interruption. Do not treat this
 as a mixed replay result. The follow-up should use a fresh output directory and
 unchanged sources.
 
-At checkpoint, HEAD is `8076c7aa849ebf4448cd8567c7fa3a0edc1b7a83` (`main`, ahead
-of `origin/main` by 9); the worktree is dirty and must be preserved. Current
-key dirty-source hashes are unified top
-`2becf01851f97573ce5ba0deaf6b7a59e643ea91779a97a66e9f7b55334a6b7d`,
+At checkpoint, HEAD is WIP commit
+`06b755f9a0c256a17eb028776f7ece17c7118db7` (`main`, ahead of `origin/main` by
+10) and the worktree is clean; all prior dirty sources, the Task B PPU runner
+edits and the INT8/audit/test files are committed in it. Key source hashes are
+unified top `2becf01851f97573ce5ba0deaf6b7a59e643ea91779a97a66e9f7b55334a6b7d`,
 dispatcher `ffa6bee959bcb66c1f50a7647fa743bd7bc67dec7f3a3c56be7d5f0a88198803`,
-and actual-top bench `17cad9e190cda539faefbb1ac54d29cdebd80db7ad47122fa7995db9e767f6c0`.
-`git status --short` also includes the Task B PPU runner edits and the
-uncommitted INT8/audit/test files; inspect and preserve all of them before edits.
+and actual-top bench `17cad9e190cda539faefbb1ac54d29cdebd80db7ad47122fa7995db9e767f6c0`;
+these were re-verified against the committed files immediately before the fresh
+replay launched. The fresh same-instance replay is now running in background
+shell `sh_1dbf07c5d001hX8KDQU8FrKCL2` into
+`build/unified-image/mixed-qwen-20261114T212208Z/`; keep sources unchanged until
+it completes and apply the restart-card acceptance checklist to its
+`report.json`.
 
 1. Make one row per family: descriptor op/slot, engine instance, start/amount,
    memory aperture, busy/done/error/code/task-count wires, and ACK/rearm path.
@@ -822,8 +843,11 @@ Use Tasks A–F in the handoff at the top of this file:
 3. **Done: B2 source review only** — INT8 remains unsupported pending missing
    device/arithmetic/layout evidence; do not add an arbitrary bias aperture.
 4. **C in progress** — the sequencer-error reporting gap and actual-top negative
-   coverage are implemented and focused checks pass; rerun the same-instance
-   mixed replay from a fresh directory before closing C.
+   coverage are implemented and focused checks pass; the same-instance mixed
+   replay on the current source is running in background
+   `sh_1dbf07c5d001hX8KDQU8FrKCL2` into
+   `build/unified-image/mixed-qwen-20261114T212208Z/`. Close C only after its
+   `report.json` passes the restart-card checklist.
 5. **B3 / D** — resolve other required case gaps and remaining
    receipt/dependency failures; pass required regression.
 6. **E** — refresh final-source unified simulation and coverage evidence.
