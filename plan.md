@@ -300,8 +300,23 @@ focused pass does not convert the recorded failed full suite into a pass.
 WIP commit `cf0688be`: compared with the exact prior source in `cdef9f9f`
 (SHA-256 `71d716f1…`), it adds the real `completed_tasks` output and assignment;
 the current file is SHA-256 `141548d6…`. This is not a hash-only discrepancy.
-The current-source EW-int page replay receipt is missing locally and must be
-regenerated before updating the pin. The captured pooling donor also exists at
+**EW-int pin closed 2026-11-15 (commit `2357f8a2`):** the missing
+current-source receipt is regenerated as
+`build/ew-int-page/20261114T214111Z/report.json` (sha `606cb03b…`, report.txt
+sha `76d4bcf8…`): both-sim PASS (Verilator 5.055 devel + Icarus 14.0 devel),
+15/15 READY, 8/8 fail-closed negatives, back-to-back reset-per-job PASS, with
+source hashes binding the current page RTL `141548d6…` and the updated page
+bench `tests/tb_ew_int_page.sv` (`0bc7e06a…` → `78016710…`, which connects the
+FINDING 6 port and verifies the single-cycle FINISH_OK pulse: one pulse per
+successful job, none on error). `image_b_sources.json` pin updated (delivered
+page RTL → `141548d6…`, page bench → `78016710…`, plus the stale
+`test_ew_int_aperture_audit.py` pin → `8745bc0f…`), with a
+`finding6_completed_tasks_export` change record citing `cf0688be`; the
+pre-change `20261110T151749Z` receipt and the comment-only proof artifact are
+recorded as removed from local `build/` (recorded, not re-verified from disk;
+the pre-refresh file `fcc88d94…` is not in git history).
+`test_image_b_contract` + `test_image_b_ew_int_contract` pass 25/25 and
+`make generated-check` passes. The captured pooling donor also exists at
 `/home/a/rk3588/examples/expt/pooling.py`, checkout
 `273d015e08af40c81d2cd9ab84198486b03a17f1`, SHA-256
 `2ba6c5ae…`, exactly matching its recorded source pin. Four PPU runners now
