@@ -53,6 +53,7 @@ module tb_op_dispatch_ewint;
     // ---- dispatcher job bus ---------------------------------------------
     wire [NENG-1:0]      eng_start_valid, eng_start_ready;
     wire [NENG*32-1:0]   eng_start_address, eng_start_amount;
+    wire [31:0] eng_start_tag;
     wire [NENG-1:0]      eng_busy, eng_done, eng_error;
     wire [NENG*8-1:0]    eng_error_code;
     wire [NENG*32-1:0]   eng_completed_tasks;
@@ -76,6 +77,7 @@ module tb_op_dispatch_ewint;
         .s_axil_rvalid(rvalid), .s_axil_rready(rready),
         .eng_start_valid(eng_start_valid), .eng_start_ready(eng_start_ready),
         .eng_start_address(eng_start_address), .eng_start_amount(eng_start_amount),
+        .eng_start_tag(eng_start_tag),
         .eng_busy(eng_busy), .eng_done(eng_done), .eng_error(eng_error),
         .eng_error_code(eng_error_code),
         .eng_completed_tasks(eng_completed_tasks),
@@ -117,7 +119,7 @@ module tb_op_dispatch_ewint;
         .desc_op(8'd4),                 // ew-int
         .desc_addr(desc_addr),          // VERBATIM
         .desc_amount(desc_amount),      // VERBATIM
-        .desc_tag(32'd0),
+        .desc_tag(eng_start_tag),
         .desc_ready(seq_desc_ready),
         // BUG E FIX: the sequencer emits ABSOLUTE addresses (page_base + offset)
         // because the top decodes absolute addresses.

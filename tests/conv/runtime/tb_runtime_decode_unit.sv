@@ -32,6 +32,7 @@ module tb_runtime_decode_unit;
     wire [4:0]   cfg_chunk_lanes;
     wire         cfg_output_fp16;
     wire [31:0]  cfg_input_base, cfg_weight_base, cfg_output_base;
+    wire [31:0]  cfg_surface_add;
     wire [31:0]  cfg_input_bytes, cfg_weight_bytes, cfg_output_bytes;
     wire [7:0]   cfg_taps;
     wire [9:0]   cfg_frame_weight_halfwords;
@@ -63,6 +64,7 @@ module tb_runtime_decode_unit;
         .cfg_weight_mode, .cfg_chunk_lanes, .cfg_align_c,
         .cfg_output_fp16, .cfg_output_atom_lanes,
         .cfg_input_base, .cfg_weight_base, .cfg_output_base,
+        .cfg_surface_add,
         .cfg_input_bytes, .cfg_weight_bytes, .cfg_output_bytes,
         .cfg_taps, .cfg_frame_weight_halfwords, .cfg_weight_halfwords,
         .cfg_weight_lanes, .cfg_block_stride, .cfg_total_atoms,
@@ -117,7 +119,7 @@ module tb_runtime_decode_unit;
                       "stride=%0d dw=%0d ic=%0d ical=%0d pack=%0d planes=%0d ",
                       "oc=%0d kernels=%0d blocks=%0d wmode=%0d align=%0d ",
                       "fp16=%0d in_base=%0d w_base=%0d out_base=%0d ",
-                      "in_bytes=%0d w_bytes=%0d out_bytes=%0d taps=%0d ",
+                       "in_bytes=%0d w_bytes=%0d out_bytes=%0d surface_add=%0d taps=%0d ",
                       "frame_w=%0d w_hw=%0d w_lanes=%0d block_stride=%0d ",
                       "total_atoms=%0d plane_words=%0d pixel_bytes=%0d ",
                       "plane_bytes=%0d block_bytes=%0d chunk_bytes=%0d ",
@@ -129,7 +131,8 @@ module tb_runtime_decode_unit;
                      cfg_c1_blocks, cfg_weight_mode, cfg_align_c,
                      cfg_output_fp16, cfg_input_base, cfg_weight_base,
                      cfg_output_base, cfg_input_bytes, cfg_weight_bytes,
-                     cfg_output_bytes, cfg_taps, cfg_frame_weight_halfwords,
+                      cfg_output_bytes, cfg_surface_add, cfg_taps,
+                      cfg_frame_weight_halfwords,
                      cfg_weight_halfwords, cfg_weight_lanes,
                      cfg_block_stride, cfg_total_atoms, cfg_plane_words,
                      cfg_pixel_bytes, cfg_plane_bytes, cfg_block_bytes,

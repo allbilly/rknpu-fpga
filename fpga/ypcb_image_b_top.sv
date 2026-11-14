@@ -406,6 +406,8 @@ module ypcb_image_b_top #(
         .TIMEOUT_CYCLES(65536)
     ) pool_band_page (
         .clk(clk), .rst_n(reset_n), .memory_ready(engine_memory_ready),
+        // This image has no RKOP dispatcher result consumer.
+        .dispatch_start_valid(1'b0), .dispatch_page_index(32'd0),
         .s_axil_awaddr(write_addr_q), .s_axil_awprot(write_prot_q),
         .s_axil_awvalid(page_awvalid[0]), .s_axil_awready(page_awready[0]),
         .s_axil_wdata(write_data_q), .s_axil_wstrb(write_strb_q),
@@ -428,7 +430,9 @@ module ypcb_image_b_top #(
         .mem_rsp_ready(pool_band_mem_rsp_ready),
         .mem_rsp_rdata(pool_band_mem_rsp_rdata),
         .mem_rsp_error(pool_band_mem_rsp_error),
-        .busy(page_busy[0]), .irq(page_irq[0])
+        .busy(page_busy[0]), .irq(page_irq[0]),
+        .dispatch_irq(), .dispatch_error(), .dispatch_error_code(),
+        .dispatch_completed_tasks()
     );
 
     // EW page job-active, exported by rk_ew_axi for the aperture's page_busy.

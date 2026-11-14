@@ -135,6 +135,22 @@ PROFILES = {
         bitstream=BITSTREAM,
         build_inputs=(
             'tests/merged/test_merged_map_contract.py',
+            'tests/merged/test_unified_page_mask_width.py',
+            'tests/merged/test_unified_top_decode_probes.py',
+            'tests/merged/test_unified_dispatch_lanes.py',
+            'tests/merged/test_unified_scaffold_bench.py',
+            'tests/merged/test_op_dispatch_integration.py',
+            'tests/merged/test_op_dispatch_conv.py',
+            'tests/merged/test_op_dispatch_gemm.py',
+            'tests/merged/test_op_dispatch_gemm_repeat.py',
+            'tests/merged/test_op_dispatch_pool.py',
+            'tests/merged/test_op_dispatch_ewint.py',
+            'tests/merged/test_corpus_oracle.py',
+            'tests/merged/test_case_ledger.py',
+            'tools/merged/run_dispatcher_corpus.py',
+            'tools/merged/run_ew_page_corpus.py',
+            'tools/merged/run_ew_int_page_replay.py',
+            'tools/merged/build_case_ledger.py',
             'tools/merged/ew_aperture_audit.py',
             'docs/MERGED_IMAGE_PLAN.md',
             'docs/MERGED_INTEGRATION_NOTES.md',
@@ -164,8 +180,8 @@ PROFILES = {
         scope=('Image B S3/S4 scaffolding package: rendered gates only, page '
                'slaves are scaffold placeholders. Not a built image; no '
                'bitstream; no hardware.')),
-    # The FINAL GOAL image. 8-bit page mask (all eight allocated, so
-    # reserved_from=8 means "no reserved bits"), and SYNTHESIS is REQUIRED here
+    # The FINAL GOAL image. Nine-bit page mask (all nine allocated, so
+    # reserved_from=9 means "no reserved bits"), and SYNTHESIS is REQUIRED here
     # because the runtime conv front's explicit SDP-BRAM mapping lives under
     # `ifdef SYNTHESIS` (rtl/cmac/experimental/runtime/rk_conv_runtime_front.sv:148).
     'unified': dict(
@@ -196,10 +212,11 @@ PROFILES = {
             'docs/MERGED_IMAGE_PLAN.md',
             'docs/MERGED_INTEGRATION_NOTES.md',
         ),
-        scope=('UNIFIED image (final goal): all engines on one AXI4-Lite slave '
-               'behind the USER2 mailbox. Skeleton: lints and elaborates only. '
-               'pooling and EW-FP16 are instantiated but functionally blocked '
-               'by defects outside the top. No bitstream; no hardware.')),
+        scope=('UNIFIED image (final goal): nine allocated pages including RKOP '
+               'descriptor dispatch behind the USER2 mailbox. The offline '
+               'renderer check proves package consistency only; it does not '
+               'prove current-source synthesis, complete operation-family '
+               'execution, bitstream emission or hardware.')),
 }
 DEFAULT_PROFILE = 'image-a'
 

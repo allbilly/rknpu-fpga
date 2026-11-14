@@ -574,6 +574,7 @@ def decode(words: list[int]) -> dict:
         'input_bytes': input_bytes, 'weight_bytes': weight_bytes,
         'output_bytes': output_bytes,
         'input_base': in_base, 'weight_base': weight_base, 'output_base': out_base,
+        'surface_add': surface_add,
         'input_end': in_end, 'weight_end': weight_end, 'output_end': out_end,
         'out_width_stride': out_width_stride,
         'total_atoms': c1_blocks * atoms,

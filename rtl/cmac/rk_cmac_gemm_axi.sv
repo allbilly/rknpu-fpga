@@ -54,6 +54,9 @@ module rk_cmac_gemm_axi #(
     output logic        irq,
     // FINDING 6: real task count (computed at :75), previously unexported.
     output logic [31:0] completed_tasks,
+    // Latched terminal status, held for the dispatcher as long as IRQ/result.
+    output logic        error,
+    output logic [7:0]  error_code,
     // True from an accepted submit until the result is acknowledged; the dual
     // endpoint uses it to keep the other pages off the memory port.
     output logic        busy,
@@ -70,6 +73,9 @@ module rk_cmac_gemm_axi #(
 );
     logic core_start_valid, core_start_ready;
     logic [31:0] core_start_address, core_start_amount, core_completed_tasks;
+    logic [31:0] result_tasks;
+    logic result_error;
+    logic [7:0] result_code;
     logic core_busy, core_done, core_error;
     logic [7:0] core_error_code;
 
@@ -83,7 +89,7 @@ module rk_cmac_gemm_axi #(
         .s_axil_bresp, .s_axil_bvalid, .s_axil_bready,
         .s_axil_araddr, .s_axil_arprot, .s_axil_arvalid, .s_axil_arready,
         .s_axil_rdata, .s_axil_rresp, .s_axil_rvalid, .s_axil_rready,
-        .irq,
+        .irq, .result_tasks, .result_error, .result_code,
         .core_start_valid, .core_start_ready,
         .core_start_address, .core_start_amount,
         .core_busy, .core_done, .core_error,
@@ -110,8 +116,12 @@ module rk_cmac_gemm_axi #(
     // `rk_cmac_job_control` exposes the result slot but not an "active" flag,
     // so busy is derived from the engine and the launch handshake.
     assign busy = rst_n && (core_busy || core_start_valid) && !irq;
-    // FINDING 6: expose the already-computed count.
-    assign completed_tasks = core_completed_tasks;
+    // Export the controller's held result count. The dispatcher observes the
+    // page IRQ after core_done has deasserted, so forwarding the live core count
+    // would report zero despite a successful task.
+    assign completed_tasks = result_tasks;
+    assign error = rst_n && result_error;
+    assign error_code = rst_n ? result_code : 8'd0;
 
 
     initial begin

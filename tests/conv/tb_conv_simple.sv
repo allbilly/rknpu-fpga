@@ -77,9 +77,61 @@ module tb_conv_simple #(
     integer mode, command_count, read_requests, read_responses;
     integer weight_reads, input_reads, write_requests, write_responses;
     integer acknowledgments, frame_acks, observed_frames, done_count, age, index_value;
+    integer diag_arithmetic = 0, diag_frames = 0;
+    logic diag_simple = 1'b0;
     string fixture;
 
+    initial diag_simple = $test$plusargs("DIAG_SIMPLE");
+
+    function automatic logic [31:0] calc_frame_hash(
+        input logic [8191:0] weight,
+        input logic [511:0] data
+    );
+        integer index;
+        begin
+            calc_frame_hash = 32'h811c9dc5;
+            for (index = 0; index < 512; index = index + 1)
+                calc_frame_hash = (calc_frame_hash ^ {16'd0, weight[index*16 +: 16]}) *
+                                  32'h01000193;
+            for (index = 0; index < 32; index = index + 1)
+                calc_frame_hash = (calc_frame_hash ^ {16'd0, data[index*16 +: 16]}) *
+                                  32'h01000193;
+        end
+    endfunction
+
     always #5 clk = ~clk;
+
+    always @(posedge clk) begin
+        if (diag_simple && rst_n && dut.frame_valid && dut.frame_ready &&
+            diag_frames < KH * KW) begin
+            $display("DIAG_SIMPLE_FRAME index=%0d atom=%0d tap=%0d pixel=%0d addr=%08x first=%b last=%b lastout=%b hash=%08x",
+                     diag_frames, dut.front.output_atom, dut.front.tap_index,
+                     dut.front.frame_pixel_q, dut.frame_output_address, dut.frame_first,
+                     dut.frame_last, dut.frame_last_output,
+                     calc_frame_hash(dut.frame_weight, dut.frame_data));
+            if (diag_frames == 3 && INPUT_CHANNELS == 4 && KERNELS == 8)
+                $display("DIAG_SIMPLE_FRAME3 pixel=%0d tap=%0d raddr=%0d rdata=%04x store3=%04x,%04x,%04x,%04x store8=%04x,%04x,%04x,%04x data=%016h w0=%016h w1=%016h w2=%016h w3=%016h w4=%016h w5=%016h w6=%016h w7=%016h",
+                         dut.front.frame_pixel_q, dut.front.tap_index,
+                         dut.front.input_raddr, dut.front.input_rdata_q,
+                         dut.front.input_store[96], dut.front.input_store[97],
+                         dut.front.input_store[98], dut.front.input_store[99],
+                         dut.front.input_store[256], dut.front.input_store[257],
+                         dut.front.input_store[258], dut.front.input_store[259],
+                         dut.frame_data[63:0], dut.frame_weight[63:0],
+                         dut.frame_weight[575:512], dut.frame_weight[1087:1024],
+                         dut.frame_weight[1599:1536], dut.frame_weight[2111:2048],
+                         dut.frame_weight[2623:2560], dut.frame_weight[3135:3072],
+                         dut.frame_weight[3647:3584]);
+            diag_frames = diag_frames + 1;
+        end
+        if (diag_simple && rst_n && dut.arithmetic_valid && dut.atom_ready &&
+            diag_arithmetic < 4) begin
+            $display("DIAG_SIMPLE_ARITH addr=%08x fp32_0=%08x fp32_1=%08x",
+                     dut.arithmetic_tag[32:1], dut.arithmetic_values[31:0],
+                     dut.arithmetic_values[63:32]);
+            diag_arithmetic = diag_arithmetic + 1;
+        end
+    end
 
     initial if (PROFILE > 2) $fatal(1, "unknown conv-simple profile");
 

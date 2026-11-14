@@ -102,9 +102,13 @@ module rk_conv_array_core #(
         .cancel(child_cancel), .cancel_code(fault ? saved_code : profile_code),
         .busy(arithmetic_busy), .error(arithmetic_error), .error_code(arithmetic_code));
 
-    rk_conv_output_atom #(.TIMEOUT_CYCLES(TIMEOUT_CYCLES)) output_atom(
+    // CACC produces 16 kernel lanes, while this captured FP16 output atom
+    // consumes the low 8 lanes. The upper OC8..OC15 lanes are intentionally
+    // discarded here, matching the atom sink's fixed 8-lane width; spell out
+    // the slice so simulators do not silently truncate a 512-bit connection.
+    rk_conv_output_atom #(.TIMEOUT_CYCLES(TIMEOUT_CYCLES), .ATOMIC_K(8)) output_atom(
         .clk, .rst_n, .in_valid(arithmetic_valid && !error), .in_ready(atom_ready),
-        .in_values(arithmetic_values), .in_address(arithmetic_tag[32:1]),
+        .in_values(arithmetic_values[8*32-1:0]), .in_address(arithmetic_tag[32:1]),
         .in_last(arithmetic_tag[0]), .cancel(child_cancel),
         .cancel_code(fault ? saved_code : profile_code), .busy(atom_busy),
         .acknowledged(atom_ack), .frame_done(atom_frame_done), .done(atom_done),

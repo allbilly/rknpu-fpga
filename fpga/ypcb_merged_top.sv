@@ -444,7 +444,7 @@ module ypcb_merged_top #(
         .s_axil_rvalid(page_rvalid[1]),
         .s_axil_rready(s_axil_rready && (read_state_q == R_RESPONSE) &&
                        (read_target_q == T_RKCM)),
-        .irq(page_irq[1]), .busy(page_busy[1]),
+        .irq(page_irq[1]), .busy(page_busy[1]), .error(), .error_code(),
         .mem_req_valid(mem_gemm_req_valid), .mem_req_ready(mem_gemm_req_ready),
         .mem_req_write(mem_gemm_req_write), .mem_req_addr(mem_gemm_req_addr),
         .mem_req_wdata(mem_gemm_req_wdata), .mem_rsp_valid(mem_gemm_rsp_valid),

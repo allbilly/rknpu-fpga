@@ -50,6 +50,7 @@ module tb_op_dispatch;
     // ---- job bus ---------------------------------------------------------
     wire [NENGINES-1:0]    eng_start_valid, eng_start_ready;
     wire [NENGINES*32-1:0] eng_start_address, eng_start_amount;
+    wire [31:0] eng_start_tag;
     wire [NENGINES-1:0]    eng_busy, eng_done, eng_error;
     wire [NENGINES*8-1:0]  eng_error_code;
     wire [NENGINES*32-1:0] eng_completed_tasks;
@@ -74,6 +75,7 @@ module tb_op_dispatch;
         .s_axil_rvalid(rvalid), .s_axil_rready(rready),
         .eng_start_valid(eng_start_valid), .eng_start_ready(eng_start_ready),
         .eng_start_address(eng_start_address), .eng_start_amount(eng_start_amount),
+        .eng_start_tag(eng_start_tag),
         .eng_busy(eng_busy), .eng_done(eng_done), .eng_error(eng_error),
         .eng_error_code(eng_error_code),
         .eng_completed_tasks(eng_completed_tasks),
@@ -94,6 +96,7 @@ module tb_op_dispatch;
     logic [NENGINES-1:0] started_hist = '0;
     logic [31:0] seen_addr [0:NENGINES-1];
     logic [31:0] seen_amount [0:NENGINES-1];
+    logic [31:0] seen_tag [0:NENGINES-1];
     integer concurrent_max = 0;
 
     genvar e;
@@ -117,6 +120,7 @@ module tb_op_dispatch;
                     started_hist[e] <= 1'b1;
                     seen_addr[e] <= eng_start_address[e*32 +: 32];
                     seen_amount[e] <= eng_start_amount[e*32 +: 32];
+                    seen_tag[e] <= eng_start_tag;
                     running <= 1'b1; counter <= '0;
                 end else if (running) begin
                     counter <= counter + 1'b1;
@@ -299,6 +303,9 @@ module tb_op_dispatch;
                 check(seen_amount[exp_slot[op]] === n,
                       $sformatf("OP %0d passed CMD_AMOUNT verbatim (%0d)",
                                 op, seen_amount[exp_slot[op]]));
+                check(seen_tag[exp_slot[op]] === t,
+                      $sformatf("OP %0d passed TAG verbatim (%08x)",
+                                op, seen_tag[exp_slot[op]]));
                 check(result_engine == 8'(exp_slot[op]),
                       $sformatf("OP %0d reports engine slot %0d (got %0d)",
                                 op, exp_slot[op], result_engine));

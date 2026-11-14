@@ -91,6 +91,7 @@ module rk_op_dispatch #(
     input  logic [NENGINES-1:0]      eng_start_ready,
     output logic [NENGINES*32-1:0]   eng_start_address,
     output logic [NENGINES*32-1:0]   eng_start_amount,
+    output logic [31:0]              eng_start_tag,
     input  logic [NENGINES-1:0]      eng_busy,
     input  logic [NENGINES-1:0]      eng_done,
     input  logic [NENGINES-1:0]      eng_error,
@@ -222,6 +223,7 @@ module rk_op_dispatch #(
         assign eng_start_address[e*32 +: 32] = cmd_addr_q;
         assign eng_start_amount[e*32 +: 32] = cmd_amount_q;
     end
+    assign eng_start_tag = tag_q;
     // Start is a handshake, not a level: assert until the engine takes it.
     assign eng_start_valid = launch_pending_q ? (NENGINES'(1) << eng_sel_q) : '0;
 

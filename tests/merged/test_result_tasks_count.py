@@ -8,20 +8,18 @@ The defect
   error path where the true count is 0.
 
 The fix
-  Four pages gained a `completed_tasks` output driven by the value they already
-  computed:
+  Four single pages gained a `completed_tasks` output driven by the value they
+  already computed:
     * conv      `result_q[15:8]`                  (rk_conv_runtime_page_axi.sv)
-    * GEMM      `core_done && !core_error`        (rk_cmac_gemm_axi.sv)
+    * GEMM      held `result_tasks`               (rk_cmac_gemm_axi.sv)
     * EW / FDIV `core_completed_tasks`             (rk_ew_axi.sv)
     * ew-int    `(st_q == FINISH_OK)`              (rk_ew_int_page_axi.sv)
-  The top now binds five of six slots to those nets.
+  The pooling band exports `dispatch_completed_tasks` from the page-specific
+  corpus result. The top binds all six slots to real page result signals.
 
-The documented exception
-  The pooling BAND exports no result data whatsoever (busy+irq only,
-  rtl/ppu/rk_ppu_pool_band_axi.sv:68-69), so slot 4 keeps a constant. That is
-  recorded in the top inline and asserted here so a future reader cannot mistake
-  it for an oversight — and so that if the band ever grows a count, this gate
-  fails and forces the binding to be revisited.
+The pooling band is special because the selected page's result is exposed via
+`dispatch_completed_tasks`; the top must forward that signal rather than use the
+band aggregate or invent a constant.
 """
 from __future__ import annotations
 
@@ -34,8 +32,9 @@ TOP = ROOT / 'fpga/ypcb_unified_top.sv'
 
 # page module -> the expression that already computed the count
 EXPECTED_DRIVES = {
-    'rtl/cmac/experimental/runtime/rk_conv_runtime_page_axi.sv': 'result_q[15:8]',
-    'rtl/cmac/rk_cmac_gemm_axi.sv': 'core_completed_tasks',
+    'rtl/cmac/experimental/runtime/rk_conv_runtime_page_axi.sv':
+        "{24'd0, result_q[15:8]}",
+    'rtl/cmac/rk_cmac_gemm_axi.sv': 'result_tasks',
     'rtl/rk_ew_axi.sv': 'core_completed_tasks',
     'rtl/rk_ew_int_page_axi.sv': 'core_completed_tasks',
 }
@@ -60,15 +59,38 @@ class TaskCountTests(unittest.TestCase):
         for rel, expr in EXPECTED_DRIVES.items():
             body = code(ROOT / rel)
             self.assertRegex(
-                body, r'assign\s+completed_tasks\s*=',
-                f'{rel}: the new port is declared but never driven')
-            self.assertIn(expr, body,
-                          f'{rel}: the count is not derived from {expr}, which is '
-                          'the value the page already computed')
+                body, rf'assign\s+completed_tasks\s*=\s*{re.escape(expr)}\s*;',
+                f'{rel}: completed_tasks must be driven from {expr}, the page result')
             self.assertNotRegex(
                 body, r'assign\s+completed_tasks\s*= 32.d1;',
                 f'{rel}: the port is driven by a CONSTANT, which is the very '
                 'defect this fix removes')
+
+    def test_gemm_count_is_held_by_job_control_until_dispatch_observes_irq(self):
+        control = code(ROOT / 'rtl/cmac/rk_cmac_job_control.sv')
+        gemm = code(ROOT / 'rtl/cmac/rk_cmac_gemm_axi.sv')
+        self.assertRegex(control,
+                         r'output\s+logic\s*\[31:0\]\s*result_tasks')
+        self.assertRegex(control,
+                         r'result_tasks\s*<=\s*core_completed_tasks\s*;')
+        self.assertRegex(gemm,
+                         r'\.irq\s*,\s*\.result_tasks\s*,')
+        self.assertRegex(gemm,
+                         r'assign\s+completed_tasks\s*=\s*result_tasks\s*;')
+        self.assertIn('output logic result_error', control)
+        self.assertIn('output logic [7:0] result_code', control)
+        self.assertIn('assign error = rst_n && result_error;', gemm)
+        self.assertIn("assign error_code = rst_n ? result_code : 8'd0;", gemm)
+
+    def test_top_forwards_gemm_error_status_instead_of_tying_it_off(self):
+        body = code(TOP)
+        self.assertIn('.error(page_error[PG_GEMM])', body)
+        self.assertIn('.error_code(page_error_code[PG_GEMM*8+:8])', body)
+        self.assertIn('assign eng_error_bus[1] = page_error[PG_GEMM];', body)
+        self.assertIn('assign eng_error_code_bus[1*8 +: 8] = page_error_code[PG_GEMM*8 +: 8];',
+                      body)
+        no_errors = re.search(r'PAGE_NO_ERROR_LANES\s*=\s*(.*?)\s*;', body, re.S).group(1)
+        self.assertNotIn('PG_GEMM', no_errors)
 
     def test_the_top_reads_the_pages(self):
         body = code(TOP)
@@ -80,23 +102,27 @@ class TaskCountTests(unittest.TestCase):
                 f'slot {slot} still does not read {net}; RESULT_TASKS would be '
                 'a constant again')
 
-    def test_only_the_band_slot_may_stay_constant(self):
+    def test_no_dispatcher_slot_uses_a_constant_task_count(self):
         body = code(TOP)
         consts = re.findall(r'assign eng_completed_tasks_bus\[(\d)\*32 \+: 32\] = '
                             r'32.d1;', body)
-        self.assertEqual(consts, ['4'],
-                         f'constant task-count bindings: {consts}. Only slot 4 '
-                         '(the pooling band) may be constant, because the band '
-                         'exports no result data. Any other constant means a page '
-                         'count was dropped.')
+        self.assertEqual(consts, [],
+                         f'constant task-count bindings: {consts}; every engine '
+                         'slot must report its real page result')
 
-    def test_the_band_really_has_nothing_to_report(self):
-        """If the band ever gains a count, the exception above must be revisited."""
+    def test_band_exports_and_top_forwards_selected_page_task_count(self):
         band = code(ROOT / 'rtl/ppu/rk_ppu_pool_band_axi.sv')
         header = band[:band.index(');')]
-        self.assertNotIn('completed_tasks', header,
-                         'the pooling band now exports a task count: bind slot 4 to '
-                         'it and delete the documented exception')
+        self.assertRegex(header,
+                         r'output\s+logic\s*\[31:0\]\s*dispatch_completed_tasks')
+        self.assertRegex(
+            band,
+            r'assign\s+dispatch_completed_tasks\s*=\s*dispatch_page_valid_q\s*\?\s*'
+            r'pg_result_tasks\[[^;]+;',
+            'the band task count must come from its selected corpus page')
+        self.assertIn(
+            'assign eng_completed_tasks_bus[4*32 +: 32] = pool_dispatch_completed_tasks;',
+            code(TOP), 'unified dispatcher slot 4 must consume the real band task count')
         self.assertIn('output logic        busy', header)
         self.assertIn('output logic        irq', header)
 

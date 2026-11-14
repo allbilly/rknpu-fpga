@@ -8,9 +8,11 @@
 // (output-channel plane, pixel), four FP32 slots per atom. A CACC frame
 // carries `LANES` consecutive output channels of one output-channel block, so
 //   channel = block*LANES + lane
-//   plane   = channel / 4
-//   slot    = channel % 4
-//   address = base + plane*PIXELS*16 + pixel*16 + slot*4
+//   address = base + (channel/16)*SURFACE_ADD
+//                  + ((channel%16)/4)*PIXELS*16 + pixel*16 + (channel%4)*4
+// SURFACE_ADD is decoded from the task's DPU_SURFACE_ADD register. This is
+// an absolute channel placement: captured C32 tasks alias channels 8-15 with
+// 16-23, and later output blocks overwrite earlier writes.
 // and the value itself is passed to `rk_cmac_fp32_writer` unchanged.
 //
 // Runtime inputs replace the elaboration parameters of the production
@@ -23,6 +25,7 @@ module rk_conv_runtime_fp32_output (
     input  logic [3:0]   cfg_lanes,     // output channels carried per frame
     input  logic [2:0]   cfg_blocks,    // output-channel blocks
     input  logic [9:0]   cfg_pixels,    // output atoms per block
+    input  logic [31:0]  cfg_surface_add,
     input  logic         in_valid,
     output logic         in_ready,
     input  logic [255:0] in_values,     // up to 8 x 32-bit CACC groups
@@ -59,13 +62,19 @@ module rk_conv_runtime_fp32_output (
     logic         fault_q;
     logic         done_q, frame_done_q;
     logic         writer_started_q;
-    logic [31:0]  plane_byte_q, pixel_byte_q, frame_byte_q;
+    logic [31:0]  pixel_byte_q, frame_byte_q;
+    logic [7:0]   output_channel;
     logic [31:0]  lane_addr;
     logic [31:0]  expect_addr;
 
-    assign lane_addr = base_q + plane_byte_q + pixel_byte_q +
-                       (({28'd0, lane_q} >> 2) * (cfg_pixels * 32'd16)) +
-                       (({28'd0, lane_q} & 32'd3) * 32'd4);
+    assign output_channel = ({5'd0, block_q} * {4'd0, cfg_lanes}) +
+                            {4'd0, lane_q};
+    assign lane_addr = base_q +
+                       (output_channel[4] ? cfg_surface_add : 32'd0) +
+                       ({30'd0, output_channel[3:2]} *
+                        ({22'd0, cfg_pixels} << 4)) +
+                       pixel_byte_q +
+                       ({30'd0, output_channel[1:0]} << 2);
     assign expect_addr = base_valid_q ? (base_q + frame_byte_q) : in_address;
 
     logic writer_ready, writer_busy, writer_ack, writer_done, writer_error;
@@ -114,7 +123,6 @@ module rk_conv_runtime_fp32_output (
             done_q <= 1'b0;
             frame_done_q <= 1'b0;
             writer_started_q <= 1'b0;
-            plane_byte_q <= '0;
             pixel_byte_q <= '0;
             frame_byte_q <= '0;
         end else if (!fault_q) begin
@@ -131,7 +139,6 @@ module rk_conv_runtime_fp32_output (
                         base_q <= in_address;
                         base_valid_q <= 1'b1;
                         frame_byte_q <= 32'd0;
-                        plane_byte_q <= 32'd0;
                         pixel_byte_q <= 32'd0;
                     end else if (in_address != expect_addr) begin
                         fault_q <= 1'b1;
@@ -170,9 +177,6 @@ module rk_conv_runtime_fp32_output (
                                 pixel_q <= '0;
                                 pixel_byte_q <= 32'd0;
                                 block_q <= block_q + 3'd1;
-                                plane_byte_q <= plane_byte_q +
-                                    (({29'd0, cfg_lanes} >> 2) *
-                                     (cfg_pixels * 32'd16));
                             end else begin
                                 pixel_q <= pixel_q + 10'd1;
                                 pixel_byte_q <= pixel_byte_q + 32'd16;

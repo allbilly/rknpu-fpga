@@ -5,7 +5,9 @@ module tb_host_axi;
     logic clk;
     initial clk=0;
     always #5 clk=~clk;
-    logic rst_n=0, memory_ready=0, irq;
+    logic rst_n=0, memory_ready=0, irq, busy, error;
+    logic [31:0] completed_tasks;
+    logic [7:0] error_code;
     `include "tests/axil_host.svh"
     logic [3:0] m_axi_awid, m_axi_arid, m_axi_bid, m_axi_rid;
     logic [30:0] m_axi_awaddr, m_axi_araddr;
@@ -155,6 +157,14 @@ module tb_host_axi;
             status=0; polls=0;
             while (!status[2] && polls<10000) begin host_read(8,status); polls=polls+1; end
             if (!status[2] || !irq || status[1] || status[3]!=(expected_error!=0)) $fatal(1,"bad completion status %08h",status);
+            if (error !== (expected_error != 0) || error_code !== 8'(expected_error))
+                $fatal(1,"page engine fault status error=%b code=%02x expected=%0d",
+                       error,error_code,expected_error);
+            if (busy !== 1'b0 || completed_tasks !== 32'(
+                    expected_error == 0 ? expected_tasks : fault_mode == 6 ? 1 : 0))
+                $fatal(1,"engine status busy=%b tasks=%0d expected_tasks=%0d",
+                       busy,completed_tasks,
+                       expected_error == 0 ? expected_tasks : fault_mode == 6 ? 1 : 0);
             host_expect(32'h1c,tag); host_expect(32'h24,32'(expected_error));
             host_expect(32'h20,expected_error==0 ? 32'(expected_tasks) : fault_mode==6 ? 32'd1 : 32'd0);
             repeat(5) @(negedge clk);

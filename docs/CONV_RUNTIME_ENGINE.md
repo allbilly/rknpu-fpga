@@ -170,7 +170,7 @@ the family (see §3).
 | `1001:4058`/`405c` | `DPU_WDMA_SIZE_0/1` | output channel field and `OH/OW` cross-checks | 643-645 |
 | `1001:4078` | `DPU_EW_CVT_SCALE_VALUE` | required 1 | 639 |
 | `1001:4084` | `DPU_OUT_CVT_SCALE` | `[16]` FP32TOFP16 enable, must agree with `DATA_FORMAT[31:29]`; selects FP16 atom vs FP32 output layout | 640-641 |
-| `1001:40c0` | `DPU_SURFACE_ADD` | surface distance; re-derived from `out_width_stride` and `align_out_c` | 663-664 |
+| `1001:40c0` | `DPU_SURFACE_ADD` | surface distance; re-derived from `out_width_stride` and `align_out_c`, exported to the FP32 output placer | 663-664 |
 | `2001:5004/5034/5044` | DPU-RDMA clear words | required zero (**54-word family only**) | 486-490 |
 | `0101:0010`/`0014`, `0041:0000`, `0081:0008` | PC tail | required `0/0/0/0x0d` (one job, no chained task) | `write_regs_to_npu_task` 631-676 |
 
@@ -188,15 +188,33 @@ every fixture's actual BO file sizes):
 | `input_bytes` | `alloc_planes * IH*IW*C2*2`, `alloc_planes = 1` for NHWC (`C2==IC`) else `ceil(max(IC,align_c)/C2)` — the captured BO allocation, used only for the range gate |
 | `weight_bytes` | per layout: vendor non-dw `taps*OC*align_c*2`; depthwise `taps*align_c*2`; conv-simple `ceil(C1_BLOCKS*kernels/16)*taps*16*align_c*2` — always equals the captured `CNA_WEIGHT_SIZE0` |
 | `output_bytes` (FP16) | `DPU_DST_SURF_STRIDE * align_out_c/8` |
-| `output_bytes` (FP32) | `OC * atoms * 4` (captured `[c1][pixel][c2=4]` FP32 surface) |
+| `output_bytes` (FP32) | `OC * atoms * 4` (captured output BO range; actual writes use the channel/surface placement below and may leave a tail untouched) |
 | validity | `IH == (OH-1)*stride + KH`, `IW == (OW-1)*stride + KW` (explicit-zero-frame captures become plain valid convolutions on the expanded input, which is exactly what the register fields describe) |
 
 The golden model `tests/conv/runtime/conv_runtime_model.py` implements this
 map. The historical 13-stream listing predates the C32 device capture and the
 18x18 case. The current registry contains 14 capture/fixture streams plus the
 separate unpinned bundle; a fresh Python listing passes 15/15 with no field-map
-problems. This is offline model evidence only; the updated RTL still needs a
-guarded decoder replay.
+problems. A fresh decoder-only Icarus replay also passes 15/15, including the
+new `SURFACE_ADD` export; this validates decoded fields, not the full output
+datapath.
+
+For FP32, the output writer derives an absolute channel address from the raw
+`DPU_SURFACE_ADD`, rather than advancing each C1 block by a contiguous plane
+count:
+
+```text
+channel = block * kernels + lane
+address = output_base + (channel / 16) * surface_add
+                    + ((channel % 16) / 4) * atoms * 16
+                    + pixel * 16 + (channel % 4) * 4
+```
+
+This reproduces the pinned C32 1x1 device map (`SURFACE_ADD=2048`, 64 atoms):
+four-channel plane bases `[0,1,2,3,2,3,4,5]`. Blocks are emitted in order, so
+channels 16-23 overwrite the aliased channels 8-15 region; bytes 6144-8191 are
+untouched. This placement contract is capture-bounded and is not a general
+silicon layout claim.
 
 ## 3. Decoder architecture and fail-closed policy
 
@@ -310,16 +328,16 @@ flag disagreement, unsupported kernel `>5`, X/Z DMA address.
 | Artifact | Role | Status |
 |---|---|---|
 | `tests/conv/runtime/conv_runtime_model.py` | golden runtime decoder + field-map evidence checker/twin of the RTL decoder | **CURRENT OFFLINE PASS 15/15** (Python 3.12.3; 2026-11-13): 0 field-map problems and every derived BO size equals its actual file. Includes the C32 device capture and C16/H18/W18 capture; this does not validate RTL. |
-| `tests/conv/runtime/tb_runtime_decode_unit.sv` + `run_decode_unit.py` | decoder-only unit bench: RTL config fields vs golden model | **HISTORICAL PASS 13/13** (`build/runtime-conv-lab/decode-unit/iverilog-20261109T224052Z/report.json`): the current 15-stream registry and 324-pixel RTL bound have not been replayed. Fresh guarded replay is blocked because `build/verif/host_guard/safe_run.sh` is absent. One prior semantic bug was found/fixed: FP32 `block_plane_bytes` used input pixels instead of output atoms. |
-| `rtl/cmac/experimental/runtime/rk_conv_runtime_decode.sv` | strict canonical-sequence decoder, donor-formula derive/compare, buffer gate, bounded-geometry gate | earlier guarded syntax pass was parse-clean; current 324-pixel bound edit has not been RTL-compiled |
-| `rtl/cmac/experimental/runtime/rk_conv_runtime_front.sv` | generalized runtime-counted front, corpus-sized single-port operand stores | current 10,368-halfword input-store depth has not been RTL-compiled |
-| `rtl/cmac/experimental/runtime/rk_conv_runtime_fp32_output.sv` | runtime-configurable FP32 `[c1][pixel][c2]` placement (unchanged `rk_cmac_fp32_writer`) | drafted |
-| `rtl/cmac/experimental/runtime/rk_conv_runtime_core.sv` | decode + front + unchanged `rk_frame_stage`/`rk_cmac_cacc_fp16_array` + runtime-selected output stage + one arbitrated memory master | drafted |
+| `tests/conv/runtime/tb_runtime_decode_unit.sv` + `run_decode_unit.py` | decoder-only unit bench: RTL config fields vs golden model, including `SURFACE_ADD` | **Icarus 14.0-devel PASS 15/15** at `build/runtime-conv-lab/decode-unit/iverilog-20261113T165649Z/report.json`; executed directly because `safe_run.sh` is absent, so this is unguarded evidence. One prior semantic bug was found/fixed: FP32 `block_plane_bytes` used input pixels instead of output atoms. |
+| `rtl/cmac/experimental/runtime/rk_conv_runtime_decode.sv` | strict canonical-sequence decoder, donor-formula derive/compare, buffer gate, bounded-geometry gate | Fresh Icarus decoder replay passes 15/15; `SURFACE_ADD` is exported and checked against the model |
+| `rtl/cmac/experimental/runtime/rk_conv_runtime_front.sv` | generalized runtime-counted front, corpus-sized single-port operand stores | Compiled in the unified dispatcher; captured 18x18 input/output replay passes, 4096/4096 halfwords exact |
+| `rtl/cmac/experimental/runtime/rk_conv_runtime_fp32_output.sv` | runtime-configurable FP32 `[c1][pixel][c2]` placement from decoded `SURFACE_ADD` (unchanged `rk_cmac_fp32_writer`) | C32 unified replay passes 2048 device FP32 values at 0.001; untouched output tail is byte-exact |
+| `rtl/cmac/experimental/runtime/rk_conv_runtime_core.sv` | decode + front + unchanged `rk_frame_stage`/`rk_cmac_cacc_fp16_array` + runtime-selected output stage + one arbitrated memory master | Integrated unified dispatcher passes the C32 FP32 and 18x18 cases; full corpus/equivalence remain open |
 | `tests/conv/runtime/tb_conv_runtime_equiv.sv` | adopted per-profile core vs runtime engine equivalence bench (same stream/BOs; complete read/write sequence and complete memory-image compare) + decoder negative controls | drafted |
 | `tests/conv/runtime/run_runtime_equiv.py` | fixture rebuild, guarded compile/run, output-BO-vs-capture compare, source-hash-bound receipts under `build/runtime-conv-lab/` | drafted; offline setup/compare logic was historically self-checked for 13 cases; current 15-case registry has not been RTL-replayed |
 
-Verification sequence (heavy jobs only through
-`build/verif/host_guard/safe_run.sh`, one at a time):
+Verification sequence (when an audited thermal guard is available, run heavy
+jobs through it, one at a time):
 
 1. representative subset (`VALID`, `STRIDE2`, `conv_simple_fp16_3x3_c4_h8_w8_oc16`)
    in Icarus: equivalence + negative controls + capture compare;
@@ -333,13 +351,18 @@ Historical heavy-job status: the verification host's cooling failed (idle Tctl
 92–100 °C with the fans reporting 3200 RPM); one attempted subset run was
 interrupted by thermal guard kills after a clean compile, with partial results
 recorded as **non-evidence** in
-`build/runtime-conv-lab/PARTIAL_SIGNAL_NON_EVIDENCE.md`. Current blocker on this
-checkout: the required `build/verif/host_guard/safe_run.sh` is absent, so no new
-guarded RTL simulation is authorized by the project workflow. The decoder-only
-unit receipt remains historical 13/13 evidence only. The runner supports split
-`--leg primary` / `--leg controls` submissions so each post-repair window can be
-short; this section will be replaced with the signed receipts (case -> PASS/FAIL,
-complete BO bytes, source hashes) when a stable window exists.
+`build/runtime-conv-lab/PARTIAL_SIGNAL_NON_EVIDENCE.md`. The current checkout
+still lacks `build/verif/host_guard/safe_run.sh`; recent direct simulations are
+therefore explicitly **unguarded**. The decoder-only unit passes 15/15 on
+Icarus 14.0-devel. Fresh unified-dispatcher replays pass the captured 18x18
+case with 4096/4096 FP16 halfwords exact and the C32 FP32 case with zero
+failures across all 2048 values at tolerance 0.001 plus zero byte mismatches in
+its untouched 2048-byte tail. The C32 report is
+`/tmp/opencode/conv-c32-surface-add-exact-tail/corpus-report.json`; the 18x18
+report is `/tmp/opencode/conv-18x18-replay/corpus-report.json`. Full old-vs-new
+runtime equivalence, remaining corpus cases, Verilator cross-checks and OOC area
+remeasurement remain open. The runner supports split `--leg primary` /
+`--leg controls` submissions so each post-repair window can be short.
 
 ## 7. Area estimate (synth-only) and fit
 

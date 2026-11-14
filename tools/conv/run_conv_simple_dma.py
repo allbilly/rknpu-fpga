@@ -34,23 +34,27 @@ RTL = [
     'rtl/cmac/rk_cmac_cacc_fp16_array.sv', 'rtl/cmac/rk_nvdla_fp32_to_fp16.sv',
     'rtl/cmac/rk_cmac_writer.sv', 'rtl/cmac/rk_cmac_output_nvdla.sv',
     'rtl/cmac/rk_cmac_frame_output.sv', 'rtl/cmac/rk_cmac_rw_arbiter.sv',
-    'rtl/cmac/rk_conv_output_atom.sv', 'rtl/cmac/rk_conv_simple_profile.sv',
+    'rtl/cmac/rk_conv_output_atom.sv', 'rtl/cmac/rk_frame_stage.sv',
+    'rtl/cmac/rk_conv_simple_profile.sv',
     'rtl/cmac/rk_conv_3x3_valid_c4_front.sv', 'rtl/cmac/rk_conv_simple_core.sv',
     'rtl/cmac/rk_conv_simple_dma.sv',
 ]
 CASES = {
     'conv_simple_fp16_3x3_c4_h8_w8_oc16': dict(
-        profile=0, kh=3, kw=3, in_c=4, kernels=8, c1_blocks=2, align_c=8,
+        profile=0, input_h=8, input_w=8, kh=3, kw=3, in_c=4, kernels=8,
+        c1_blocks=2, align_c=8,
         pack_c2=4, chunk_lanes=16, weight_halfwords=1152,
-        input_halfwords=256, output_bytes=1152),
+        input_halfwords=256, output_bytes=1152, output_base=0x3000),
     'conv_simple_fp16_5x5_c4_h8_w8_oc16': dict(
-        profile=1, kh=5, kw=5, in_c=4, kernels=8, c1_blocks=2, align_c=8,
+        profile=1, input_h=8, input_w=8, kh=5, kw=5, in_c=4, kernels=8,
+        c1_blocks=2, align_c=8,
         pack_c2=4, chunk_lanes=16, weight_halfwords=3200,
-        input_halfwords=256, output_bytes=512),
+        input_halfwords=256, output_bytes=512, output_base=0x4000),
     'conv_simple_fp16_3x3_c16_h8_w8_oc32': dict(
-        profile=2, kh=3, kw=3, in_c=16, kernels=8, c1_blocks=4, align_c=16,
+        profile=2, input_h=8, input_w=8, kh=3, kw=3, in_c=16, kernels=8,
+        c1_blocks=4, align_c=16,
         pack_c2=8, chunk_lanes=16, weight_halfwords=4608,
-        input_halfwords=1024, output_bytes=2304),
+        input_halfwords=1024, output_bytes=2304, output_base=0x5000),
 }
 MODES = {
     0: 'pass', 1: 'amount', 2: 'alignment', 3: 'aperture', 4: 'overlap',
@@ -122,7 +126,7 @@ def write_hex(fixture: Path, patched: bytes, directory: Path, spec: dict) -> Non
 
 
 def run_mode(simulator: str, case: str, mode: int, outdir: Path,
-             keep_build: bool, trace: bool = False) -> dict:
+             keep_build: bool, trace: bool = False, diag: bool = False) -> dict:
     spec = CASES[case]
     fixture, manifest, patched = load(case)
     if outdir.exists():
@@ -138,6 +142,8 @@ def run_mode(simulator: str, case: str, mode: int, outdir: Path,
     common = [
         f'-Ptb_conv_simple_dma.PROFILE={spec["profile"]}',
         f'-Ptb_conv_simple_dma.MODE={mode}',
+        f'-Ptb_conv_simple_dma.INPUT_H={spec["input_h"]}',
+        f'-Ptb_conv_simple_dma.INPUT_W={spec["input_w"]}',
         f'-Ptb_conv_simple_dma.KH={spec["kh"]}',
         f'-Ptb_conv_simple_dma.KW={spec["kw"]}',
         f'-Ptb_conv_simple_dma.INPUT_CHANNELS={spec["in_c"]}',
@@ -146,6 +152,7 @@ def run_mode(simulator: str, case: str, mode: int, outdir: Path,
         f'-Ptb_conv_simple_dma.ALIGN_C={spec["align_c"]}',
         f'-Ptb_conv_simple_dma.PACK_C2={spec["pack_c2"]}',
         f'-Ptb_conv_simple_dma.CHUNK_LANES={spec["chunk_lanes"]}',
+        f'-Ptb_conv_simple_dma.OUTPUT_BASE={spec["output_base"]}',
         f'-Ptb_conv_simple_dma.WEIGHT_HALFWORDS={spec["weight_halfwords"]}',
         f'-Ptb_conv_simple_dma.INPUT_HALFWORDS={spec["input_halfwords"]}',
         f'-Ptb_conv_simple_dma.OUTPUT_BYTES={spec["output_bytes"]}',
@@ -171,6 +178,12 @@ def run_mode(simulator: str, case: str, mode: int, outdir: Path,
         'status': 'RUNNING', 'started_utc': utc_now(),
         'case': case, 'mode': mode, 'scenario': MODES[mode],
         'simulator': simulator,
+        # Mode 7 executes the full command/operand/output transaction twice.
+        # A captured C16 mode-0 Icarus replay took 633 seconds, so the old
+        # 900-second mode-7 wall timeout could expire before two valid jobs
+        # finished. This is a host allowance only; simulation assertions,
+        # deadlines, traffic counts and BO comparisons remain unchanged.
+        'simulation_timeout_seconds': 2400 if mode == 7 else 900,
         'fixture_manifest': str((fixture / 'manifest.json').relative_to(ROOT)),
         'patched_command_sha256': hashlib.sha256(patched).hexdigest(),
         'hardware_accessed': False, 'vivado_executed': False,
@@ -186,9 +199,12 @@ def run_mode(simulator: str, case: str, mode: int, outdir: Path,
         report['tool_version'] = tool_version(
             [compiler, '--version'] if simulator == 'verilator' else [compiler, '-V'])
         extra = ['+TRACE=1'] if mode == 0 and trace else []
+        if mode == 0 and diag:
+            extra.append('+DIAG_DMA=1')
         result = subprocess.run(prefix + [f'+FIXTURE={hexdir}', f'+MODE={mode}'] + extra,
                                 cwd=ROOT, text=True, capture_output=True,
-                                check=False, timeout=900)
+                                check=False,
+                                timeout=report['simulation_timeout_seconds'])
         output = result.stdout + result.stderr
         (outdir / 'run.log').write_text(output)
         matches = [PASS_RE.fullmatch(line) for line in output.splitlines()
@@ -222,21 +238,27 @@ def main() -> int:
     parser.add_argument('--case', choices=tuple(CASES), action='append', default=None)
     parser.add_argument('--simulator', choices=('iverilog', 'verilator', 'both'),
                         default='both')
+    parser.add_argument('--mode', type=int, choices=tuple(MODES), action='append',
+                        help='run selected mode(s); default runs the complete matrix')
     parser.add_argument('--keep-build', action='store_true')
     parser.add_argument('--trace', action='store_true',
                         help='dump per-cycle endpoint state for mode 0')
+    parser.add_argument('--diag', action='store_true',
+                        help='dump a bounded operand/output memory trace for mode 0')
     args = parser.parse_args()
     cases = args.case or list(CASES)
+    modes = args.mode or list(MODES)
     simulators = ('iverilog', 'verilator') if args.simulator == 'both' else (args.simulator,)
     stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
     failures = 0
     for case in cases:
         for simulator in simulators:
             base = ROOT / 'build/conv-dma' / f'{simulator}-{stamp}-{CASES[case]["profile"]}'
-            for mode in MODES:
+            for mode in modes:
                 outdir = base / f'mode-{mode}'
                 try:
-                    report = run_mode(simulator, case, mode, outdir, args.keep_build, args.trace)
+                    report = run_mode(simulator, case, mode, outdir, args.keep_build,
+                                      args.trace, args.diag)
                 except Exception as exc:
                     print(f'FAIL {case} mode {mode} {simulator}: {exc}', file=sys.stderr)
                     failures += 1
@@ -245,7 +267,7 @@ def main() -> int:
                     print(f'PASS {case} mode {mode} ({MODES[mode]}) {simulator}: '
                           f'complete output BO exact; report={outdir / "report.json"}')
             if not failures:
-                print(f'ALL {len(MODES)} modes PASS: {case} {simulator}')
+                print(f'ALL {len(modes)} selected modes PASS: {case} {simulator}')
     return 1 if failures else 0
 
 

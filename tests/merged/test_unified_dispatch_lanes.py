@@ -5,14 +5,14 @@ Why this gate exists
   a slot to the real page. The deliverable top (`fpga/ypcb_unified_top.sv`) is
   a DIFFERENT composition, and it had the same defect class twice, undetected:
 
-    eng_done_bus[1] = page_done[PG_GEMM]    <- PG_GEMM is in PAGE_NO_STATUS_LANES
-    eng_done_bus[4] = page_done[PG_BAND]    <- PG_BAND is in PAGE_NO_STATUS_LANES
+    eng_done_bus[1] = page_done[PG_GEMM]    <- GEMM has no one-cycle done port
+    eng_done_bus[4] = page_done[PG_BAND]    <- pooling band has no done port
 
-  `PAGE_NO_STATUS_LANES` exists because `rk_cmac_gemm_axi` and
-  `rk_ppu_pool_band_axi` export no `done`/`error`/`error_code` ports -- only
-  `busy` + `irq` (rtl/cmac/rk_cmac_gemm_axi.sv:54-57,
-  rtl/ppu/rk_ppu_pool_band_axi.sv:68-69). The tie-off genvar block therefore
-  assigns `page_done[pg] = 1'b0` for those pages. Binding a slot's completion
+  `PAGE_NO_DONE_LANES` includes `rk_cmac_gemm_axi` and
+  `rk_ppu_pool_band_axi`, which do not export a separate `done` port. GEMM now
+  exports real latched error/code status; the band still exports only `busy` +
+  `irq`. The tie-off genvar block assigns `page_done[pg] = 1'b0` for those pages.
+  Binding a slot's completion
   to a tied lane makes `eng_done[slot]` the **constant 0**, so the dispatcher
   can never observe completion and every job for that op ends in JOB_TIMEOUT
   (`RESULT_CODE = 0x08`) even though the engine ran to completion and wrote
@@ -25,7 +25,7 @@ Why this gate exists
 What this gate asserts (structural, no simulation, seconds)
   1. Every `assign eng_done_bus[n] = page_<wire>[PG_<page>];` binding reads a
      lane that is actually DRIVEN, i.e. the page is NOT in
-     `PAGE_NO_STATUS_LANES` when the wire is `page_done`.
+     `PAGE_NO_DONE_LANES` when the wire is `page_done`.
   2. Every page whose module exports only `busy`/`irq` is bound through
      `page_irq`, which is the real completion signal of that page
      (`rk_cmac_job_control.sv:54` `irq = result_valid`;
@@ -58,8 +58,8 @@ def top_source() -> str:
     return TOP.read_text()
 
 
-def tied_pages(src: str) -> set[str]:
-    block = re.search(r'PAGE_NO_STATUS_LANES\s*=\s*(.*?)\s*;', src, re.S).group(1)
+def tied_pages(src: str, lane: str = 'DONE') -> set[str]:
+    block = re.search(r'PAGE_NO_' + lane + r'_LANES\s*=\s*(.*?)\s*;', src, re.S).group(1)
     # Token-wise, NOT substring-wise: `PG_EWINT` is a prefix of
     # `PG_EWINT_APERTURE`, so a naive `in` test misclassifies it.
     return set(re.findall(r'PG_[A-Z0-9_]+', block))
@@ -78,7 +78,8 @@ def page_outputs(path: Path) -> set[str]:
 class UnifiedDispatchLaneTests(unittest.TestCase):
     def setUp(self):
         self.src = top_source()
-        self.tied = tied_pages(self.src)
+        self.tied_done = tied_pages(self.src, 'DONE')
+        self.tied_error = tied_pages(self.src, 'ERROR')
 
     def test_no_slot_completion_reads_a_tied_lane(self):
         """The defect itself: eng_done must never read a hard-tied page lane."""
@@ -87,11 +88,11 @@ class UnifiedDispatchLaneTests(unittest.TestCase):
                 r'assign eng_done_bus\[(\d)\]\s*=\s*page_(done|irq)\[(PG_[A-Z0-9_]+)\];',
                 self.src):
             slot, wire, page = m.group(1), m.group(2), m.group(3)
-            if wire == 'done' and page in self.tied:
+            if wire == 'done' and page in self.tied_done:
                 bad.append((slot, page))
         self.assertEqual(
             bad, [],
-            f'{len(bad)} dispatcher slot(s) read a lane that PAGE_NO_STATUS_LANES '
+            f'{len(bad)} dispatcher slot(s) read a lane that PAGE_NO_DONE_LANES '
             f'hardsets to 1\'b0: {bad}. eng_done becomes the constant 0, so the '
             'dispatcher can never observe completion and every job for that op '
             'ends in JOB_TIMEOUT (RESULT_CODE=0x08) after the engine has already '
@@ -109,8 +110,8 @@ class UnifiedDispatchLaneTests(unittest.TestCase):
 
         NOTE the distinction that caught my first version of this test: the
         tie-off genvar only zeros `page_done`/`page_error`/`page_error_code`
-        (PAGE_NO_STATUS_LANES). `page_busy` is a different array and IS driven
-        by every page instance through its `.busy(...)` connection, so a page
+        (`PAGE_NO_DONE_LANES` / `PAGE_NO_ERROR_LANES`). `page_busy` is a different
+        array and IS driven by every page instance through its `.busy(...)` connection, so a page
         being in the tie-off list says nothing about its busy lane. The check is
         therefore "is this lane connected to some page's .busy port", not "is
         the page in the list".
@@ -170,13 +171,23 @@ class UnifiedDispatchLaneTests(unittest.TestCase):
         wrong = []
         for page, rel in PAGE_MODULE.items():
             outs = page_outputs(ROOT / rel)
-            if 'done' in outs and page in self.tied:
-                wrong.append((page, rel, sorted(outs)))
+            if 'done' in outs and page in self.tied_done:
+                wrong.append((page, 'done', rel, sorted(outs)))
+            if 'error' in outs and page in self.tied_error:
+                wrong.append((page, 'error', rel, sorted(outs)))
         self.assertEqual(
             wrong, [],
-            f'pages tied to 0 even though their module exports `done`: {wrong}. '
-            'The tie-off list is stale relative to the RTL and a slot bound '
-            'through page_done would read a constant.')
+            f'page status lanes tied to 0 even though the module exports them: {wrong}. '
+            'A dispatcher slot bound through such a lane would read a constant.')
+
+    def test_gemm_error_and_code_lanes_are_real(self):
+        gemm = page_outputs(ROOT / PAGE_MODULE['PG_GEMM'])
+        self.assertIn('error', gemm)
+        self.assertIn('error_code', gemm)
+        self.assertNotIn('PG_GEMM', self.tied_error)
+        self.assertIn('.error(page_error[PG_GEMM])', self.src)
+        self.assertIn('.error_code(page_error_code[PG_GEMM*8+:8])', self.src)
+        self.assertIn('assign eng_error_bus[1] = page_error[PG_GEMM];', self.src)
 
     def test_irq_is_the_page_completion_signal(self):
         """For busy+irq-only pages the slot must use `irq`, and irq must exist."""
@@ -221,12 +232,11 @@ class UnifiedDispatchLaneTests(unittest.TestCase):
     def test_gemm_and_band_bind_through_irq_specifically(self):
         """Name the two pages whose dead lane was found, so a regression is
         unmistakable rather than merely a count."""
-        for slot, page in (('1', 'PG_GEMM'), ('4', 'PG_BAND')):
-            self.assertIn(
-                f'assign eng_done_bus[{slot}]  = page_irq[{page}];', self.src,
-                f'slot {slot} no longer binds {page} through its real irq: the '
-                'completion lane is dead again (page_done is tied to 1\'b0 for '
-                'this page)')
+        self.assertIn('assign eng_done_bus[1]  = page_irq[PG_GEMM];', self.src,
+                      'GEMM slot 1 must bind its real page IRQ')
+        self.assertIn('assign eng_done_bus[4]  = pool_dispatch_irq;', self.src,
+                      'pool slot 4 must bind the selected page IRQ, not the band '
+                      'aggregate or a sibling page result')
 
 
 if __name__ == '__main__':

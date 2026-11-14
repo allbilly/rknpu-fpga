@@ -19,6 +19,7 @@ GEN = ROOT / 'tools/conv/gen_conv_simple_profiles.py'
 HEADER = ROOT / 'rtl/cmac/rk_conv_simple_profiles.svh'
 PROFILE = ROOT / 'rtl/cmac/rk_conv_simple_profile.sv'
 CORE = ROOT / 'rtl/cmac/rk_conv_simple_core.sv'
+ARRAY_CORE = ROOT / 'rtl/cmac/rk_conv_array_core.sv'
 FRONT = ROOT / 'rtl/cmac/rk_conv_3x3_valid_c4_front.sv'
 TB = ROOT / 'tests/conv/tb_conv_simple.sv'
 RUNNER = ROOT / 'tools/conv/run_conv_simple.py'
@@ -207,6 +208,11 @@ class ConvSimpleCoreContractTests(unittest.TestCase):
         self.assertIn('.OUT_BLOCK_STRIDE(OUTPUT_PIXELS)', code)
         self.assertIn('.KH(KH), .KW(KW)', code)
 
+    def test_array_core_explicitly_selects_the_fp16_output_atom_lanes(self) -> None:
+        code = code_only(ARRAY_CORE)
+        self.assertIn('.ATOMIC_K(8)', code)
+        self.assertIn('.in_values(arithmetic_values[8*32-1:0])', code)
+
 
 class ConvSimpleBenchContractTests(unittest.TestCase):
     def test_bench_covers_the_complete_output_bo_and_faults(self) -> None:
@@ -232,6 +238,53 @@ class ConvSimpleBenchContractTests(unittest.TestCase):
         self.assertIn('hardware_accessed', code)
         self.assertIn('bitstream_emitted', code)
         self.assertIn("re.search(r'%Error', text)", code)
+
+    def test_dma_replay_uses_each_captured_output_base(self) -> None:
+        runner = (ROOT / 'tools/conv/run_conv_simple_dma.py').read_text()
+        bench = (ROOT / 'tests/conv/tb_conv_simple_dma.sv').read_text()
+        self.assertIn('output_base=0x3000', runner)
+        self.assertIn('output_base=0x4000', runner)
+        self.assertIn('output_base=0x5000', runner)
+        self.assertIn('OUTPUT_BASE={spec["output_base"]}', runner)
+        self.assertIn('parameter logic [31:0] OUTPUT_BASE', bench)
+        self.assertNotIn("localparam logic [31:0] OUTPUT_BASE = BASE + 32'h3000", bench)
+        for parameter in ('INPUT_H', 'INPUT_W', 'KH', 'KW', 'INPUT_CHANNELS',
+                          'KERNELS', 'C1_BLOCKS', 'ALIGN_C', 'PACK_C2',
+                          'CHUNK_LANES'):
+            self.assertIn(f'.{parameter}({parameter})', bench)
+        self.assertIn('INPUT_H={spec["input_h"]}', runner)
+        self.assertIn('INPUT_W={spec["input_w"]}', runner)
+        self.assertIn('weight_reads_q % WEIGHT_HALFWORDS', bench)
+        self.assertIn('input_reads_q % INPUT_HALFWORDS', bench)
+        self.assertIn('output_writes_q % OUTPUT_HALFWORDS', bench)
+        self.assertIn('command_reads_q != 2 * WORDS * 4', bench)
+        self.assertIn('input_reads_q != 2 * INPUT_HALFWORDS', bench)
+        self.assertIn('weight_reads_q != 2 * WEIGHT_HALFWORDS', bench)
+        self.assertIn('output_writes_q != 2 * OUTPUT_HALFWORDS', bench)
+
+    def test_dma_repeat_wall_allowance_covers_two_complete_jobs(self) -> None:
+        runner = (ROOT / 'tools/conv/run_conv_simple_dma.py').read_text()
+        self.assertIn("'simulation_timeout_seconds': 2400 if mode == 7 else 900",
+                      runner)
+        self.assertIn("timeout=report['simulation_timeout_seconds']", runner)
+        # Extending host wall time must not weaken the RTL's simulated watchdog
+        # or replace the repeated full-BO and doubled-traffic assertions.
+        bench = (ROOT / 'tests/conv/tb_conv_simple_dma.sv').read_text()
+        self.assertIn('#20000000;', bench)
+        self.assertIn('compare_bo();', bench)
+        self.assertIn('output_writes_q != 2 * OUTPUT_HALFWORDS', bench)
+        self.assertIn("parser.add_argument('--mode'", runner)
+        self.assertIn('modes = args.mode or list(MODES)', runner)
+        self.assertIn('for mode in modes:', runner)
+
+    def test_all_conv_simple_core_source_lists_include_frame_stage(self) -> None:
+        for relative in (
+                'tools/conv/run_conv_simple.py',
+                'tools/conv/run_conv_simple_dma.py',
+                'tools/conv/run_conv_simple_fp32.py',
+                'tools/conv/run_conv_board.py'):
+            self.assertIn('rtl/cmac/rk_frame_stage.sv',
+                          (ROOT / relative).read_text(), relative)
 
 
 if __name__ == '__main__':

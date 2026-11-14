@@ -107,6 +107,11 @@ class UnifiedPageMaskWidthTests(unittest.TestCase):
                         'required_page_mask does not set BIT_DISPATCH, so the '
                         'dispatcher can be dropped without any gate noticing')
 
+    def test_optional_rtl_inventory_reports_the_nine_bit_dispatch_page(self):
+        src = TOP.read_text()
+        self.assertIn('page_bus_slots=%0d mask_bits=9', src)
+        self.assertRegex(src, r'mask\[8\]\s+op_dispatch\s+rk_op_dispatch')
+
     def test_renderer_refuses_a_narrow_mask(self):
         """Negative control on the REAL code path: an 8-bit profile must fail."""
         from tools.merged import vivado_merged_image as vmi

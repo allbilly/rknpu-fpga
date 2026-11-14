@@ -51,10 +51,9 @@
 //     an explicit SLVERR (the repo rule: unsupported fields are failures).
 //
 // OWNERSHIP NOTE
-//   The aperture's `page_busy` input is NOT driven by this bridge. It must be
-//   driven by the EW page's own job state: `rk_ew_axi` exports `irq` only, so
-//   its proven `rk_ew_dma` `busy` is not observable. See the report for the
-//   one-line port proposal. This bridge additionally requires that
+//   The aperture's `page_busy` input is NOT driven by this bridge. It is driven
+//   by the EW page's own `busy` output, alongside its completion/error status.
+//   This bridge additionally requires that
 //   `page_busy` cover the whole engine-active window, because
 //   `rk_ew_aperture` asserts `engine_req_ready` whenever its engine FSM is
 //   idle even if its host FSM owns the banks; with `page_busy` asserted for

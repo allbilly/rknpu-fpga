@@ -70,6 +70,7 @@ module rk_conv_runtime_core #(
     logic [4:0]  cfg_chunk_lanes;
     logic        cfg_output_fp16;
     logic [31:0] cfg_input_base, cfg_weight_base, cfg_output_base;
+    logic [31:0] cfg_surface_add;
     logic [31:0] cfg_input_bytes, cfg_weight_bytes, cfg_output_bytes;
     logic [7:0]  cfg_taps;
     logic [9:0]  cfg_frame_weight_halfwords;
@@ -181,6 +182,7 @@ module rk_conv_runtime_core #(
         .cfg_weight_mode, .cfg_chunk_lanes, .cfg_align_c,
         .cfg_output_fp16, .cfg_output_atom_lanes,
         .cfg_input_base, .cfg_weight_base, .cfg_output_base,
+        .cfg_surface_add,
         .cfg_input_bytes, .cfg_weight_bytes, .cfg_output_bytes,
         .cfg_taps, .cfg_frame_weight_halfwords, .cfg_weight_halfwords,
         .cfg_weight_lanes, .cfg_block_stride, .cfg_total_atoms,
@@ -261,6 +263,7 @@ module rk_conv_runtime_core #(
         .clk, .rst_n,
         .cfg_lanes(cfg_kernels), .cfg_blocks(cfg_c1_blocks),
         .cfg_pixels({1'b0, cfg_block_stride}),
+        .cfg_surface_add,
         .in_valid(fp32_in_valid), .in_ready(atom_ready_fp32),
         .in_values(cacc_values[255:0]), .in_address(atom_tag_address),
         .in_last(fp16_in_last), .cancel(child_cancel),

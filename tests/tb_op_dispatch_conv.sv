@@ -52,6 +52,7 @@ module tb_op_dispatch_conv;
     // ---- dispatcher job bus ---------------------------------------------
     wire [NENG-1:0]    eng_start_valid, eng_start_ready;
     wire [NENG*32-1:0] eng_start_address, eng_start_amount;
+    wire [31:0] eng_start_tag;
     wire [NENG-1:0]    eng_busy, eng_done, eng_error;
     wire [NENG*8-1:0]  eng_error_code;
     wire [NENG*32-1:0] eng_completed_tasks;
@@ -75,6 +76,7 @@ module tb_op_dispatch_conv;
         .s_axil_rvalid(rvalid), .s_axil_rready(rready),
         .eng_start_valid(eng_start_valid), .eng_start_ready(eng_start_ready),
         .eng_start_address(eng_start_address), .eng_start_amount(eng_start_amount),
+        .eng_start_tag(eng_start_tag),
         .eng_busy(eng_busy), .eng_done(eng_done), .eng_error(eng_error),
         .eng_error_code(eng_error_code), .eng_completed_tasks(eng_completed_tasks),
         .irq(irq), .busy(disp_busy), .done(disp_done), .error(disp_error),
@@ -108,7 +110,7 @@ module tb_op_dispatch_conv;
         .desc_op(8'd0),                        // conv
         .desc_addr(eng_start_address[31:0]),   // VERBATIM (shared-window address)
         .desc_amount(eng_start_amount[31:0]),  // VERBATIM (QWORD count)
-        .desc_tag(32'd0),
+        .desc_tag(eng_start_tag),
         .desc_ready(seq_desc_ready),
         // BUG E FIX: ABSOLUTE launch-register addresses = page base + offset.
         .page_base(CONV_PAGE),
@@ -455,7 +457,7 @@ module tb_op_dispatch_conv;
     endtask
 
     string stim, name, outp;
-    integer cmd_qwords, ecase, i, c_n, a_n;
+    integer cmd_qwords, ecase, i, c_n, a_n, output_bytes;
     // The DUMP base. The conv page writes the output BO wherever the fixture's
     // command stream points it (0x3000, 0x4000 or 0x5000 in the frozen corpus),
     // so silently dumping from a fixed 0x3000 hid the second two cases entirely:
@@ -489,6 +491,13 @@ module tb_op_dispatch_conv;
         if (!$value$plusargs("OUT=%s", outp))  outp = "";
         if (!$value$plusargs("ECASE=%d", ecase)) ecase = 0;
         if (!$value$plusargs("CQWORDS=%d", cmd_qwords)) cmd_qwords = 0;
+        // The manifest-bound output BO is not necessarily the maximum window
+        // the bench can address. Dump exactly its declared span so the oracle
+        // comparator can require a complete BO without accepting a prefix.
+        if (!$value$plusargs("OUTBYTES=%d", output_bytes)) output_bytes = 8192;
+        if (output_bytes <= 0 || (output_bytes % 4) != 0)
+            $fatal(1, "invalid output BO size %0d (must be positive 32-bit words)",
+                   output_bytes);
         if (!$value$plusargs("INBASE=%h", input_base)) input_base = 32'h0000_1000;
         if (!$value$plusargs("WTBASE=%h", weight_base)) weight_base = 32'h0000_2000;
         if (!$value$plusargs("OUTBASE=%h", out_base)) out_base = 32'h0000_3000;
@@ -579,8 +588,9 @@ module tb_op_dispatch_conv;
             integer fd, k2;
             fd = $fopen({outp, "_out.hex"}, "w");
             if (fd != 0) begin
-                for (k2 = 0; k2 < 2048; k2 = k2 + 1) begin
+                for (k2 = 0; k2 < output_bytes / 4; k2 = k2 + 1) begin
                     wn_read(out_base + 32'(k2 * 4), value, ok);
+                    if (!ok) $fatal(1, "output BO read failed at byte offset %0d", k2 * 4);
                     $fdisplay(fd, "%08h", value);
                 end
                 $fclose(fd);

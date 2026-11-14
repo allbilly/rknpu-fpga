@@ -69,8 +69,19 @@ covers conv, pooling and GEMM:
 | `0x18` | `JOB_TAG` |
 | `0x1c` .. `0x24` | result tag / tasks / code |
 
+`START_AMOUNT` is the DMA's GEMM body count, not the raw command-BO extent.
+The frozen captured stream is 50 QWORDs (400 bytes), but the supported body
+amount is 45: `rk_cmac_nvdla_dma.sv` validates exactly 45 and fetches QWORDs
+0..48 (the 45 body QWORDs plus four fixed tail commands); QWORD 49 is zero
+padding and remains in the staged/read-back BO. Passing 50 as `START_AMOUNT`
+is rejected with engine code `0x07`. Stagers and host runners must therefore
+track raw BO length and submitted body amount separately.
+
 It instantiates `rk_cmac_nvdla_dma #(.OUTPUT_FP16(1'b0))` and drives the
 halfword memory port directly — no AXI round trip inside a BRAM-only image.
+The page's `completed_tasks`, `error`, and `error_code` outputs reflect the
+job-control result held through the result-valid/IRQ interval; do not sample the
+engine's one-cycle `core_done` pulse at dispatcher completion time.
 
 ## Evidence
 

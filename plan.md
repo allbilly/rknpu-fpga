@@ -1,0 +1,677 @@
+# Plan: one unified RKNPU FPGA image
+
+Reviewed 2026-11-15 against source revision `054a3a3b` and the current workspace.
+
+## Start here: handoff for Qwen 27B or a new session
+
+**Next task: Task A below (reconcile the case ledger).** Finish one task or one
+named case per session. The detailed sections after this handoff retain the
+design contracts and evidence history. They are not a list of jobs to restart.
+
+### Read and prepare
+
+1. Read `AGENTS.md`, `README.md`, `docs/INTERFACE.md` and
+   `docs/REVIEW_AND_PLAN.md`, then this handoff. The older inference/maintenance
+   work in `docs/REVIEW_AND_PLAN.md` is a separate track.
+2. Run `git status --short` and `git rev-parse HEAD`. This workspace has many
+   existing edits; `plan.md` and several runners/tests are currently untracked.
+   Preserve them. A commit ID alone does not identify these modified sources.
+3. Check that the receipt paths below exist. Most `build/` files are local and
+   will not exist in a clean checkout. A missing receipt means evidence is
+   unavailable; it does not mean the test passed.
+4. Use `export PATH=/home/a/tools/oss-cad-suite/bin:$PATH` when that installation
+   exists. Record actual tool versions. Run jobs expected to take over 30 seconds
+   with the shell tool's `background: true`; keep logs and wait for completion
+   notifications. Use a fresh output directory for each evidence run.
+
+### Current state in plain language
+
+| Result | What it proves | What is still missing |
+|---|---|---|
+| Mixed-top simulation passed: 7 jobs, 6 families | One actual unified top can run the selected jobs and repeat GEMM | Full example coverage, all required complete BO checks, FPGA execution |
+| Dispatcher corpus: 45/57 passed | 45 cases passed the configured dispatcher benches | 2 staging failures and 10 skips; this is not all 142 ledger entries or full unified-top coverage |
+| Pooling selector regression passed | Host address writes cannot change the selected pool result during a job | Unified dispatch selects only page 0; pages 1–18 need an evidenced selection contract |
+| Unified profile check passed | Nine-page source/render configuration is consistent | Synthesis, place-and-route, accepted bitstream and physical qualification |
+| Full regression remains failing | Some focused checks passed | Missing external donor files and the separately recorded Image-B receipt-hash mismatch |
+
+The latest mixed receipt is
+`build/unified-image/unified-top-mixed-pool-selector-final-20261114/report.json`.
+The latest partial corpus receipt is
+`build/unified-image/dispatcher-corpus-pool-selector-final-20261114/corpus-report.json`.
+The profile-check directory is
+`build/unified-image/check-pool-selector-final-20261115/`.
+These are saved results, not new tests run by this documentation review.
+
+### Task A — Give every case a clear next action (NEXT)
+
+**Start with:** `tools/merged/build_case_ledger.py`,
+`tests/merged/test_case_ledger.py`, and the seven manifests referenced by the
+generator. See section 1 and the baseline table below for existing counts.
+
+1. Generate a fresh inventory:
+   `python3 tools/merged/build_case_ledger.py --out build/unified-image/handoff-ledger-<unique-id>/case-ledger.json`.
+   Replace `<unique-id>` with a new timestamp or run name in every command here.
+2. Inspect the six vendor-convolution cases with no runner. For each, identify
+   its exact raw command, descriptors, input/output BOs, oracle and candidate
+   runner. Similar case names are not proof that a runner supports it.
+3. Inspect the four cross-bundle `job.json` declaration divergences. Record both
+   declared hashes, the actual file hash, and which bundle owns each record.
+   Preserve original captures; explain differences before changing metadata.
+4. Record the two INT8 staging failures and every one of the ten sweep skips by
+   case ID and reason. Map these back to the larger ledger. Also retain the
+   example scripts with no manifest mapping and missing device-oracle cases.
+5. Give each unresolved case a concrete next action: map a proven runner,
+   investigate a contract, repair a defect, or obtain missing evidence. Record
+   the file/receipt supporting that decision. Keep all cases in the inventory.
+6. Run `make case-ledger-test` after ledger changes. Save the reconciliation
+   table under a fresh `build/unified-image/` directory and link it here.
+
+**Done when:** each gap has a case ID, reason, evidence path and next action;
+ledger tests pass. This closes inventory work only. A documented unsupported
+required case still blocks final acceptance.
+
+### Task B — Resolve one missing contract at a time
+
+**B1: Pooling selection.** Read `fpga/ypcb_unified_top.sv`,
+`rtl/ppu/rk_ppu_pool_band_axi.sv`, `tests/tb_op_dispatch_pool.sv` and the original
+backend/descriptor sources. Find evidence for how a raw submission selects a
+pool case. Current unified dispatch binds page 0; the corpus bench supplies its
+own page index. Do not invent selection from TAG, command address or amount.
+Write the supported selection rule and rejection behavior before changing RTL.
+If no rule is evidenced, leave pages 1–18 blocked and record the missing source
+or capture needed. After an evidenced implementation, test two distinct pages,
+repeat jobs, invalid selection and sibling host-AW interference on the real top.
+
+**B2: INT8 convolution.** Start with the two failing case records and
+`docs/CONV_RUNTIME_ENGINE.md`. Document bias addressing, signedness, accumulation,
+overflow, requantization, output dtype, command length and BO bounds. The engine
+currently lacks the bias/requant/output path; adding an aperture alone cannot
+fix it. Implement only after those contracts have source evidence, then check
+complete BOs and malformed/bounds rejection behavior.
+
+**B3: Other cases.** Take one Task A row at a time. Distinguish missing evidence
+from an RTL defect. A task-only pass cannot qualify a grouped/split parent job.
+
+**Done per case when:** a supported contract and fresh positive/negative RTL
+results exist, or the exact evidence blocker is recorded. Blocked cases remain
+open for delivery. Hardware captures require separate specific authorization.
+
+### Task C — Audit the real unified path
+
+**Start with:** `fpga/ypcb_unified_top.sv`,
+`fpga/unified/unified_sources.json`, `rtl/rk_op_dispatch.sv`, and
+`tools/merged/vivado_merged_image.py`.
+
+1. Make one row per family: descriptor op/slot, engine instance, start/amount,
+   memory aperture, busy/done/error/code/task-count wires, and ACK/rearm path.
+2. Trace each row in RTL. Check all nine page-mask bits, address overlaps and
+   unmapped holes. Check that an engine error cannot appear as clean completion.
+   Include fixed-page-0 pooling and the GEMM raw-BO/start-amount distinction.
+3. Compare `tools/merged/run_dispatcher_corpus.py` and
+   `tools/merged/run_unified_top_mixed.py` with the synthesis source list.
+   List which tests use the actual top and which use separate engine benches.
+4. For each finding, make one bounded fix and run the relevant tests, starting
+   with `tests/merged/test_unified_dispatch_lanes.py`,
+   `test_result_tasks_count.py`, `test_unified_page_mask_width.py` and
+   `test_op_dispatch_pool.py` as applicable. Review the changed RTL before
+   marking a finding closed.
+
+**Done when:** every enabled family has a traced path and required audit findings
+are closed with source-bound checks. A render-only check is not RTL execution.
+
+### Task D — Close regression and evidence failures
+
+1. Investigate `tests/merged/test_image_b_contract.py` and its EW-int replay
+   receipt. The recorded mismatch is expected `71d716…` versus current
+   `141548…`. Establish why it changed, verify source/fixture bindings and rerun
+   the receipt producer when needed. Update a pinned hash only after validating
+   the replacement evidence; never copy the observed hash just to pass.
+2. Resolve missing external inputs: `/home/fedora/rk3588/examples/expt/pooling.py`
+   and the OpenTPU `ramtest.xdc`, `otpu.bit`, and `flash-programming-audit.json`
+   under `/home/a/openTPU`. Find authentic pinned inputs or correct a proven
+   path error. Do not fabricate artifacts or remove checks. Record unavailable
+   inputs as blockers.
+3. Run `make generated-check` after edits; edit generators rather than generated
+   outputs. Run affected focused tests, then `make test` in the background with
+   the qualified PATH. Preserve every failure and skip.
+
+**Done when:** required tests pass with valid evidence and dependencies. A
+focused pass does not convert the recorded failed full suite into a pass.
+
+### Task E — Refresh final simulation evidence
+
+Start after required case support and audit fixes are complete. Use fresh
+directories and keep sources unchanged while each run is active:
+
+```sh
+python3 tools/merged/run_dispatcher_corpus.py --all --out build/unified-image/corpus-<unique-id>
+python3 tools/merged/run_unified_top_mixed.py --out build/unified-image/mixed-<unique-id>
+python3 tools/merged/vivado_merged_image.py check --profile unified --out build/unified-image/check-<unique-id>
+```
+
+The existing mixed runner took about 4.6 hours. Launch it in the background.
+These commands reproduce existing coverage; extend actual-top coverage where
+Task C finds missing cases. The dispatcher sweep alone cannot close section 4.
+Record command lines, tools, seeds (or no seed), source/fixture hashes, exits,
+complete BO comparisons and unsupported cases. Check hashes against current
+files before reusing earlier results. Any affected source change requires fresh
+evidence for that scope.
+
+**Done when:** section 4's exit condition is met, including every required case
+on the unified path and a passing required regression. Until then, retain
+`INCOMPLETE_OR_FAILED_SWEEP` or the actual failure status.
+
+### Task F — Build, then qualify hardware
+
+Only proceed once Tasks A–E close the required simulation gates. Follow section
+5 for a fresh unified Vivado build and unchanged timing/DRC/electrical gates.
+Then follow section 6 for explicitly authorized, audited volatile loading and
+same-image execution. Simulation does not qualify FPGA hardware. Do not program
+the card, run RK3588 accelerator work, or flash as part of an offline task.
+
+### End every session with this checkpoint
+
+Update this plan with: task/case worked on; changed files; exact commands;
+receipt/log paths; pass/fail/skip counts; source revision plus dirty-file hashes
+where relevant; remaining blocker; and **one next action**. Distinguish an
+inventory task being done from the required case actually passing. If work is
+still running, record its output directory and background job reference.
+
+## Goal and acceptance
+
+Deliver **one YPCB FPGA bitstream** whose command processor accepts raw task
+descriptors and dispatches conv, pooling, GEMM, EW-FP16, ew-int and FDIV. Execute
+the examples under `~/rk3588/examples` through that image, without changing
+images between operation families.
+
+Small A/B, six-page, pooling and EW images are development scaffolds. Close
+engine defects there, qualify the complete unified RTL, build the unified
+bitstream, then qualify that exact image on the audited board after explicit
+volatile-load authorization.
+
+Raw final command words, descriptors and BOs remain the execution boundary.
+Address relocation must be declared and checked. No bypass of the backend
+encoder, runtime CPU arithmetic/layout repair, or software execution fallback.
+Unsupported fields remain explicit failures until source evidence, contracts
+and tests justify implementation. Passing the example corpus establishes its
+bounded compatibility, not full RK3588 equivalence.
+
+## Reviewed TODO baseline
+
+| Item | Current state | Required closure |
+|---|---|---|
+| Unified top and dispatcher | Already implemented; unified renderer checks **nine-bit** `PAGE_MASK` against the top | Audit all enabled engines, address decoding and synthesis retention on final sources |
+| C32 1x1 FP32 convolution | Absolute `SURFACE_ADD` placement implemented; decoder replay 15/15; unified dispatcher compares 2048 FP32 values to the pinned device BO within 0.001 and checks the untouched tail byte-exactly | Final-source all-conv and unified corpus reruns remain |
+| C16 18x18 convolution | Input-store/decoder/model bound widened to 324 pixels; decoder and unified dispatcher pass; all 4096 output halfwords bit-exact | Retain the 325-pixel rejection control in regression |
+| C32 3x3 convolution | Front parameter propagation fixed; recorded dispatcher case passes tolerance | Include in fresh final-source regression |
+| INT8 convolution | Two READY captures declare an int32 bias buffer, but the runtime engine has no bias input or uint8 requant/output path; one command is 70 QWORDs and one output base is outside the 64 KiB window | Establish register/bias/requant/address contracts before deciding supported scope; do not implement by adding only an aperture bank |
+| Other convolution coverage | Manifests identify blocked stride-2, SAME-pad, unpadded C8, grouped/multitask and split-K proposals; separate vendor cases also have unsupported weight seams or incomplete device-oracle agreement | Preserve each manifest disposition; resolve only with source evidence, explicit BO/descriptor contracts and tests |
+| Pooling dispatch selection | Unified dispatch remains explicitly fixed to generated READY page 0; no raw-descriptor page-selection field is evidenced. The band snapshots an explicit page index on the pool-slot start pulse, independent of mutable host AW routing. The unified top supplies 0; the corpus bench supplies its selected case page | Keep pages 1–18 unsupported until an actual descriptor/backend selection contract is evidenced. The current integration selector is not a new raw descriptor field; do not infer one from TAG, amount or command address |
+| Board/conv source lists | `conv-board-lint` passes after adding `rk_frame_stage`; FP32 runner passes both simulators; board runner passes after source-list correction; simple/DMA runner lists and simple lint now include the same dependency | Full regression was attempted and remains failing as recorded below; keep warnings visible and gates intact |
+| Conv DMA oracle comparison | The old `0x3000` comparison was inside the larger weight BOs; manifests place 5x5 output at `0x4000` and C16 output at `0x5000`. The bench/runner now bind the captured output base and forward the actual geometry/packing parameters to the DUT. Icarus 14.0-devel passes mode 0 and repeat mode 7 for 5x5 C4; C16 mode 0 passes with full BO exactness and traffic counts. The earlier C16 mode-7 run exceeded the 900-second host timeout; its mode-0 run took 633 seconds, so mode 7 now has a 2400-second host allowance while the RTL watchdog, raw command, expected output, per-job comparison and doubled-traffic checks remain unchanged. Fresh C16 mode 7 passes: `build/conv-dma/iverilog-20261113T201103Z-2/mode-7/report.json`, complete output BO exact. |
+| Default regression | Fresh passing mode-6 dual-endpoint receipt exists and its current-top receipt gate passes. The latest PATH-qualified `make -j24 test` ran against the corrected GEMM source and exited 2 after 3,386.092 s; unified EW/FDIV/ew-int rearm, conv first-case matrix, generated checks, and other reported component tests passed. Remaining failures are unavailable external donors: `/home/fedora/rk3588/examples/expt/pooling.py` and OpenTPU `ramtest.xdc`, `otpu.bit`, and `flash-programming-audit.json`. Full output is recorded below; this is not a green full-suite result. |
+| Case ledger | Manifest-derived generator/test preserves 142 entries (123 READY, 18 BLOCKED, one engine-refused), 116 numeric-comparable and 8 execution-only, with explicit nulls and per-bundle file-hash checks. It now records runner command templates, unified-dispatcher scope and oracle type/device-output availability per case. The audit classifies 113 source/model references, three declared device-capture oracles, eight execution-only cases and 18 blocked cases. Six READY vendor-convolution cases have no runner mapped. Latest payload scan: 1,096 observed files, 1,045 matching declarations, zero same-bundle mismatches, 51 without declarations, and four cross-bundle `job.json` declaration divergences (grouped/split bundles); these remain explicit. `make case-ledger-test` generates `build/unified-image/case-ledger.json` | Resolve the four cross-bundle job records, the six unmapped vendor-convolution runners and missing device captures separately; inventory/oracle classification is not unified-image acceptance |
+| Unified source/profile audit | Top, page manifest and renderer agree on nine pages, `PAGE_MASK=111111111`, RKOP at `0x20000`, connected EW aperture and explicit unmapped holes. Fresh selector-bound `check --profile unified` is `VERIFIED_RENDER_ONLY` at `build/unified-image/check-pool-selector-final-20261115`, with source manifest SHA `bbcf6c1458fdd3da81a5ec13a5bb8cdff804436a79ff214f64d21683ecf0b4f5` and Tcl SHA `e35f1723da1e2a7540582d06c0faa7b3394a603a4cfcefda2d150fa5cdd09663`; no Vivado/hardware | Final-source audit, synth/P&R and physical qualification remain open. The selector-bound same-instance mixed replay now passes, but tests fixed page 0 only; no raw-descriptor multi-page selection is established |
+| Corpus reporting | Final-source Verilator sweep `build/unified-image/dispatcher-corpus-pool-selector-final-20261114/corpus-report.json` finishes 45/57 manifest entries (45/47 runnable, 10 skipped); status `INCOMPLETE_OR_FAILED_SWEEP`. All runnable conv-simple FP16 cases, 15 EW-int, 4 GEMM and 19 pooling cases pass. Two READY INT8 cases explicitly fail staging because bias has no aperture mapping; ten entries remain skipped/blocked. The report records source revision `054a3a3b4043556515773ed8afe6e747c0f8522b`, Verilator 5.055 devel, Python 3.12.3, source hashes, per-case seed 42 where applicable, and no source changes during the run. This sweep does not cover all 116 ledger cases; corpus acceptance remains false |
+| Unified bitstream | Prior disp9 package exists but predates current fixes | Fresh build and timing/DRC/route evidence for final sources |
+| FPGA execution | No final-image corpus qualification | Authorized volatile load and complete corpus run on the same image |
+
+Evidence starting points: `docs/CONV_RUNTIME_ENGINE.md`,
+`tests/conv/test_conv_runtime_fp32_pack_contract.py`,
+`build/dispatcher-corpus/corpus-report.json`, and
+`build/unified-image/unified-disp9-20261113T065000Z/`.
+The refreshed example map (`build/unified-image/EXAMPLE_TO_CORPUS_COVERAGE_20261114.md`)
+counts 25 Python files: 13 have mapped manifest entries and 12 have none; this
+is inventory, not execution coverage. Its seven
+capture manifests total 142 current case entries (123 READY, 18 BLOCKED, one
+`READY_DEVICE_CAPTURED_ENGINE_REFUSED`); that is distinct from the older 114-case
+unified corpus denominator. These are inventory/status facts, not acceptance.
+The generated ledger specifically confirms six READY `conv-gemm-vendor` cases
+with `coverage_status=no-runner-mapped` and scope
+`vendor-convolution-not-in-current-sweep`: `conv_1x1_c1_oc6_h4w4`,
+`conv_grouped_3x3_c4_oc4_g2_h5w5`, `conv_legacy_3x3_c4_oc4_h9w9`,
+`conv_depthwise_3x3_c3_oc3_h11w28_task0`,
+`conv_depthwise_3x3_c3_oc3_h11w28_task1`, and
+`conv_py_3x3_c32_oc128_h14w14_fullsetup`. They remain unqualified; no runner or
+support was inferred from similarly named profiles.
+The historical 104/114 result is not current acceptance. Older statements in
+`docs/MERGED_IMAGE_PLAN.md`, `docs/MERGED_INTEGRATION_NOTES.md` and
+`tools/merged/README.md` describe earlier stages; reconcile them with current
+sources as milestones close. `docs/REVIEW_AND_PLAN.md` also contains a separate
+older inference/maintenance program; it does not replace this delivery goal.
+
+## 1. Freeze the actual coverage target
+
+- [x] Inventory example entry points and their case generators, including
+  `kernel_6_18/` and `expt/`; map each executable case to one of the six families.
+  Identify duplicate entry points and non-executable notes explicitly. Refreshed
+  map: 25 scripts, 13 with mapped manifest entries and 12 with none; see
+  `build/unified-image/EXAMPLE_TO_CORPUS_COVERAGE_20261114.md`. READY entries are
+  not marked covered absent execution evidence.
+- [x] Create a case ledger recording source hashes, seed, descriptor/command
+  hashes, BO sizes/initial contents, relocations, oracle provenance, comparison
+  policy, engine, and latest result/receipt. Generator/test:
+  `tools/merged/build_case_ledger.py`, `tests/merged/test_case_ledger.py`;
+  current artifact `build/unified-image/case-ledger.json`.
+- [ ] Reconcile every capture manifest with its runnable command. The ledger now
+  includes templates/statuses, preserves blocked cases and exposes six READY
+  vendor-convolution captures with no mapped runner; resolve those before exit.
+- [x] Classify device-captured BOs, source/model references, blocked and
+  execution-only cases separately in the ledger. Missing device outputs remain
+  explicitly listed and unresolved; model agreement is not hardware differential
+  evidence.
+
+**Exit:** every example case has a disposition and reproducible command. No
+case disappears from the denominator to make the corpus green. Any unresolved
+required case blocks the final claim that all examples run.
+
+## 2. Close known engine and verification defects
+
+### First: C32 FP32 placement
+
+- [x] Export decoded `cfg_surface_add` from `rk_conv_runtime_decode.sv`, wire it
+  through `rk_conv_runtime_core.sv`, and consume it in
+  `rk_conv_runtime_fp32_output.sv`.
+- [x] Replace fixed FP32 block advancement with the absolute device-observed
+  channel placement. For the captured case, verify byte offsets:
+
+  ```text
+  (ch / 16) * SURFACE_ADD
+    + ((ch % 16) / 4) * (atoms * 16) + pixel * 16 + (ch % 4) * 4
+  ```
+
+  Divisions above are integer divisions. With `SURFACE_ADD=2048` and 64 atoms,
+  preserve block order 0→3: later channels overwrite aliased earlier writes.
+  Final chunks are `[0,1,4,5,6,7]`, with initialized bytes 6144–8191 untouched.
+- [x] Keep the FP16 atom writer's behavior; review FP32 address widths, output
+  span checks, backpressure and write-ack ordering for the changed schedule.
+  Permanent tests exhaust every registered FP32 lane/pixel against its decoded
+  output-BO span and guard valid/ready, response and acknowledgment wiring. The
+  C32 simulator replay also exercises the writer through device-captured
+  placement. These gates remain bounded to the accepted runtime profiles.
+- [x] Update decoder TB outputs and runner `FIELDS`; add permanent layout,
+  alias-order, untouched-tail and oracle-selection regressions.
+- [x] Replay all 15 registered decoder streams and the C32 dispatcher case;
+  compare all 8192 bytes with the pinned device BO using the documented numeric
+  tolerance (0.001 for computed FP32 values), exact placement and exact untouched
+  bytes. The saved host-repacked oracle still fails the independent contract
+  test. Evidence: `build/runtime-conv-lab/decode-unit/iverilog-20261113T165649Z/report.json`
+  and `/tmp/opencode/conv-c32-surface-add-exact-tail/corpus-report.json`
+  (Verilator 5.020; exact-tail mismatch count 0).
+
+### Then: pending shape and infrastructure checks
+
+- [x] Replay the 18x18 case through RTL and dispatcher; verify successful writes
+  and all 8192 output bytes. Keep the 325-pixel rejection control.
+- [x] Fix `Makefile`'s board-lint source list and run `make conv-board-lint`.
+- [x] Generate the real passing mode-6 receipt through its dual-endpoint bench;
+  inspect source/tool bindings and completion checks. Do not fabricate a report
+  or weaken `test_conv_fp32_page_has_a_passing_mode_6_receipt`.
+- [x] Run `make generated-check`, focused runtime/merged/oracle regressions and
+  the case-ledger test; preserve failures and record unavailable tools honestly.
+- [ ] Complete the PATH-qualified `make test`; preserve failures and record
+  unavailable tools honestly. The default-PATH attempt is preserved as a tool
+  discovery failure (`iverilog` unavailable), not counted as a regression pass.
+  The latest PATH-qualified run is still blocked by absent external donor files;
+  its Icarus width-warning rejection has since been resolved and the focused
+  first-case suite passes, but that does not turn the full run green.
+
+**Exit:** known defects have fresh RTL evidence, including negative controls;
+the full default regression passes with legitimate receipts.
+
+### Current implementation evidence (2026-11-14)
+
+- C32 decoder + config export: Icarus 14.0-devel, 15/15 streams, report
+  `build/runtime-conv-lab/decode-unit/iverilog-20261113T165649Z/report.json`.
+- C32 unified dispatcher: Verilator 5.020, 2048 FP32 values checked against
+  the pinned device BO, zero failures at 0.001 and zero exact-tail byte
+  mismatches, report
+  `/tmp/opencode/conv-c32-surface-add-exact-tail/corpus-report.json`.
+- 18x18 unified dispatcher: Verilator 5.020, 4096/4096 halfwords bit-exact,
+  report `/tmp/opencode/conv-18x18-replay/corpus-report.json`.
+- Board lint: `PATH=/home/a/tools/oss-cad-suite/bin:$PATH make conv-board-lint`
+  exits 0 under Verilator 5.055 after adding the missing frame-stage source;
+  pre-existing warnings remain visible.
+- FP32 standalone + board smoke: `tools/conv/run_conv_simple_fp32.py --simulator both`
+  passes under Icarus and Verilator with complete 4096-byte BO checks; focused
+  `make conv-board-test` passes the self-test and both LED polarities.
+- Corpus denominator: `corpus_inventory_summary()` reads all seven manifests;
+  142 entries = 123 READY + 18 BLOCKED + one engine-refused capture, of which
+  116 are numeric-comparable and 8 are execution-only. The denominator regression
+  compares those fields against the manifests rather than a constant.
+- DMA testbench correction: the failing fixtures pin output bases `0x4000` and
+  `0x5000`, while `tb_conv_simple_dma.sv` compared at `0x3000`, inside the weight
+  BOs. After correcting that comparator, 5x5 still mismatched (`c45e` vs
+  `c216`): trace showed the standalone front selected pixel 3 at tap 3 while
+  the DMA front selected pixel 8. The fixture's pixel-3 data was present in the
+  DMA input store, and source inspection found the cause: the DMA bench's
+  geometry parameters were not forwarded into its DUT. The 5x5 core therefore
+  used default `KW=3` and advanced from tap 2 to input pixel 8; the C16 core also
+  silently used the default C4 packing. All geometry/packing parameters are now
+  forwarded. Icarus 14.0-devel mode-0 focused replays now pass both captures:
+  5x5 C4 at `0x4000` reads 256 input/3,200 weight halfwords and writes all 256
+  output halfwords; 3x3 C16 at `0x5000` reads 1,024 input/4,608 weight
+  halfwords and writes all 1,152 output halfwords. Both compare complete output
+  BOs, error code 0, and use the fixture-patched command SHA recorded in
+   `build/conv-dma-focused/`. The full negative/repeat matrix was running at this
+   historical checkpoint; this is not a current process-status claim. The later
+   C16 mode-7 pass is recorded in the baseline table. No RTL or oracle was changed
+   for the bench correction.
+- Case ledger: generated from all seven manifests; current unit tests confirm
+  142 entries, 18 BLOCKED, 116 numeric-comparable and 8 execution-only, including
+  the engine-refused entry. Captured command metadata distinguishes the 51
+  declared executed QWORDs from 52 fetched QWORDs (one fetch-padding QWORD).
+  Bundle-aware integrity accounting currently reports 1,096 observations, 1,045
+  declared-hash/size matches, no within-bundle mismatches, and four
+  cross-bundle `job.json` declaration divergences (two grouped tasks and two
+  split-OC tasks); these remain explicit for reconciliation, not silently
+  selected or overwritten.
+- Unified render audit: the nine-page source profile passes the renderer's
+  offline `check` with `PAGE_MASK=111111111` and RKOP included; receipt is
+  `build/unified-image/check-post-sim-progress-20261114` (`VERIFIED_RENDER_ONLY`,
+  source manifest SHA `83585a07210e516d06c4acbaf276817ecd5743118f4a3fa36dce14f20eaf4a29`,
+  no Vivado, no bitstream, no hardware). Updated stale top comments to match the
+  implemented RKOP page and nine-bit mask; this does not substitute for unified
+  top dispatch/corpus simulation.
+- Unified decode probes: the first run timed out because the probe-only RTL
+  initial block printed PASS but never ended its free-running top simulation.
+  Added `$finish` inside the `UNIFIED_TOP_PROBES` conditional only. Fresh
+  page-mask plus probe tests pass: 8 tests under Verilator 5.055, 54.869 s.
+  The unified mailbox scaffold test was not included in that rerun yet; it
+  previously skipped under the default PATH because Icarus was not found.
+- Mode 6: the real dual-endpoint runner passes under Verilator 5.055; report
+  `build/dual-endpoint/verilator-20261113T170711Z/mode-6/report.json` binds the
+  source/fixture hashes and records `hardware_accessed=false`; the current-top
+  receipt-gate unit test passes.
+- The source checkout has no `build/verif/host_guard/safe_run.sh`. The two
+  Verilator dispatch replays and decoder replay were executed directly; they
+  are not represented as guarded runs. No FPGA hardware was accessed.
+- New FP32 contract regressions cover both registered output profiles, the
+  per-channel/pixel surface span, output-BO size agreement and writer handshake
+  wiring. This is focused source/RTL replay evidence, not complete unified-top
+  qualification.
+- Dispatcher output dumping now follows the stager's declared `out` buffer
+  length. The fresh Verilator 5.055 sweep (`dispatcher-corpus-post-fix-20261114`)
+   confirms complete-BO comparisons for all 7 runnable conv-simple cases; all
+  pass, including the C32 FP32 untouched tail, C16 18x18 and C32 3x3 cases. The
+  corrected 3x3 C4 case compares all 1,152 bytes and passes 576/576 halfwords
+  exactly. Two READY INT8 cases remain explicit staging failures because the
+  bias bank is unsupported; ten BLOCKED entries remain in the denominator.
+  Report records source `054a3a3b`, Verilator 5.055, all seven manifest hashes,
+  seeds, fixture hashes, commands and complete output lengths. It is not actual
+  unified-top qualification.
+- Actual unified-top Icarus gate passes: after EW ADD, ACK and rearm, the real
+  top dispatches FDIV op 5 through slot 5 to the same EW page; eight directed
+  `1.0/8.0` lanes equal binary16 `0x3000`, and both input blocks remain unchanged.
+  It then ACKs/rearms and dispatches the captured INT16 ADD descriptor through
+  slot 3. The first output line matches all 16 asserted source-oracle bytes and
+  the initialized first input lines remain unchanged; this is a bounded masked
+  top-level smoke, not a complete BO/family replay (the dispatcher sweep remains
+  the full-BO test). Test:
+  `tests.merged.test_unified_scaffold_bench.UnifiedScaffoldBenchTests.test_fdiv_and_ewint_descriptors_rearm_on_the_real_unified_top`,
+  619.331 s, Icarus/vvp 14.0-devel (`s20260301-964-g3c970ad81-dirty`), source
+  HEAD `054a3a3b4043556515773ed8afe6e747c0f8522b`. Staged inputs are READY
+  fixtures `ew-fp16/fdiv_p1_n8` (bundle SHA
+  `13b57f69c84cf3dbde59c27d5546220e683362f21abbe3595a2b4ab241767baf`) and
+  `ew-int/int16_add_c8_w1`; no random seed is used. Neither smoke is a full
+  six-family unified replay or physical/device differential.
+- The focused Icarus first-case matrix's prior `rk_conv_array_core.sv` warning
+  was implicit pruning of CACC lanes 8..15 at the fixed eight-lane FP16 output
+  atom. The instance now declares `ATOMIC_K=8` and explicitly connects
+  `arithmetic_values[255:0]`; this preserves the prior low-lane behavior and
+  makes the truncation intentional. Fresh
+  `PATH=/home/a/tools/oss-cad-suite/bin:$PATH python3 tools/conv/test_first_case.py
+  --simulator iverilog` passes all 30 directed modes and the bus stability
+  contract under Icarus/vvp 14.0-devel (`s20260301-964-g3c970ad81-dirty`), seed
+  `0xc08c8a25`, source revision `054a3a3b4043556515773ed8afe6e747c0f8522b`;
+  its compile log is warning-free. The companion source contract suite passes
+  17 tests. A separate Verilator 5.055 devel run passes its 24 two-state modes
+  (modes 11–16 are intentionally omitted) and bus stability contract with the
+  same seed/source revision; its 88 recorded compile warnings remain visible,
+  including the documented unused upper CACC lanes. The runner overwrites its
+  top-level report when invoked once per simulator, but retains each dated run
+  directory/logs. Neither focused run replaces the full regression.
+- GEMM actual-top preflight is now bound to the capture manifest's actual schema:
+  output BO allocation lives under `sizes.output_buffer_bytes`, while the
+  source-declared written surface lives under `gemm_layout.output_bytes`. Both
+  standalone and mixed runners previously addressed the BO extent under the
+  wrong object; fixed before simulation and covered by a fixture-schema test.
+  The admitted fixture declares exact comparison, so the top-level GEMM
+  comparator now requires bit-identical FP32 bytes at zero tolerance (including
+  signed-zero representation) and retains whole-BO tail-canary checks. Positive
+  and negative controls cover surface mismatch, signed zero, unknown surface or
+  tail bytes, and tail-canary changes. The standalone GEMM host timeout is 14,400
+  seconds, above the measured 2,729-second unified-top conv mailbox replay; no
+  RTL watchdog or numerical threshold was relaxed. Thirteen GEMM/mixed contract
+  tests pass. The first standalone unified-top GEMM execution compiled, staged
+  and completed its descriptor/engine work but failed the post-completion
+  `RESULT_TASKS` check: `0x00020024` returned 0 instead of 1 after 2,204.004 s,
+  before output dumping; failing receipt is
+  `build/unified-image/unified-top-gemm-gemm_m2_n2_k1-20261113T230057Z/report.json`.
+  A proposed fix changed the GEMM page to export the job controller's latched
+  `result_tasks` instead of the one-cycle `core_done` count. The second actual-top
+  replay still failed identically (`got=0`, `expected=1`) after 2,283.029 s;
+  receipt `build/unified-image/unified-top-gemm-gemm_m2_n2_k1-20261113T234110Z/report.json`.
+  Root cause is now isolated to two independent contract mistakes. The unified
+  submission used START_AMOUNT=50, although `rk_cmac_nvdla_dma.sv` validates the
+  GEMM body as 45 and fetches QWORDs 0..48; the complete raw captured BO remains
+  50 QWORDs, with QWORD 49 zero padding. That caused DMA page error 0x07. The
+  top also tied off GEMM's error/code lanes, so RKOP saw only the page's held IRQ
+  and reported a false clean completion with zero tasks. GEMM now exposes the
+  controller's latched error/code, and the unified top forwards them to RKOP.
+  Staging metadata separately records `raw_bo_qwords=50` and
+  `start_amount_qwords=45`; all 50 QWORDs are still staged and checked.
+  Focused Icarus dispatcher tests pass: amount 45 gives task count 1 and the
+  1,024-value numeric comparison passes (1,013 bit-exact; worst delta
+  `1.907e-06`); malformed amount 50 against the same intact 50-QWORD BO produces
+  dispatcher RESULT_CODE 7, ENGINE_ERROR_CODE 7 and RESULT_TASKS 0 with no DMA
+  requests/writes. A reduced-cost actual-top run also passes amount 45 with
+  page/bus/dispatcher counts all 1 at slot 1 after 13,150 cycles. The corrected
+  amount-50 negative control also passes: page code 7, dispatcher code 7,
+  forwarded ENGINE_ERROR_CODE 7 and task count 0 in 29 cycles. Hash-bearing
+  receipt: `/tmp/opencode/unified-gemm-status-proof-20261114T010504Z/receipt.json`.
+  The repeat-GEMM Icarus replay passes two same-page descriptors with the actual
+  held page task/error outputs: two tests pass in 3.158 s. The focused GEMM test
+  module passes all 13 tests; M1 and M2 numeric cases pass under available
+  simulators. An initial M2 attempt reused a stale corpus binary built against
+  the old amount ABI and failed; the test now compiles a fresh Icarus binary and
+  passes the 1,024-value surface comparison at `1.907e-06` worst delta. The
+  full-BO mailbox replay now passes at
+  `build/unified-image/unified-top-gemm-gemm_m2_n2_k1-20261114T010048Z/report.json`:
+  Icarus/VVP 14.0-devel, source revision `054a3a3b`, dirty-source hashes in the
+  receipt, deterministic captured input, no hardware access, 50 raw command
+  QWORDs and `START_AMOUNT=45`. It checked all 64 FP32 values in the
+  256-byte device-captured output surface bit-exactly (zero delta) and verified
+  all remaining 3,840 bytes of the 4,096-byte BO retain the canary; 626 checks,
+  2,454 cycles, 3,968.948 s, exit 0. The first same-instance mixed-family run
+  compiled but ended at the bench-wide 80 ms watchdog after 3,816.565 s wall
+  time, with 293 checks. Its log shows EW, FDIV, ew-int, and conv pass markers;
+  no pool pass/error marker appeared, and the pool/GEMM output dumps were not
+  produced. Receipt:
+  `build/unified-image/unified-top-mixed-six-family-20261114T020809Z/report.json`.
+  This is a testbench aggregate-timeout failure, not evidence that the pool
+  engine completed or failed. The corrected pre-selector mixed replay passed at
+  `build/unified-image/unified-top-mixed-status-tag-20261114/report.json`:
+  Icarus/vvp 14.0-devel, source revision `054a3a3b4043556515773ed8afe6e747c0f8522b`,
+  16,215.034 s simulation time, no seed, and no hardware access. It ran seven
+  jobs across six families on one top, including same-page GEMM rearm; all pass
+  markers were present. Complete 4096-byte conv/pool/GEMM BOs were read. Conv
+  had zero failures against the captured device BO at 0.001 tolerance and an
+  exact untouched tail; pool had zero failures at its declared 0.0625 tolerance
+  with exact tail (oracle provenance unspecified, not a device capture); GEMM
+  and repeat each matched the 64-value/256-byte device surface bit-exactly and
+  preserved the remaining 3,840 canary bytes. The receipt explicitly says
+  `pool_selector_claim=none`, so it is pre-hardening evidence only.
+  The band now captures an explicit page index on the RKOP pool-slot start
+  pulse. Unified hardware binds page 0; the corpus bench binds its selected page.
+  A sibling-page host-AW probe verifies AXI response routing can move while
+  dispatch IRQ/error/code/task status remains selected. The focused selector
+  suite passes 7/7 under Icarus and Verilator, including pooling numerics and
+  malformed-amount negative control. The final-source corpus report is now
+  complete at `build/unified-image/dispatcher-corpus-pool-selector-final-20261114/corpus-report.json`:
+  45/57 manifest entries pass, but the configured sweep is explicitly incomplete
+  (45/47 runnable, 10 skipped) and acceptance is false. It ran 2026-11-14
+  12:51:47–12:54:29 UTC with Verilator 5.055 devel, Python 3.12.3, source
+  revision `054a3a3b4043556515773ed8afe6e747c0f8522b`, and no source changes
+  during execution. The report hashes the selector-bound sources, including
+  unified top `2f9cff048357cce9327dc22b55a56996ea062e5e2ebc422f3491f19863848062`,
+  pool band `7deb7be2ee2aa86c7bf04b43f292bc3a801a85ea7609bfa13f9d082390ae9e8c`,
+  and pooling bench `d134d4f03521711cb0f3a124d47f98fb16cfec6223bf144cd443470aa547f016`.
+  A fresh unified renderer check at `build/unified-image/check-pool-selector-final-20261115`
+  also passes as `VERIFIED_RENDER_ONLY`: nine pages, `PAGE_MASK=111111111`,
+  source manifest SHA `bbcf6c1458fdd3da81a5ec13a5bb8cdff804436a79ff214f64d21683ecf0b4f5`,
+  Tcl SHA `e35f1723da1e2a7540582d06c0faa7b3394a603a4cfcefda2d150fa5cdd09663`;
+  Vivado was not executed.
+  The Image-B source list also elaborates with Icarus 14.0-devel using `-i`;
+  that option leaves its board primitives (IBUF/BUFG/BSCANE2) unresolved, so this
+  is syntax/elaboration evidence only. Ten Image-B profile/RTL contracts pass;
+  the full 11-test module still has its known unrelated EW-int receipt-hash
+  mismatch (`71d716…` expected versus current `141548…`), not silently refreshed.
+  The selector-bound same-instance mixed replay has now passed at
+  `build/unified-image/unified-top-mixed-pool-selector-final-20261114/report.json`.
+  Icarus/vvp 14.0-devel, source revision `054a3a3b4043556515773ed8afe6e747c0f8522b`,
+  dirty worktree, no seed, no hardware access, 16,400.443 seconds. All seven
+  jobs across six families passed, including a second same-page GEMM submission;
+  full 4096-byte conv, pooling, GEMM and repeat-GEMM BOs were read. Conv matched
+  the device capture with zero failures at 0.001 and exact untouched tail;
+  pooling had zero failures at 0.0625 with exact tail, but its oracle provenance
+  remains unspecified; both GEMM output surfaces matched all 64 device-captured
+  FP32 values bit-exactly and preserved 3,840 canary bytes. All pass markers are
+  present, exit 0. Its explicit `pool_selector_claim=none` means it does not
+  establish a raw-descriptor selector across pool pages: unified dispatch is
+  fixed to page 0. The independent focused selector test covers sibling host-AW
+  interference. Synthesis and hardware qualification remain open.
+- A fresh PATH-qualified `make -j24 test` against the corrected worktree finished
+  with exit 2 after 3,386.092 s. The unified-top scaffold EW/FDIV/ew-int rearm
+  simulation passed; its independent conv first-case matrix, generated checks,
+  and the other reported component tests passed. Remaining failures are external
+  dependencies, not waived expectations: board-electrical evidence lacks the
+  OpenTPU `ramtest.xdc`, `otpu.bit`, and `flash-programming-audit.json` under
+  `/home/a/openTPU`; global-average raw-profile tests/runners lack
+  `/home/fedora/rk3588/examples/expt/pooling.py`. The board tests reported three
+  errors and one missing-file hash failure; five make targets involving the
+  global-average donor failed. Full output:
+  `/home/a/.local/share/opencode/shell/c66387cd29a6151bac334a5aac13a09fb1d509f2/sh_1d79e4ff7001dPsoWAeVeCFuZT.out`.
+- Fixed generated page-0 pooling passed through the actual unified top:
+  `build/unified-image/unified-top-pool-page0-20261113T221445Z/report.json`.
+  Icarus/vvp 14.0-devel completed the captured raw 28-QWORD descriptor with
+  ACK/rearm path, checked the complete 4,096-byte output BO, reported eight
+  lanes, zero numeric delta at the declared `0.0625` tolerance, zero failures,
+  and an exact untouched tail. The fixture manifest has `expected.bin` equal to
+  `device_out.bin`, but labels the oracle provenance unspecified; the runner
+  reports `oracle_is_device_capture=false`. Treat this as the pinned fixture
+  replay, not independent device-oracle differential evidence. No raw-descriptor
+  selector for pooling pages 1–18 is claimed; unified dispatch remains bound to
+  page 0. Compile log retains Icarus `sorry` diagnostics; the simulation result
+  itself passed.
+- The first fixed-page-0 actual-top pooling attempt staged and compiled correctly
+  (Icarus 14.0-devel) but its host runner killed `vvp` at exactly 1,800 seconds;
+  the log contains only `TIMEOUT after 1800 seconds`, no simulator fatal, pass
+  marker or output dump. This is an inconclusive timed-out simulation, not a
+  pooling pass or demonstrated RTL failure; receipt:
+  `build/unified-image/unified-top-pool-page0-20261113T214304Z/report.json`.
+  Its full-BO mailbox workload stages and checks two 4 KiB BOs, so the runner's
+  host allowance is now 14,400 seconds (the RTL watchdog and comparison policy
+  are unchanged); the extended run above completed successfully in 2,683.742 s.
+
+## 3. Close the remaining corpus gaps in development builds
+
+- [ ] For each blocked conv case, distinguish malformed/incomplete submission,
+  missing oracle, unsupported geometry, multi-task scheduling, and arithmetic
+  or memory-layout defects. Pin the exact required work in the case ledger.
+- [ ] Implement the two INT8 bias paths only after documenting register fields,
+  signedness, accumulation/conversion, overflow behavior and bias BO access.
+- [ ] Implement required grouped/split/linked-task behavior from original
+  descriptors where the ledger requires it; isolated task passes do not qualify
+  a multi-task parent job.
+- [ ] Resolve pooling skips and any remaining EW/GEMM/FDIV coverage gaps under
+  the same rules. Establish actual reasons rather than treating skips as passes.
+- [ ] Use focused engine simulation and small builds to repair each defect;
+  retain meaningful malformed-command, memory-fault and bounds controls.
+
+**Exit:** every required case passes its engine path with a justified oracle.
+Missing RK3588 captures requiring accelerator execution need separate specific
+authorization; the diagnostic SSH target is read-only by default.
+
+## 4. Prove the complete unified design before place-and-route
+
+- [ ] Audit `fpga/unified/` and the unified source profile: nine-bit page mask,
+  non-overlapping address map, real retained engine instances, descriptor fetch,
+  operation dispatch, all BO apertures (including bias), pooling page selection
+  and status/error paths.
+- [ ] Ensure the corpus bench exercises the same unified top/source selection
+  and command-processor path used for synthesis. Extend separate EW/FDIV runners
+  into this path if their current benches bypass it.
+- [ ] Run all six families on one compiled unified configuration, plus mixed
+  operation sequences without re-elaboration or image changes. Check repeated
+  jobs, ACK/rearm, required links, backpressure, error recovery and stale-state
+  isolation between engines.
+- [ ] Compare complete BOs, including padding, gaps, aliases and untouched bytes;
+  use declared masks only where the contract genuinely leaves bytes undefined.
+- [ ] Regenerate the complete corpus report in a fresh evidence directory. Bind
+  source/fixture hashes, tools, seeds, command lines, result codes and actual
+  comparison counts; retain historical partial reports.
+- [ ] Review changed RTL and integration again, fix findings, and rerun affected
+  checks plus final unified coverage after the last source change.
+
+**Exit:** zero unresolved required cases on the unified RTL; current regression
+passes; review findings closed. Engine-only or C++ numeric tests do not satisfy
+this gate.
+
+## 5. Build and qualify the single deliverable bitstream
+
+- [ ] Freeze final RTL/IP/constraints and render/check a fresh package with
+  `tools/merged/vivado_merged_image.py --profile unified`.
+- [ ] Run its `synth --profile unified --execute --out <fresh-package>` flow,
+  using `RK_CONFIRM_BOARD=YPCB_00338_1P1`, `RK_CONFIG_VOLTAGE=1.8`,
+  `RK_CFGBVS=GND`, `RK_LED_ACTIVE_LOW=0`, `RK_EMIT_BITSTREAM=1`, and the fresh
+  `inputs.json` value for `RK_MERGED_SOURCE_SHA`.
+- [ ] Record actual Vivado version and full invocation. The prior environment
+  had Vivado 2026.1 and no `build/verif/host_guard/safe_run.sh`; reconcile stale
+  workflow documentation and record actual execution, never invented guard
+  evidence. Run long jobs in the background, one memory-heavy job at a time.
+- [ ] Require resource fit, required-page retention, fully routed design and
+  passing setup/hold/pulse, CDC/reset, DRC and electrical gates. Fix measured
+  failures without weakening constraints or dropping required engines.
+- [ ] Verify source hashes before/after, checkpoint lineage, bitstream SHA-256,
+  USR_ACCESS and build report. Publish one source-bound release package with
+  the unified simulation report and remaining limitations.
+
+**Exit:** a fresh accepted unified bitstream. Old disp9 timing does not qualify
+modified sources; bitstream emission alone does not establish FPGA execution.
+
+## 6. Qualify all examples on that exact FPGA image
+
+- [ ] Obtain explicit volatile-load authorization and audit the actual YPCB
+  target, cable, DNA/IDCODE, board configuration, ownership and exact image hash.
+- [ ] Load SRAM only under that authorization. Verify identity and transport,
+  then run a bounded smoke for every operation family.
+- [ ] Execute the entire case ledger through the real example/backend final
+  encoder and unified descriptor submission path. Transport-only BO relocation
+  is allowed; host numerical/layout repair is not.
+- [ ] Run mixed-family and repeated workloads on the same loaded image; collect
+  complete BO readbacks and completion/error records. Compare under the same
+  policies used in simulation and investigate every discrepancy.
+- [ ] Archive physical results bound to image/source/target hashes and tools.
+  Any RTL fix returns to affected simulation, final unified coverage and a fresh
+  build before renewed physical qualification.
+
+**Final done:** all required example cases pass on the same accepted unified
+bitstream, without per-family reprogramming or CPU fallback, with reproducible
+source, simulation, build and physical receipts. No flash action is included.
+
+## Immediate execution order
+
+Use Tasks A–F in the handoff at the top of this file:
+
+1. **Next: A** — reconcile case records and give each gap a next action.
+2. **B** — establish missing contracts and repair one required case at a time.
+3. **C** — audit dispatch, memory access, completion/error and rearm on the top.
+4. **D** — resolve receipt/dependency failures and pass required regression.
+5. **E** — refresh final-source unified simulation and coverage evidence.
+6. **F** — build after simulation gates close; qualify hardware after explicit
+   authorization and target audit.
+
+The selector-bound mixed replay and review of the partial corpus are already
+done for their saved source hashes. They do not close the remaining coverage
+gaps. Start with Task A rather than repeating the long mixed replay immediately.

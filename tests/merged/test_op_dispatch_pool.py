@@ -105,7 +105,9 @@ class OpDispatchPoolTests(unittest.TestCase):
     def tearDownClass(cls):
         shutil.rmtree(cls.tmp, ignore_errors=True)
 
-    def _build_and_run(self, sim: str, build_dir: Path) -> tuple[str, Path]:
+    def _build_and_run(self, sim: str, build_dir: Path, *, amount: int | None = None,
+                       ecase: int = 0, expected_engine_code: int = 0,
+                       expected_tasks: int = 1) -> tuple[str, Path]:
         prefix = [str(ROOT / f) for f in RTL] + [str(ROOT / TB)]
         if sim == 'icarus':
             binp = build_dir / 'pool.vvp'
@@ -126,10 +128,13 @@ class OpDispatchPoolTests(unittest.TestCase):
             self.assertEqual(c.returncode, 0, c.stdout[-4000:])
             runner = [str(obj / 'sim')]
         stem = str(self.stim / CASE)
-        run = subprocess.run(runner + [f'+STIM={stem}', f'+NAME={CASE}',
-                                       f'+CQWORDS={CQWORDS}', '+ECASE=0',
-                                       f'+PAGE={PAGE}',
-                                       f'+OUT={self.out}-{sim}'],
+        args = [f'+STIM={stem}', f'+NAME={CASE}', f'+CQWORDS={CQWORDS}',
+                f'+ECASE={ecase}', f'+EXPECTED_ENGINE_CODE={expected_engine_code}',
+                f'+EXPECTED_TASKS={expected_tasks}', f'+PAGE={PAGE}',
+                f'+OUT={self.out}-{sim}']
+        if amount is not None:
+            args.append(f'+AMOUNT={amount}')
+        run = subprocess.run(runner + args,
                              cwd=ROOT, capture_output=True, text=True, timeout=3600)
         return run.stdout + run.stderr, Path(f'{self.out}-{sim}_out.hex')
 
@@ -239,16 +244,43 @@ class OpDispatchPoolTests(unittest.TestCase):
             out, dump = self._build_and_run('verilator', Path(d))
             self._assert_result(out, dump, 'Verilator')
 
+    @unittest.skipUnless(shutil.which('verilator'), 'Verilator not installed')
+    def test_selected_page_error_reaches_dispatch_result(self):
+        """A malformed amount must not become a clean completion from band IRQ."""
+        with tempfile.TemporaryDirectory(prefix='plerr-') as d:
+            out, _ = self._build_and_run(
+                'verilator', Path(d), amount=CQWORDS + 1, ecase=7,
+                expected_engine_code=1, expected_tasks=0)
+        self.assertIn(PASS_MARK, out, out[-3000:])
+        self.assertIn('RESULT_CODE = 07 (expected 07)', out)
+        self.assertIn('RESULT_TASKS = 0 expected=0', out)
+        self.assertIn('ENGINE_ERROR_CODE = 01 expected=01', out)
+        self.assertIn('writes=0', out)
+
     # ---- structural guards ------------------------------------------------
 
     def test_engine_completion_is_not_fabricated(self):
         src = (ROOT / TB).read_text()
-        self.assertIn('assign eng_done[4]  = pool_irq;', src,
-                      'slot 4 done is no longer the band real irq: a fabricated '
-                      'completion lets the dispatcher report success while the '
-                      'pooling engine never runs')
+        self.assertIn('assign eng_done[4]  = pool_dispatch_irq;', src,
+                      'slot 4 must use the selected page result, not a sibling '
+                      'page aggregate IRQ')
+        self.assertIn('assign eng_error[4] = pool_dispatch_error;', src)
         self.assertNotIn('pool_done_q', src,
                          'the fabricated pool_done_q completion signal is back')
+
+    def test_status_selector_is_independent_of_host_aw_traffic(self):
+        band = (ROOT / 'rtl/ppu/rk_ppu_pool_band_axi.sv').read_text()
+        src = (ROOT / TB).read_text()
+        self.assertIn('input  logic        dispatch_start_valid', band)
+        self.assertIn('input  logic [31:0] dispatch_page_index', band)
+        self.assertIn('if (dispatch_start_valid)', band)
+        self.assertIn('dispatch_page_q <= IDX_BITS\'(dispatch_page_index);', band)
+        self.assertNotIn('pg_irq[aw_page_q]', band)
+        self.assertNotIn('pg_result_error[aw_page_q]', band)
+        self.assertIn('.dispatch_start_valid(eng_start_valid[4])', src)
+        self.assertIn('.dispatch_page_index(32\'(page_idx))', src)
+        self.assertIn('host AW traffic moved the AXI transaction selector to a sibling', src)
+        self.assertIn('sibling host AW traffic cannot redirect RKOP completion/error/task status', src)
 
     def test_memory_ready_is_not_circular(self):
         src = (ROOT / TB).read_text()

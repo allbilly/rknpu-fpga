@@ -51,7 +51,7 @@ PPU_RAW_DMA_RTL = $(PPU_C3_PROFILE_RTL) $(PPU_C8_PROFILE_RTL) $(PPU_PAD1_PROFILE
 .PHONY: jtag-axil-bridge-test jtag-dual-test jtag-dual-four-state-test jtag-dual-image
 .PHONY: cmac-fp32-writer-test cmac-output-fp32-test cmac-gemm-fp32-test cmac-gemm-fp32-four-state-test
 .PHONY: conv-simple-fp32-test axi-mem-slave-test gemm-fp32-axi-test
-.PHONY: conv-runtime-fp32-pack-contract-test conv-runtime-input-pixel-bound-test corpus-oracle-test
+.PHONY: conv-runtime-fp32-pack-contract-test conv-runtime-input-pixel-bound-test corpus-oracle-test case-ledger-test unified-top-scaffold-test unified-top-conv-test unified-top-pool-test unified-top-gemm-test unified-top-gemm-contract-test unified-top-mixed-test unified-top-mixed-contract-test
 all: model-test
 test: ppu-fixture-set-contract-test
 test: ppu-int-k2s2-test
@@ -63,6 +63,10 @@ test: conv-simple-contract-test
 test: conv-runtime-fp32-pack-contract-test
 test: conv-runtime-input-pixel-bound-test
 test: corpus-oracle-test
+test: case-ledger-test
+test: unified-top-gemm-contract-test
+test: unified-top-mixed-contract-test
+test: unified-top-scaffold-test
 test: conv-gemm-vendor-fixture-test
 test: dual-endpoint-contract-test
 test: axil-mem-bridge-test
@@ -99,6 +103,7 @@ generated:
 generated-check:
 	$(PYTHON) tools/gen_regfile.py --check
 	$(PYTHON) tools/gen_demo.py --check
+	$(PYTHON) tools/ppu/gen_pool_corpus_tables.py --check
 	$(PYTHON) tools/conv/gen_conv_profiles.py --check
 	$(PYTHON) tools/conv/gen_conv_simple_profiles.py --check
 	$(PYTHON) tools/conv/gen_conv_demo.py --check
@@ -160,6 +165,26 @@ conv-runtime-input-pixel-bound-test:
 	$(PYTHON) tests/conv/test_conv_runtime_input_pixel_bound.py -v
 corpus-oracle-test:
 	$(PYTHON) -m unittest tests.merged.test_corpus_oracle -v
+case-ledger-test:
+	$(PYTHON) -m unittest tests.merged.test_case_ledger -v
+unified-top-gemm-contract-test:
+	$(PYTHON) -m unittest tests.merged.test_unified_top_gemm -v
+unified-top-mixed-contract-test:
+	$(PYTHON) -m unittest tests.merged.test_unified_top_mixed_contract -v
+
+# Unlike the family-level dispatcher benches, this compiles the unified source
+# profile and runs the real mailbox -> address map -> RKOP -> EW execution path.
+unified-top-scaffold-test: generated-check
+	$(PYTHON) -m unittest tests.merged.test_unified_scaffold_bench -v
+	$(PYTHON) tools/merged/build_case_ledger.py
+unified-top-conv-test: generated-check
+	$(PYTHON) tools/merged/run_unified_top_conv.py
+unified-top-pool-test: generated-check
+	$(PYTHON) tools/merged/run_unified_top_pool.py
+unified-top-gemm-test: generated-check
+	$(PYTHON) tools/merged/run_unified_top_gemm.py
+unified-top-mixed-test: generated-check
+	$(PYTHON) tools/merged/run_unified_top_mixed.py
 conv-gemm-vendor-fixture-refresh:
 	$(PYTHON) tools/conv/freeze_vendor_fixtures.py --all-admissible
 axil-mem-bridge-test: generated-check
@@ -246,6 +271,7 @@ conv-board-lint: generated-check
 	    rtl/cmac/rk_cmac_cacc_fp16_array.sv rtl/cmac/rk_nvdla_fp32_to_fp16.sv \
 	    rtl/cmac/rk_cmac_writer.sv rtl/cmac/rk_cmac_output_nvdla.sv \
 	    rtl/cmac/rk_cmac_frame_output.sv rtl/cmac/rk_cmac_rw_arbiter.sv \
+	    rtl/cmac/rk_frame_stage.sv \
 	    rtl/cmac/rk_conv_output_atom.sv rtl/cmac/rk_conv_simple_profile.sv \
 	    rtl/cmac/rk_conv_3x3_valid_c4_front.sv rtl/cmac/rk_conv_simple_core.sv \
 	    rtl/cmac/rk_conv_simple_demo_rom.sv rtl/cmac/rk_conv_simple_self_test.sv \
@@ -273,7 +299,8 @@ conv-simple-lint: generated-check
 	    rtl/cmac/rk_cmac_cacc_fp16_array.sv rtl/cmac/rk_nvdla_fp32_to_fp16.sv \
 	    rtl/cmac/rk_cmac_writer.sv rtl/cmac/rk_cmac_output_nvdla.sv \
 	    rtl/cmac/rk_cmac_frame_output.sv rtl/cmac/rk_cmac_rw_arbiter.sv \
-	    rtl/cmac/rk_conv_output_atom.sv rtl/cmac/rk_conv_simple_profile.sv \
+	    rtl/cmac/rk_conv_output_atom.sv rtl/cmac/rk_frame_stage.sv \
+	    rtl/cmac/rk_conv_simple_profile.sv \
 	    rtl/cmac/rk_conv_3x3_valid_c4_front.sv rtl/cmac/rk_conv_simple_core.sv
 synth-check: generated-check
 	$(PYTHON) tools/run_synth.py

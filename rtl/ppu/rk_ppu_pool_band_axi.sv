@@ -34,6 +34,11 @@ module rk_ppu_pool_band_axi #(
     input  logic        clk,
     input  logic        rst_n,
     input  logic        memory_ready,
+    // RKOP status selector is separate from host AXI traffic. The page index
+    // is captured when the dispatcher launches the pool slot and remains fixed
+    // for that result, even if a host later accesses a sibling page.
+    input  logic        dispatch_start_valid,
+    input  logic [31:0] dispatch_page_index,
     // AXI4-Lite slave (one page for the whole band)
     input  logic [31:0] s_axil_awaddr,
     input  logic [2:0]  s_axil_awprot,
@@ -66,7 +71,14 @@ module rk_ppu_pool_band_axi #(
     input  logic        mem_rsp_error,
     // Observation
     output logic        busy,
-    output logic        irq
+    output logic        irq,
+    // Dispatcher status is page-specific. The aggregate IRQ remains available
+    // to existing band observers, but must not complete a descriptor for one
+    // page because another page may retain an older result.
+    output logic        dispatch_irq,
+    output logic        dispatch_error,
+    output logic [7:0]  dispatch_error_code,
+    output logic [31:0] dispatch_completed_tasks
 );
     localparam int unsigned IDX_BITS = (N_PAGES <= 1) ? 1 : $clog2(N_PAGES);
 
@@ -113,6 +125,9 @@ module rk_ppu_pool_band_axi #(
     wire [N_PAGES-1:0] pg_awvalid, pg_awready, pg_wvalid, pg_wready;
     wire [N_PAGES-1:0] pg_bvalid, pg_arvalid, pg_arready, pg_rvalid;
     wire [N_PAGES-1:0] pg_busy, pg_irq;
+    wire [N_PAGES-1:0] pg_result_error;
+    wire [N_PAGES*8-1:0] pg_result_code;
+    wire [N_PAGES*32-1:0] pg_result_tasks;
     wire [N_PAGES*2-1:0] pg_bresp, pg_rresp;
     wire [N_PAGES*32-1:0] pg_rdata;
 
@@ -127,10 +142,15 @@ module rk_ppu_pool_band_axi #(
     wire [N_PAGES*16-1:0]      pg_mem_rsp_rdata_n;
     wire [N_PAGES-1:0]         pg_mem_rsp_error_n;
 
-    // Selected page for the in-flight AXI transaction. Captured when the
-    // transaction is accepted so the response can be routed back.
+    // Selected page for AXI transaction routing. These registers are host-AW
+    // state only; they must never select the result returned to RKOP.
     logic [IDX_BITS-1:0] aw_page_q, ar_page_q;
     logic pv_aw_q, pv_ar_q;
+
+    // Stable RKOP result selector, sampled from the explicit dispatch input.
+    // An out-of-range selector is invalid and fails closed as no completion.
+    logic [IDX_BITS-1:0] dispatch_page_q;
+    logic dispatch_page_valid_q;
 
     wire aw_hit = page_ok(s_axil_awaddr);
     wire ar_hit = page_ok(s_axil_araddr);
@@ -152,7 +172,18 @@ module rk_ppu_pool_band_axi #(
         if (!rst_n) begin
             aw_page_q <= '0; ar_page_q <= '0;
             pv_aw_q <= 1'b0; pv_ar_q <= 1'b0;
+            dispatch_page_q <= '0;
+            dispatch_page_valid_q <= 1'b0;
         end else begin
+            if (dispatch_start_valid) begin
+                if (dispatch_page_index < 32'(N_PAGES)) begin
+                    dispatch_page_q <= IDX_BITS'(dispatch_page_index);
+                    dispatch_page_valid_q <= 1'b1;
+                end else begin
+                    dispatch_page_q <= '0;
+                    dispatch_page_valid_q <= 1'b0;
+                end
+            end
             if (s_axil_awvalid && aw_hit && pg_awready[aw_idx]) begin
                 aw_page_q <= aw_idx; pv_aw_q <= 1'b1;
             end
@@ -172,6 +203,16 @@ module rk_ppu_pool_band_axi #(
 
     assign busy = |pg_busy;
     assign irq  = |pg_irq;
+    // Result selection is independent of mutable AXI transaction routing.
+    // Invalid selectors hold the dispatcher slot incomplete rather than
+    // borrowing a sibling page's stale status.
+    assign dispatch_irq = dispatch_page_valid_q ? pg_irq[dispatch_page_q] : 1'b0;
+    assign dispatch_error = dispatch_page_valid_q ?
+                            pg_result_error[dispatch_page_q] : 1'b0;
+    assign dispatch_error_code = dispatch_page_valid_q ?
+                                 pg_result_code[dispatch_page_q*8 +: 8] : 8'd0;
+    assign dispatch_completed_tasks = dispatch_page_valid_q ?
+                                      pg_result_tasks[dispatch_page_q*32 +: 32] : 32'd0;
 
     // ---- 19 -> 1 memory arbitration -------------------------------------
     logic [IDX_BITS-1:0] mem_page_q;
@@ -284,7 +325,10 @@ module rk_ppu_pool_band_axi #(
             .mem_rsp_ready(pg_mem_rsp_ready[p]),
             .mem_rsp_rdata(pg_mem_rsp_rdata_n[p*16 +: 16]),
             .mem_rsp_error(pg_mem_rsp_error_n[p]),
-            .busy(pg_busy[p]), .irq(pg_irq[p])
+            .busy(pg_busy[p]), .irq(pg_irq[p]),
+            .page_result_error(pg_result_error[p]),
+            .page_result_code(pg_result_code[p*8 +: 8]),
+            .page_result_tasks(pg_result_tasks[p*32 +: 32])
         );
     end
 endmodule

@@ -29,18 +29,24 @@ module tb_conv_simple_dma #(
     parameter integer ALIGN_C = 8,
     parameter integer PACK_C2 = 4,
     parameter integer CHUNK_LANES = 16,
+    // The captured profiles place output at 0x3000, 0x4000 or 0x5000.
+    // Keep this address bound to the manifest instead of assuming the first
+    // profile's output location (which may overlap a larger weight BO).
+    parameter logic [31:0] OUTPUT_BASE = 32'h00003000,
     parameter integer MODE = 0
 );
     localparam int unsigned OUTPUT_H = INPUT_H - KH + 1;
     localparam int unsigned OUTPUT_W = INPUT_W - KW + 1;
     localparam int unsigned OUTPUT_PIXELS = OUTPUT_H * OUTPUT_W;
+    localparam int unsigned INPUT_PIXELS = INPUT_H * INPUT_W;
+    localparam int unsigned LANES_PER_PLANE =
+        (INPUT_CHANNELS < PACK_C2) ? INPUT_CHANNELS : PACK_C2;
     localparam int unsigned OUTPUT_HALFWORDS = OUTPUT_BYTES / 2;
     // The capture places its command block at address 0.
     localparam logic [31:0] BASE = 32'h00000000;
     localparam logic [31:0] COMMAND_BASE = BASE + 32'h0000;
     localparam logic [31:0] INPUT_BASE = BASE + 32'h1000;
     localparam logic [31:0] WEIGHT_BASE = BASE + 32'h2000;
-    localparam logic [31:0] OUTPUT_BASE = BASE + 32'h3000;
     // Largest captured placement is 0x5000 + 2304 (C16), so 32 KiB.
     localparam int unsigned MEM_BYTES = 32768;
 
@@ -72,7 +78,33 @@ module tb_conv_simple_dma #(
     integer delay_q, cycles_q, transactions_q, responses_q;
     integer command_reads_q, input_reads_q, weight_reads_q, output_writes_q;
     integer mode, i, fd, bytes_read, timeout_count, expect_error_code;
+    integer diag_input_reads = 0, diag_weight_reads = 0, diag_writes = 0;
+    integer diag_arithmetic = 0;
+    integer diag_frames = 0;
     string fixture;
+    logic diag_dma = 1'b0;
+    wire [63:0] expected_command_word = {
+        command_memory[{dut.send_index_q, 2'd3}],
+        command_memory[{dut.send_index_q, 2'd2}],
+        command_memory[{dut.send_index_q, 2'd1}],
+        command_memory[{dut.send_index_q, 2'd0}]
+    };
+
+    function automatic logic [31:0] calc_frame_hash(
+        input logic [8191:0] weight,
+        input logic [511:0] data
+    );
+        integer index;
+        begin
+            calc_frame_hash = 32'h811c9dc5;
+            for (index = 0; index < 512; index = index + 1)
+                calc_frame_hash = (calc_frame_hash ^ {16'd0, weight[index*16 +: 16]}) *
+                                  32'h01000193;
+            for (index = 0; index < 32; index = index + 1)
+                calc_frame_hash = (calc_frame_hash ^ {16'd0, data[index*16 +: 16]}) *
+                                  32'h01000193;
+        end
+    endfunction
 
     always #5 clk = ~clk;
 
@@ -90,12 +122,84 @@ module tb_conv_simple_dma #(
         end
     end
     initial if ($value$plusargs("TRACE=%d", trace_cycles)) trace_on = 1'b1;
+    initial diag_dma = $test$plusargs("DIAG_DMA");
+
+    // Small, opt-in payload trace for comparing the serialized adapter with
+    // the standalone core's direct memory model. It deliberately prints only
+    // the first few operand reads and output writes.
+    always @(posedge clk) begin
+        if (rst_n && (MODE == 0 || MODE == 7) && dut.core_cmd_valid &&
+            dut.command_word_q !== expected_command_word)
+            $fatal(1, "command fetch mismatch word=%0d got=%016x expected=%016x",
+                   dut.send_index_q, dut.command_word_q, expected_command_word);
+        if (diag_dma && rst_n && dut.core.arithmetic_valid &&
+            dut.core.atom_ready && diag_arithmetic < 4) begin
+            $display("DIAG_DMA_ARITH addr=%08x fp32_0=%08x fp32_1=%08x",
+                     dut.core.arithmetic_tag[32:1],
+                     dut.core.arithmetic_values[31:0],
+                     dut.core.arithmetic_values[63:32]);
+            diag_arithmetic = diag_arithmetic + 1;
+        end
+        if (diag_dma && rst_n && dut.core.frame_valid && dut.core.frame_ready &&
+            diag_frames < KH * KW) begin
+            $display("DIAG_DMA_FRAME index=%0d atom=%0d tap=%0d pixel=%0d addr=%08x first=%b last=%b lastout=%b hash=%08x",
+                     diag_frames, dut.core.front.output_atom,
+                     dut.core.front.tap_index, dut.core.front.frame_pixel_q,
+                     dut.core.frame_output_address,
+                     dut.core.frame_first, dut.core.frame_last,
+                     dut.core.frame_last_output,
+                     calc_frame_hash(dut.core.frame_weight, dut.core.frame_data));
+            if (diag_frames == 3 && INPUT_CHANNELS == 4 && KERNELS == 8)
+                $display("DIAG_DMA_FRAME3 pixel=%0d tap=%0d raddr=%0d rdata=%04x store3=%04x,%04x,%04x,%04x store8=%04x,%04x,%04x,%04x data=%016h w0=%016h w1=%016h w2=%016h w3=%016h w4=%016h w5=%016h w6=%016h w7=%016h",
+                         dut.core.front.frame_pixel_q, dut.core.front.tap_index,
+                         dut.core.front.input_raddr, dut.core.front.input_rdata_q,
+                         dut.core.front.input_store[96], dut.core.front.input_store[97],
+                         dut.core.front.input_store[98], dut.core.front.input_store[99],
+                         dut.core.front.input_store[256], dut.core.front.input_store[257],
+                         dut.core.front.input_store[258], dut.core.front.input_store[259],
+                         dut.core.frame_data[63:0], dut.core.frame_weight[63:0],
+                         dut.core.frame_weight[575:512],
+                         dut.core.frame_weight[1087:1024],
+                         dut.core.frame_weight[1599:1536],
+                         dut.core.frame_weight[2111:2048],
+                         dut.core.frame_weight[2623:2560],
+                         dut.core.frame_weight[3135:3072],
+                         dut.core.frame_weight[3647:3584]);
+            diag_frames = diag_frames + 1;
+        end
+        if (diag_dma && rst_n && mem_req_valid && mem_req_ready) begin
+            if (!mem_req_write && diag_input_reads < 12 &&
+                mem_req_addr >= INPUT_BASE &&
+                mem_req_addr < INPUT_BASE + 32'(INPUT_HALFWORDS) * 32'd2) begin
+                $display("DIAG_DMA_INPUT_READ addr=%08x data=%04x", mem_req_addr,
+                         {memory[mem_req_addr + 1 - BASE], memory[mem_req_addr - BASE]});
+                diag_input_reads = diag_input_reads + 1;
+            end
+            if (!mem_req_write && diag_weight_reads < 12 &&
+                mem_req_addr >= WEIGHT_BASE &&
+                mem_req_addr < WEIGHT_BASE + 32'(WEIGHT_HALFWORDS) * 32'd2) begin
+                $display("DIAG_DMA_WEIGHT_READ addr=%08x data=%04x", mem_req_addr,
+                         {memory[mem_req_addr + 1 - BASE], memory[mem_req_addr - BASE]});
+                diag_weight_reads = diag_weight_reads + 1;
+            end
+            if (mem_req_write && diag_writes < 16) begin
+                $display("DIAG_DMA_WRITE addr=%08x data=%04x", mem_req_addr,
+                         mem_req_wdata);
+                diag_writes = diag_writes + 1;
+            end
+        end
+    end
 
     assign mem_req_ready = rst_n && !pending_q && !mem_rsp_valid &&
                            ((MODE == 6) ? 1'b0 : (cycles_q % 3 != 1));
 
     rk_conv_simple_dma #(
-        .PROFILE(PROFILE), .BASE(BASE), .BYTES(33'd32768),
+        .PROFILE(PROFILE),
+        .INPUT_H(INPUT_H), .INPUT_W(INPUT_W), .KH(KH), .KW(KW),
+        .INPUT_CHANNELS(INPUT_CHANNELS), .KERNELS(KERNELS),
+        .C1_BLOCKS(C1_BLOCKS), .ALIGN_C(ALIGN_C), .PACK_C2(PACK_C2),
+        .CHUNK_LANES(CHUNK_LANES),
+        .BASE(BASE), .BYTES(33'd32768),
         .TIMEOUT_CYCLES(TIMEOUT_CYCLES)
     ) dut (
         .clk, .rst_n, .start_valid, .start_ready, .start_address, .start_amount,
@@ -144,16 +248,41 @@ module tb_conv_simple_dma #(
                     command_reads_q <= command_reads_q + 1;
                 else if (!mem_req_write &&
                          mem_req_addr >= INPUT_BASE &&
-                         mem_req_addr < INPUT_BASE + 32'(INPUT_HALFWORDS) * 32'd2)
+                         mem_req_addr < INPUT_BASE + 32'(INPUT_HALFWORDS) * 32'd2) begin
+                    if ((MODE == 0 || MODE == 7) &&
+                        mem_req_addr !== INPUT_BASE +
+                            32'((input_reads_q % INPUT_HALFWORDS) % INPUT_CHANNELS /
+                                LANES_PER_PLANE) *
+                                (32'(INPUT_PIXELS * LANES_PER_PLANE) * 32'd2) +
+                            32'((input_reads_q % INPUT_HALFWORDS) / INPUT_CHANNELS) *
+                                (32'(LANES_PER_PLANE) * 32'd2) +
+                            32'((input_reads_q % INPUT_HALFWORDS) % INPUT_CHANNELS %
+                                LANES_PER_PLANE) * 32'd2)
+                        $fatal(1, "input read order #%0d address=%08x",
+                               input_reads_q, mem_req_addr);
                     input_reads_q <= input_reads_q + 1;
+                end
                 else if (!mem_req_write &&
                          mem_req_addr >= WEIGHT_BASE &&
-                         mem_req_addr < WEIGHT_BASE + 32'(WEIGHT_HALFWORDS) * 32'd2)
+                         mem_req_addr < WEIGHT_BASE + 32'(WEIGHT_HALFWORDS) * 32'd2) begin
+                    if ((MODE == 0 || MODE == 7) &&
+                        mem_req_addr !== WEIGHT_BASE +
+                            32'(weight_reads_q % WEIGHT_HALFWORDS) * 32'd2)
+                        $fatal(1, "weight read order #%0d address=%08x",
+                               weight_reads_q, mem_req_addr);
                     weight_reads_q <= weight_reads_q + 1;
+                end
                 else if (mem_req_write &&
                          mem_req_addr >= OUTPUT_BASE &&
-                         mem_req_addr < OUTPUT_BASE + 32'(OUTPUT_BYTES))
+                         mem_req_addr < OUTPUT_BASE + 32'(OUTPUT_BYTES)) begin
+                    if ((MODE == 0 || MODE == 7) &&
+                        mem_req_addr !== OUTPUT_BASE +
+                            32'((output_writes_q % OUTPUT_HALFWORDS) / 8) * 32'd16 +
+                            32'((output_writes_q % OUTPUT_HALFWORDS) % 8) * 32'd2)
+                        $fatal(1, "output write order #%0d address=%08x",
+                               output_writes_q, mem_req_addr);
                     output_writes_q <= output_writes_q + 1;
+                end
                 if (mem_req_write && mem_req_addr + 1 - BASE < MEM_BYTES) begin
                     memory[mem_req_addr - BASE] <= mem_req_wdata[7:0];
                     memory[mem_req_addr + 1 - BASE] <= mem_req_wdata[15:8];
@@ -293,6 +422,13 @@ module tb_conv_simple_dma #(
                     if (error !== 1'b0)
                         $fatal(1, "second job faulted code=%0d", error_code);
                     compare_bo();
+                    if (command_reads_q != 2 * WORDS * 4 ||
+                        input_reads_q != 2 * INPUT_HALFWORDS ||
+                        weight_reads_q != 2 * WEIGHT_HALFWORDS ||
+                        output_writes_q != 2 * OUTPUT_HALFWORDS)
+                        $fatal(1, "repeat traffic commands=%0d in=%0d w=%0d out=%0d",
+                               command_reads_q, input_reads_q, weight_reads_q,
+                               output_writes_q);
                 end
             end
             1: begin

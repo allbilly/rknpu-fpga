@@ -67,7 +67,7 @@ module rk_cmac_array_axi #(
 
     // The controller samples this count only on done/error. One terminal task.
     assign core_completed_tasks = core_done && !core_error ? 32'd1 : 32'd0;
-    rk_cmac_job_control control(.*);
+    rk_cmac_job_control control(.*, .result_tasks(), .result_error(), .result_code());
     rk_cmac_array_dma #(.ATOMIC_C(ATOMIC_C),.ATOMIC_K(ATOMIC_K),.TIMEOUT_CYCLES(TIMEOUT_CYCLES)) engine (
         .clk(clk), .rst_n(rst_n), .start_valid(core_start_valid), .start_ready(core_start_ready),
         .start_address(core_start_address), .start_amount(core_start_amount), .busy(core_busy),

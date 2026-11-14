@@ -46,7 +46,8 @@ RTL = [
     'rtl/cmac/rk_cmac_cacc_fp16_array.sv', 'rtl/cmac/rk_nvdla_fp32_to_fp16.sv',
     'rtl/cmac/rk_cmac_writer.sv', 'rtl/cmac/rk_cmac_output_nvdla.sv',
     'rtl/cmac/rk_cmac_frame_output.sv', 'rtl/cmac/rk_cmac_rw_arbiter.sv',
-    'rtl/cmac/rk_conv_output_atom.sv', 'rtl/cmac/rk_conv_simple_profile.sv',
+    'rtl/cmac/rk_conv_output_atom.sv', 'rtl/cmac/rk_frame_stage.sv',
+    'rtl/cmac/rk_conv_simple_profile.sv',
     'rtl/cmac/rk_conv_3x3_valid_c4_front.sv', 'rtl/cmac/rk_conv_simple_core.sv',
 ]
 FIXTURE_FILES = ('input.bin', 'weight.bin', 'expected.bin', 'regcmd.bin',
@@ -131,7 +132,8 @@ def write_hex(fixture: Path, patched: bytes, directory: Path, spec: dict) -> Non
         ''.join(f'{word:016x}\n' for word in qwords))
 
 
-def run_profile(simulator: str, profile: int, outdir: Path, keep_build: bool) -> dict:
+def run_profile(simulator: str, profile: int, outdir: Path, keep_build: bool,
+                diag: bool = False) -> dict:
     spec = dict(PROFILES[profile])
     fixture, manifest, patched = load(profile)
     spec['input_base'] = manifest['command_stream']['addresses']['input']
@@ -221,7 +223,8 @@ def run_profile(simulator: str, profile: int, outdir: Path, keep_build: bool) ->
 
     try:
         for mode, expect in MODES.items():
-            result = subprocess.run(prefix + [f'+FIXTURE={hexdir}', f'+MODE={mode}'],
+            extra = ['+DIAG_SIMPLE=1'] if mode == 0 and diag else []
+            result = subprocess.run(prefix + [f'+FIXTURE={hexdir}', f'+MODE={mode}', *extra],
                                     cwd=ROOT, text=True, capture_output=True,
                                     check=False, timeout=900)
             output = result.stdout + result.stderr
@@ -260,6 +263,8 @@ def main() -> int:
     parser.add_argument('--simulator', choices=('iverilog', 'verilator', 'both'),
                         default='both')
     parser.add_argument('--keep-build', action='store_true')
+    parser.add_argument('--diag', action='store_true',
+                        help='dump a bounded arithmetic trace for mode 0')
     args = parser.parse_args()
     profiles = args.profile or list(PROFILES)
     simulators = ('iverilog', 'verilator') if args.simulator == 'both' else (args.simulator,)
@@ -270,7 +275,8 @@ def main() -> int:
             outdir = ROOT / 'build/convolution-simple' / f'{simulator}-{stamp}-p{profile}'
             try:
                 outdir.mkdir(parents=True, exist_ok=False)
-                report = run_profile(simulator, profile, outdir, args.keep_build)
+                report = run_profile(simulator, profile, outdir, args.keep_build,
+                                     args.diag)
             except Exception as exc:
                 print(f'FAIL conv-simple profile {profile} {simulator}: {exc}',
                       file=sys.stderr)

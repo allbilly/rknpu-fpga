@@ -76,7 +76,7 @@ class RepeatDispatchTests(unittest.TestCase):
                 self.assertEqual(c.returncode, 0, c.stdout[-4000:])
                 cmd = [str(obj / 'sim')]
             r = subprocess.run(cmd + [f'+STIM={self.stim / CASE}', f'+NAME={CASE}',
-                                      '+CQWORDS=45'],
+                                      '+CQWORDS=50', '+AMOUNT=45'],
                                cwd=ROOT, capture_output=True, text=True, timeout=3600)
             return r.stdout + r.stderr
 
@@ -151,7 +151,15 @@ class RepeatDispatchTests(unittest.TestCase):
             self.assertIn(cite, src,
                           f'the tolerated-refusal rule must cite {cite}: an '
                           'exception to fail-closed is only admissible with the '
-                          "target's own contract as evidence")
+                           "target's own contract as evidence")
+
+    def test_repeat_bench_uses_the_real_held_gemm_result(self):
+        src = (ROOT / TB).read_text()
+        self.assertIn('.completed_tasks(gemm_completed_tasks)', src)
+        self.assertIn('.error(gemm_error), .error_code(gemm_error_code)', src)
+        self.assertIn('assign eng_completed_tasks[1*32 +: 32] = gemm_completed_tasks;', src)
+        self.assertIn('assign eng_error[1] = gemm_error;', src)
+        self.assertNotIn("assign eng_completed_tasks[1*32 +: 32] = 32'd1;", src)
 
 
 if __name__ == '__main__':

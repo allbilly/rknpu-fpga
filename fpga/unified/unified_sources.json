@@ -2,7 +2,7 @@
   "build_gate": {
     "gated_on": [
       "unified top lints and elaborates clean (done)",
-      "renderer/profile 8-bit PAGE_MASK support (done in tools/merged/vivado_merged_image.py)",
+      "renderer/profile 9-bit PAGE_MASK support including RKOP (done in tools/merged/vivado_merged_image.py)",
       "pooling band absolute-vs-relative address defect fixed by the pooling owner",
       "EW memory-path adapter + busy export RTL (needed for EW-FP16/FDIV execution)",
       "Lead-scheduled ~2h full synthesis implementation window"
@@ -20,7 +20,7 @@
     "band_relocation": "0x0001_0000 -> 0x0004_0000 to resolve the A/B collision",
     "page_mask": "9 bits, all allocated (bit 8 = the RKOP op-dispatch command page), reserved_from=9 means no reserved bits"
   },
-  "description": "UNIFIED image (project final goal): runtime-decode conv + CMAC GEMM + 19 x 4 KiB pooling band + EW FP16/FDIV page & aperture + ew-int page & aperture, plus the RKOP op-dispatch command page at 0x0002_0000, behind the USER2 mailbox on one AXI4-Lite slave. BUILT, PLACED, ROUTED and EMITTED gate-clean (bitstream f27de242... at unified-disp8, WNS +1.377 ns, 0 routing errors, 0 DRC errors) and superseded by the next render, which carries the FINDING-6 task-count fix and the widened INT8 command buffer. RTL-simulation evidence only: NOT programmed, no job has executed on silicon. Corpus coverage is 96/114 numerically comparable cases; see build/unified-image/DELIVERABLE_STATE_20261113.md.",
+  "description": "UNIFIED image (project final goal): runtime-decode conv + CMAC GEMM + 19 x 4 KiB pooling band + EW FP16/FDIV page & aperture + ew-int page & aperture, plus RKOP descriptor dispatch at 0x0002_0000, behind USER2 on one AXI4-Lite slave. Historical unified-disp8/disp9 build receipts predate the current source fixes and are not current-source qualification. The current nine-page renderer check is render-only; complete unified operation-family simulation, fresh synthesis/P&R/bitstream and physical execution remain outstanding. No hardware access is performed by this profile.",
   "jtag_chain": 2,
   "memory_base": "00000000",
   "memory_bytes": 65536,

@@ -64,6 +64,7 @@ module rk_conv_runtime_decode (
     output logic [31:0] cfg_input_base,
     output logic [31:0] cfg_weight_base,
     output logic [31:0] cfg_output_base,
+    output logic [31:0] cfg_surface_add,
     output logic [31:0] cfg_input_bytes,
     output logic [31:0] cfg_weight_bytes,
     output logic [31:0] cfg_output_bytes,
@@ -684,6 +685,7 @@ module rk_conv_runtime_decode (
             cfg_weight_mode <= '0; cfg_chunk_lanes <= '0; cfg_align_c <= '0;
             cfg_output_fp16 <= 1'b0; cfg_output_atom_lanes <= '0;
             cfg_input_base <= '0; cfg_weight_base <= '0; cfg_output_base <= '0;
+            cfg_surface_add <= '0;
             cfg_input_bytes <= '0; cfg_weight_bytes <= '0;
             cfg_output_bytes <= '0; cfg_taps <= '0;
             cfg_frame_weight_halfwords <= '0; cfg_weight_halfwords <= '0;
@@ -745,6 +747,7 @@ module rk_conv_runtime_decode (
                         cfg_input_base <= w_in_base;
                         cfg_weight_base <= w_w_base;
                         cfg_output_base <= w_out_base;
+                        cfg_surface_add <= w_surface_add;
                         cfg_input_bytes <= d_input_bytes;
                         cfg_weight_bytes <= d_weight_bytes;
                         cfg_output_bytes <= d_out_bytes;

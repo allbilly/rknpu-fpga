@@ -25,6 +25,12 @@ module rk_cmac_job_control (
     output logic s_axil_rvalid,
     input logic s_axil_rready,
     output logic irq,
+    // Latched result count. Unlike core_completed_tasks, this remains valid
+    // for the full result-valid/IRQ interval so an external dispatcher can
+    // sample it when it observes completion.
+    output logic [31:0] result_tasks,
+    output logic result_error,
+    output logic [7:0] result_code,
     output logic core_start_valid,
     input logic core_start_ready,
     output logic [31:0] core_start_address, core_start_amount,
@@ -38,9 +44,8 @@ module rk_cmac_job_control (
     logic [3:0] write_strobe;
     logic [31:0] command_address, command_amount, job_tag;
     logic [2:0] fields_valid;
-    logic launch_pending, active, result_valid, result_error;
-    logic [31:0] result_tag, result_tasks;
-    logic [7:0] result_code;
+    logic launch_pending, active, result_valid;
+    logic [31:0] result_tag;
     logic writable, can_submit;
     logic [31:0] status_word;
 

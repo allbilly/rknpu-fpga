@@ -68,6 +68,7 @@ module tb_op_dispatch_gemm;
     // ---- dispatcher job bus ---------------------------------------------
     wire [NENG-1:0]    eng_start_valid, eng_start_ready;
     wire [NENG*32-1:0] eng_start_address, eng_start_amount;
+    wire [31:0] eng_start_tag;
     wire [NENG-1:0]    eng_busy, eng_done, eng_error;
     wire [NENG*8-1:0]  eng_error_code;
     wire [NENG*32-1:0] eng_completed_tasks;
@@ -91,6 +92,7 @@ module tb_op_dispatch_gemm;
         .s_axil_rvalid(rvalid), .s_axil_rready(rready),
         .eng_start_valid(eng_start_valid), .eng_start_ready(eng_start_ready),
         .eng_start_address(eng_start_address), .eng_start_amount(eng_start_amount),
+        .eng_start_tag(eng_start_tag),
         .eng_busy(eng_busy), .eng_done(eng_done), .eng_error(eng_error),
         .eng_error_code(eng_error_code), .eng_completed_tasks(eng_completed_tasks),
         .irq(irq), .busy(disp_busy), .done(disp_done), .error(disp_error),
@@ -124,7 +126,7 @@ module tb_op_dispatch_gemm;
         .desc_op(8'd2),                        // OP_GEMM
         .desc_addr(eng_start_address[31:0]),   // VERBATIM
         .desc_amount(eng_start_amount[31:0]),  // VERBATIM
-        .desc_tag(32'd0),
+        .desc_tag(eng_start_tag),
         .desc_ready(seq_desc_ready),
         // BUG E FIX: absolute launch-register addresses = page base + offset.
         // The band normalises the child itself, so no [11:0] slice is needed here.
@@ -159,7 +161,9 @@ module tb_op_dispatch_gemm;
     wire [15:0] gemm_mem_req_wdata;
     wire gemm_mem_rsp_valid, gemm_mem_rsp_ready, gemm_mem_rsp_error;
     wire [15:0] gemm_mem_rsp_rdata;
-    wire gemm_busy, gemm_irq;
+    wire gemm_busy, gemm_irq, gemm_error;
+    wire [7:0] gemm_error_code;
+    wire [31:0] gemm_completed_tasks;
 
     // ---- arbitration over the shared window (the proven top's pattern) ----
     // Declared here because the arbiter consumes them and the bridge instance
@@ -277,7 +281,7 @@ module tb_op_dispatch_gemm;
     end
 
 
-    // ---- the pooling band -------------------------------------------------
+    // ---- the GEMM page ----------------------------------------------------
     rk_cmac_gemm_axi page (
         .clk(clk), .rst_n(rst_n),
         // memory_ready must NOT depend on this page's own busy (circular: the
@@ -304,22 +308,19 @@ module tb_op_dispatch_gemm;
         .mem_req_wdata(gemm_mem_req_wdata),
         .mem_rsp_valid(gemm_mem_rsp_valid), .mem_rsp_ready(gemm_mem_rsp_ready),
         .mem_rsp_rdata(gemm_mem_rsp_rdata), .mem_rsp_error(gemm_mem_rsp_error),
-        .busy(gemm_busy), .irq(gemm_irq)
+        .busy(gemm_busy), .irq(gemm_irq),
+        .completed_tasks(gemm_completed_tasks),
+        .error(gemm_error), .error_code(gemm_error_code)
     );
 
-    // ---- dispatcher job bus: slot 4 IS the real pooling band --------------
-    // The band's REAL completion is `irq` (= |pg_irq), which a page raises when
-    // it publishes a result; `busy` is the real run indicator. The earlier form
-    // fabricated done from a start pulse plus !busy, which let the dispatcher
-    // report success with the engine never having run.
-    // GEMM is SLOT 1 (slot_for_op: OP_GEMM -> 1). Binding it to slot 4 left slot 1
-    // as a dead stub, so the dispatcher never saw completion even though the engine
-    // ran and wrote 64 beats. Use the page's REAL busy and irq.
+    // ---- dispatcher job bus: GEMM is slot 1 -------------------------------
+    // Bind completion, error/code and the held task count to the actual page
+    // outputs; no synthesized status or success constants are used.
     assign eng_busy[1]  = gemm_busy;
     assign eng_done[1]  = gemm_irq;
-    assign eng_error[1] = 1'b0;
-    assign eng_error_code[1*8 +: 8] = 8'h00;
-    assign eng_completed_tasks[1*32 +: 32] = 32'd1;
+    assign eng_error[1] = gemm_error;
+    assign eng_error_code[1*8 +: 8] = gemm_error_code;
+    assign eng_completed_tasks[1*32 +: 32] = gemm_completed_tasks;
     for (genvar e = 0; e < NENG; e = e + 1) begin : g_stub
         if (e != 1) begin : g_not1
             assign eng_busy[e] = 1'b0;
@@ -480,7 +481,7 @@ module tb_op_dispatch_gemm;
     endtask
 
     string stim, name, outp;
-    integer cmd_qwords, ecase, i, c_n, in_n, wt_n;
+    integer cmd_qwords, start_amount, ecase, i, c_n, in_n, wt_n;
     logic [31:0] c_img [0:8191];
     logic [31:0] in_img [0:8191], wt_img [0:8191];
     bit ok;
@@ -508,6 +509,7 @@ module tb_op_dispatch_gemm;
         if (!$value$plusargs("OUT=%s", outp))  outp = "";
         if (!$value$plusargs("ECASE=%d", ecase)) ecase = 0;
         if (!$value$plusargs("CQWORDS=%d", cmd_qwords)) cmd_qwords = 0;
+        if (!$value$plusargs("AMOUNT=%d", start_amount)) start_amount = 45;
         for (i = 0; i < 8192; i = i + 1) begin
             c_img[i] = 0; in_img[i] = 0; wt_img[i] = 0;
         end
@@ -523,8 +525,11 @@ module tb_op_dispatch_gemm;
         load_hex({stim, "_weight_words.hex"}, wt_img, wt_n);
         load_hex({stim, "_cmd_words.hex"}, c_img, c_n);
         if (cmd_qwords == 0) cmd_qwords = c_n / 2;
-        $display("INFO %s: input=%0d weight=%0d cmd_words=%0d cmd_qwords=%0d",
-                 name, in_n, wt_n, c_n, cmd_qwords);
+        if (c_n != cmd_qwords * 2)
+            $fatal(1, "raw command BO length mismatch: words=%0d qwords=%0d",
+                   c_n, cmd_qwords);
+        $display("INFO %s: input=%0d weight=%0d raw_cmd_words=%0d raw_cmd_qwords=%0d start_amount=%0d",
+                 name, in_n, wt_n, c_n, c_n / 2, start_amount);
         for (i = 0; i < in_n; i = i + 1) begin
             wn_write(IN_BASE + 32'(i * 4), in_img[i], ok);
             if (!ok) begin check(1'b0, $sformatf("stage in[%0d]", i)); i = in_n; end
@@ -544,7 +549,7 @@ module tb_op_dispatch_gemm;
         check(ok, "descriptor OP = 2 (GEMM) accepted");
         pg_write(32'h14, CMD_BASE, ok);
         check(ok, "descriptor CMD_ADDR accepted");
-        pg_write(32'h18, 32'(cmd_qwords), ok);
+        pg_write(32'h18, 32'(start_amount), ok);
         check(ok, "descriptor CMD_AMOUNT accepted");
         pg_write(32'h1c, 32'h6E11_0C00, ok);
         check(ok, "descriptor TAG accepted");
@@ -563,6 +568,8 @@ module tb_op_dispatch_gemm;
             $display("INFO %s: eng_done[1]=%b eng_busy[1]=%b gemm_irq=%b disp_busy=%b disp_done=%b",
                      name, eng_done[1], eng_busy[1], gemm_irq, disp_busy,
                      disp.done_q);
+            $display("INFO %s: page_completed_tasks=%0d dispatcher_result_tasks=%0d",
+                     name, gemm_completed_tasks, disp_result_tasks);
             $display("INFO %s: gemm page busy=%b mem_reqs=%0d writes=%0d",
                      name, gemm_busy, gemm_mem_reqs, gemm_mem_writes);
             $display("INFO %s: operands=%0d op_ic==0 count=%0d (must be far less than operands)",
@@ -585,12 +592,20 @@ module tb_op_dispatch_gemm;
         check(ok && value[7:0] == 8'(ecase), "dispatched GEMM job RESULT_CODE matches");
         pg_read(32'h20, value, ok);
         check(ok && value == 32'h6E11_0C00, "RESULT_TAG echoes the descriptor TAG");
+        pg_read(32'h24, value, ok);
+        $display("INFO %s: RESULT_TASKS = %0d", name, value);
+        check(ok && value == (ecase == 0 ? 32'd1 : 32'd0),
+              "RESULT_TASKS comes from the GEMM page's held completed-task result");
         pg_read(32'h2c, value, ok);
         $display("INFO %s: RESULT_ENGINE = %0d", name, value[3:0]);
         check(ok && value[3:0] == 4'd1, "hardware routed to engine slot 1 (GEMM)");
+        pg_read(32'h30, value, ok);
+        $display("INFO %s: ENGINE_ERROR_CODE = %02x", name, value[7:0]);
+        check(ok && value[7:0] == (ecase == 0 ? 8'd0 : 8'(ecase)),
+              "dispatcher preserves GEMM's actual error code");
 
         // ---- read the output BO back --------------------------------------
-        if (outp != "") begin : DUMP
+        if (outp != "" && ecase == 0) begin : DUMP
             integer fd, k2;
             fd = $fopen({outp, "_out.hex"}, "w");
             if (fd != 0) begin

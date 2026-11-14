@@ -3,20 +3,18 @@
 // ============================================================================
 // UNIFIED IMAGE TOP (task-9) -- the project's FINAL-GOAL architecture.
 //
-// ONE pin-free image carrying every proven engine behind ONE USER2 mailbox ->
-// ONE reviewed AXI4-Lite bridge -> ONE decode: runtime conv (RKCV), CMAC GEMM
-// (RKCM), the 19 x 4 KiB pooling corpus band (RKPP), the EW FP16/FDIV control
-// page (RKEW) + its six-bank sparse aperture, and the ew-int control page
-// (RKEI) + its four-bank sparse aperture. This is a SKELETON that lints and
-// elaborates; it is NOT a built or proven image (no synthesis, no P&R, no
-// timing, no bitstream, no hardware). See
-// build/unified-image/UNIFIED_TOP_REPORT_20261112.md for the honest status,
-// including the three Image-B page-wiring defects that make the pooling and
-// EW-FP16 families structurally non-executable in this revision.
+// ONE image carrying the runtime-conv (RKCV), CMAC GEMM (RKCM), 19 x 4 KiB
+// pooling corpus band (RKPP), EW FP16/FDIV page (RKEW) and sparse aperture,
+// ew-int page (RKEI) and sparse aperture, plus the RKOP descriptor dispatcher.
+// A descriptor selects a slot; the sequencer launches that engine through its
+// existing job-control page with the raw command address and amount unchanged.
+// This RTL integration is not final-image qualification: no current-source
+// synthesis/P&R, bitstream or physical execution is established by this file.
+// See plan.md and build/unified-image/ for current simulation/build status.
 //
-// Every engine is copied UNMODIFIED from an individually proven split image;
-// no engine is redesigned here. Traceability (source file + line range of the
-// instantiation this file copies):
+// The engine pages reuse the component modules and bounded split-image work;
+// integration changes still require unified-path qualification. Traceability
+// (source file + line range of the instantiation this file copies):
 //   * conv runtime page        fpga/ypcb_merged_top.sv:392-416
 //     (module rtl/cmac/experimental/runtime/rk_conv_runtime_page_axi.sv,
 //      decode final sha c9245c9f6c1d5edb6dbae29cf13f61e2fe05163f15a76c552820ff7b6214596c,
@@ -34,6 +32,7 @@
 //   * decode + page bus        fpga/ypcb_merged_top.sv:127-233 and
 //                              fpga/ypcb_image_b_top.sv:120-272
 //   * AXI transaction front end fpga/ypcb_merged_top.sv:156-233, 478-588
+//   * RKOP descriptor page     rtl/rk_op_dispatch.sv + sequencer integration
 //
 // ---------------------------------------------------------------------------
 // D1. UNIFIED ADDRESS MAP (one coherent, pairwise non-overlapping map).
@@ -51,6 +50,7 @@
 //   0x0001_1000..1FFF      4 KiB   RKCM            [2] gemm        gemm_page
 //   0x0002_3000..3FFF      4 KiB   RKEW            [4] EW page     ew_page
 //   0x0002_4000..4FFF      4 KiB   RKEI            [6] ew-int page ew_int_page
+//   0x0002_0000..0FFF      4 KiB   RKOP            [8] dispatcher  op_dispatch
 //   0x0004_0000..5_2FFF  0x1_3000  RKPP            [3] pool band   pool_band_page
 //   0x1000_0000..100F_FFFF 1 MiB dec RKEW           [5] EW aper     ew_aperture_page
 //                            (100 KiB physical in six captured banks)
@@ -59,77 +59,56 @@
 //   everything else        explicit SLVERR (rk_axil_error_slave), never an alias.
 //
 // Deliberate holes, each a design decision rather than an accident:
-//   * 0x0002_0000..0x0002_2FFF is Image B's OLD pooling-band range. It is left
-//     UNMAPPED here so a stale Image-B driver address gets an explicit SLVERR
-//     instead of silently aliasing the conv/GEMM/EW pages that now live below
-//     it. It is also the natural future home of the op-dispatch command page
-//     (see the report's dispatcher section; 0x0001_2000/0x0001_3000 are free
-//     too).
+//   * 0x0002_1000..0x0002_2FFF remains unmapped and returns explicit SLVERR.
+//     The 0x0002_0000..0x0002_0FFF range is the active RKOP descriptor page.
 //   * 0x0002_5000..0x0003_FFFF, 0x0005_3000..0x0FFF_FFFF (and the aperture
 //     holes 0x1000_0000..0x1000_0FFF etc.) are unmapped.
 //
 // ---------------------------------------------------------------------------
-// D2. PAGE_MASK -- 8 bits, all allocated, so RESERVED = 8'h00.
-// A unified image has eight page identities, so the 7-bit Image-A/B contract is
-// too narrow (tools/merged/vivado_merged_image.py:58 hard-codes
-// PAGE_MASK_BITS = 7; the split tops assert PAGE_MASK[6:3] == 0). This top takes
-// `parameter logic [7:0] PAGE_MASK`/`REQUIRED_PAGE_MASK` and self-checks at
+// D2. PAGE_MASK -- 9 bits: eight historical identities plus RKOP.
+// This top takes `parameter logic [8:0] PAGE_MASK`/`REQUIRED_PAGE_MASK` and self-checks at
 // elaboration (initial/$fatal, same pattern as the proven split tops):
 //   (a) every REQUIRED bit must be enabled;
 //   (b) REQUIRED must be non-empty;
-//   (c) no bit outside the eight instantiated identities may be enabled;
-//   (d) no RESERVED bit may be set (RESERVED_PAGE_MASK = 8'h00 today: all eight
-//       bits are allocated, so (d) is structurally vacuous -- it exists so a
-//       later widening past eight pages cannot silently re-use a bit);
+//   (c) no bit outside the nine instantiated identities may be enabled;
+//   (d) no RESERVED bit may be set (RESERVED_PAGE_MASK = 9'h000 today: all nine
+//       bits are allocated);
 //   (e) the fixed map constants (64 KiB window at 0, band at 0x4_0000 spanning
 //       0x1_3000, apertures at 0x1000_0000/0x1100_0000) must hold;
-//   (f) the eight page ranges must be pairwise non-overlapping.
+//   (f) all page ranges must be pairwise non-overlapping.
 // A disabled page decodes to SLVERR (it is still instantiated, exactly like the
 // Image A/B presence-gating convention); the build-time REF_NAME gate is what
 // enforces that the real module is present in a built image.
 //
 // ---------------------------------------------------------------------------
-// D3. MEMORY ARBITRATION -- four masters, not six.
-// The task text asked for a 6-master arbiter (host, conv, gemm, pool_band, ew,
-// ew_int) over one 64 KiB window. That is structurally impossible with the
-// proven engines, and the honest count is FOUR:
-//   * rk_ew_axi has NO halfword mem_req_*/mem_rsp_* port at all: its memory
-//     path is the AXI4 m_axi_* master (rtl/rk_ew_axi.sv:29-54), which Image B
-//     ties off (fpga/ypcb_image_b_top.sv:459-476), and Image B also ties the
-//     EW aperture engine port to constants (ypcb_image_b_top.sv:500-504).
-//   * rk_ew_int_page_axi's serialized 16-bit master is point-to-point at the
-//     ew-int aperture's engine port, carrying ABSOLUTE 0x1100_xxxx addresses
-//     (fpga/ypcb_image_b_top.sv:529-537 <-> 575-583), i.e. outside the 64 KiB
-//     window by construction. Both apertures arbitrate host-vs-engine
-//     themselves (rtl/rk_ew_aperture.sv:309-311,
-//     rtl/rk_ew_int_aperture.sv:193-196).
-// So the window masters are host, conv, gemm, pool_band. Fixed priority
-// host > conv > gemm > pool_band. Masters 5/6 attach by adding one grant term
-// and one owner constant each (the arrays/owner encoding are sized for that).
+// D3. MEMORY ARBITRATION -- four shared-window masters, not six.
+// The 64 KiB window is shared by host, conv, GEMM and pool-band, with fixed
+// priority host > conv > gemm > pool_band. EW and ew-int do not use this window:
+//   * rk_ew_axi's AXI4 burst master (rtl/rk_ew_axi.sv:29-54) passes through
+//     rk_ew_axi_bridge and the EW aperture's serialized engine port.
+//   * rk_ew_int_page_axi's serialized 16-bit master connects point-to-point to
+//     the ew-int aperture, using absolute 0x1100_xxxx addresses.
+// Both sparse apertures arbitrate host staging against their engine client;
+// see rtl/rk_ew_aperture.sv and rtl/rk_ew_int_aperture.sv.
 //
 // ---------------------------------------------------------------------------
 // D4. APERTURES are separate decoded apertures, NOT low-window masters.
-// Their Image-B wiring is preserved exactly: the EW aperture keeps its
-// absolute-address host-staging AXI slave on page bus [4] with its engine port
-// tied off (no attached engine client in this image, so `page_busy` is driven
-// 0 with that rationale stated at the instance), and the ew-int aperture keeps
-// its absolute-address staging slave on page bus [6] with its engine port
-// wired to the ew-int page's serialized master and the page's `memory_ready`
-// taken from the aperture's `memory_ready` handshake.
+// The EW aperture retains its absolute-address host-staging AXI slave and is
+// attached to the EW engine: rk_ew_axi -> rk_ew_axi_bridge -> serialized
+// aperture engine port. `ew_page_busy` and `ew_aperture_memory_ready` provide
+// the ownership/readiness handshake. The ew-int aperture retains its staging
+// slave and connects directly to the ew-int page's serialized master, with the
+// page's `memory_ready` taken from the aperture handshake.
 //
 // ---------------------------------------------------------------------------
-// D5. OP DISPATCHER -- not implemented in this task (by instruction).
-// Engine selection today is pure AXI address/page decode: the host writes the
-// selected engine's job-control page (START_ADDRESS/START_AMOUNT/JOB_TAG then
-// COMMAND=1) at that page's base, exactly as the split images do. A task-
-// descriptor command processor is specified in the report (design section):
-// it would add one command page that consumes a descriptor from the shared
-// window and routes one job to one engine through an internal job bus, with a
-// per-engine register adapter and a fail-closed unsupported-op error. Building
-// it requires a page-bus rework (a second slave path or the dispatcher owning
-// the job bus) and per-engine ABI adapters; it must not add runtime CPU
-// arithmetic or layout fix-ups, so a descriptor must carry absolute BO
-// addresses verbatim.
+// D5. OP DISPATCHER -- the RKOP page is implemented at 0x0002_0000.
+// The page accepts OP, raw CMD_ADDR, exact CMD_AMOUNT and TAG. `rk_op_dispatch`
+// selects one engine slot; `rk_op_dispatch_sequencer` writes that engine page's
+// existing job-control registers. Address and amount are forwarded verbatim;
+// no runtime arithmetic/layout repair or command rewriting is performed.
+// Dispatcher/page tests are not the same as executing every operation through
+// the complete unified top; unified corpus, final build and physical
+// qualification remain separate acceptance gates.
 // ============================================================================
 module ypcb_unified_top #(
     parameter bit LED_ACTIVE_LOW = 1'b0,
@@ -139,13 +118,11 @@ module ypcb_unified_top #(
     // Shared host memory window: fixed by the merged plan (docs/MERGED_IMAGE_PLAN.md §3.4).
     parameter logic [31:0] BRAM_BASE = 32'h0000_0000,
     parameter int unsigned BRAM_BYTES = 65536,
-    // Page-presence mask, 8 bits, all eight allocated (see D2 above).
+    // Nine page identities: eight historical pages plus RKOP (see D2 above).
     // bit0 memory window      bit1 RKCV conv page        bit2 RKCM GEMM page
     // bit3 RKPP pool band     bit4 RKEW EW control page  bit5 RKEW EW aperture
-    // bit6 RKEI ew-int page   bit7 RKEI ew-int aperture
-    // NINE bits: the eight historical identities PLUS the op-dispatch command
-    // page. The goal asks for ">=8-bit PAGE_MASK"; nine is the anticipated
-    // direction, and RESERVED stays empty/checked.
+    // bit6 RKEI ew-int page   bit7 RKEI ew-int aperture  bit8 RKOP dispatcher
+    // All bits are allocated; RESERVED stays empty/checked.
     parameter logic [8:0] PAGE_MASK = 9'b1_1111_1111,
     parameter logic [8:0] REQUIRED_PAGE_MASK = 9'b1_1111_1111
 ) (
@@ -162,6 +139,9 @@ module ypcb_unified_top #(
     localparam logic [31:0] POOL_BAND_BASE       = 32'h0004_0000;
     localparam int unsigned POOL_BAND_PAGES      = 19;
     localparam int unsigned POOL_BAND_PAGE_BYTES = 4096;
+    // No raw descriptor field selects among corpus pages yet; unified dispatch
+    // is deliberately fixed to the generated sorted READY page 0.
+    localparam int unsigned POOL_DISPATCH_PAGE_INDEX = 0;
     localparam int unsigned POOL_BAND_BYTES      = POOL_BAND_PAGES * POOL_BAND_PAGE_BYTES;
     localparam logic [31:0] EW_APERTURE_BASE     = 32'h1000_0000;
     localparam logic [31:0] EWINT_APERTURE_BASE  = 32'h1100_0000;
@@ -239,7 +219,7 @@ module ypcb_unified_top #(
             $fatal(1, "unified image: the apertures are pinned at 0x1000_0000/0x1100_0000");
         if (APERTURE_BYTES != 32'h0010_0000)
             $fatal(1, "unified image: both apertures decode exactly 1 MiB");
-        // (f) the eight identities must not overlap each other.
+        // (f) the nine decoded address ranges must not overlap each other.
         if (ranges_overlap(BRAM_BASE, 33'(BRAM_BYTES), CONV_PAGE_BASE, 33'd4096))
             $fatal(1, "unified image: memory window overlaps the conv page");
         if (ranges_overlap(BRAM_BASE, 33'(BRAM_BYTES), GEMM_PAGE_BASE, 33'd4096))
@@ -466,6 +446,7 @@ module ypcb_unified_top #(
 
     wire [NENG_DISP-1:0]    eng_start_valid, eng_start_ready;
     wire [NENG_DISP*32-1:0] eng_start_address, eng_start_amount;
+    wire [31:0]             eng_start_tag;
     wire [NENG_DISP-1:0]    eng_busy_bus, eng_done_bus, eng_error_bus;
     wire [NENG_DISP*8-1:0]  eng_error_code_bus;
     wire [NENG_DISP*32-1:0] eng_completed_tasks_bus;
@@ -535,7 +516,7 @@ module ypcb_unified_top #(
         .desc_op(8'd0),
         .desc_addr(eng_start_address[31:0]),      // VERBATIM
         .desc_amount(eng_start_amount[31:0]),     // VERBATIM
-        .desc_tag(32'd0),
+        .desc_tag(eng_start_tag),                 // VERBATIM
         .desc_ready(seq_desc_ready),      // sequencer's own idle output
         .page_base(seq_page_base),
         .engine_slot(onehot_to_slot(eng_start_valid)),
@@ -655,8 +636,10 @@ module ypcb_unified_top #(
         .eng_start_valid(eng_start_valid), .eng_start_ready(eng_start_ready),
         // The dispatcher drives the SAME verbatim address/amount to every slot;
         // the sequencer consumes the canonical copy from slot 0. The remaining
-        // slots are wired but unused by design, not by accident.
+        // slots are wired but unused by design, not by accident. The tag is
+        // forwarded separately because engine pages store it with their result.
         .eng_start_address(eng_start_address), .eng_start_amount(eng_start_amount),
+        .eng_start_tag(eng_start_tag),
         .eng_busy(eng_busy_bus), .eng_done(eng_done_bus),
         .eng_error(eng_error_bus), .eng_error_code(eng_error_code_bus),
         .eng_completed_tasks(eng_completed_tasks_bus),
@@ -691,12 +674,13 @@ module ypcb_unified_top #(
     wire [NPAGES*32-1:0] page_rdata;
     wire [NPAGES-1:0] page_busy, page_irq, page_done, page_error;
     wire [NPAGES*8-1:0] page_error_code;
-    // Page drivers with no `done`/`error`/`error_code` export at all (the CMAC
-    // GEMM page exposes busy+irq only, rk_cmac_gemm_axi.sv:76-77). Their status
-    // lanes are tied off in one place so every bit of the arrays is driven.
-    localparam logic [NPAGES-1:0] PAGE_NO_STATUS_LANES =
+    // Tie each absent status lane independently. GEMM exports its latched
+    // error/code, but uses held IRQ (not a separate done output) for completion.
+    localparam logic [NPAGES-1:0] PAGE_NO_DONE_LANES =
         (1 << PG_GEMM) | (1 << PG_BAND) | (1 << PG_EW) | (1 << PG_EW_APERTURE) |
         (1 << PG_EWINT_APERTURE);
+    localparam logic [NPAGES-1:0] PAGE_NO_ERROR_LANES =
+        (1 << PG_EW_APERTURE) | (1 << PG_EWINT_APERTURE);
 
     // ---- engine busy aggregation -----------------------------------------
     // One job at a time across the shared window. `any_engine_busy` also keeps
@@ -1005,9 +989,8 @@ module ypcb_unified_top #(
     );
 
     // ---- page 1: RKCM CMAC GEMM page (Image A, proven) --------------------
-    // Source: fpga/ypcb_merged_top.sv:428-453. The page exposes busy/irq only
-    // (no done/error lines); its status lanes are tied off by the single
-    // PAGE_NO_STATUS_LANES block below (same as fpga/ypcb_merged_top.sv:418-422).
+    // Source: fpga/ypcb_merged_top.sv:428-453. The page exposes busy/irq and
+    // latched error/code; only its absent one-cycle done lane is tied off.
     rk_cmac_gemm_axi #(.TIMEOUT_CYCLES(TIMEOUT_CYCLES)) gemm_page (
         .clk(clk), .rst_n(reset_n), .memory_ready(gemm_page_memory_ready),
         // Window-relative address (low 12 bits): the page is a 4 KiB slave and
@@ -1028,6 +1011,8 @@ module ypcb_unified_top #(
         .s_axil_rvalid(page_rvalid[PG_GEMM]),
         .s_axil_rready(page_rready[PG_GEMM]),
         .irq(page_irq[PG_GEMM]), .busy(page_busy[PG_GEMM]),
+        .error(page_error[PG_GEMM]),
+        .error_code(page_error_code[PG_GEMM*8+:8]),
         .completed_tasks(gemm_completed_tasks),
         .mem_req_valid(gemm_mem_req_valid), .mem_req_ready(gemm_mem_req_ready),
         .mem_req_write(gemm_mem_req_write), .mem_req_addr(gemm_mem_req_addr),
@@ -1043,15 +1028,15 @@ module ypcb_unified_top #(
     // page selection is defined against BAND_BASE
     // (rtl/ppu/rk_ppu_pool_band_axi.sv:78-83).
     //
-    // KNOWN ENGINE-LEVEL DEFECT (not fixed here, not mine to edit):
-    // rtl/ppu/rk_ppu_pool_band_axi.sv:236 forwards the full absolute address
-    // into each of the 19 corpus pages, while
-    // rtl/ppu/rk_ppu_pool_corpus_axi.sv:595/609 decodes `case (write_address)`
-    // against page-relative 32'h0c/32'h10/32'h14/32'h18. With an absolute
-    // address that case can never match, so every band register access
-    // fail-closes (explicit SLVERR) even with a perfect top. Pooling is therefore
-    // INSTANTIATED BUT REGISTER-INACCESSIBLE in this revision; the fix belongs
-    // to the pooling owner (present s_axil_awaddr[11:0] to the selected page).
+    // The band selects on the absolute address, then subtracts BAND_BASE and
+    // supplies a page-relative 12-bit child offset. RKOP currently fixes its
+    // pool slot to page 0; no raw descriptor page selector is claimed. The
+    // result selector is supplied separately because descriptor CMD_ADDR is
+    // the raw command-BO address, not a pooling page index.
+    wire pool_dispatch_irq, pool_dispatch_error;
+    wire [7:0] pool_dispatch_error_code;
+    wire [31:0] pool_dispatch_completed_tasks;
+
     rk_ppu_pool_band_axi #(
         .N_PAGES(POOL_BAND_PAGES),
         .BAND_BASE(POOL_BAND_BASE),
@@ -1060,6 +1045,8 @@ module ypcb_unified_top #(
         .TIMEOUT_CYCLES(TIMEOUT_CYCLES)
     ) pool_band_page (
         .clk(clk), .rst_n(reset_n), .memory_ready(pool_band_memory_ready),
+        .dispatch_start_valid(eng_start_valid[4]),
+        .dispatch_page_index(32'(POOL_DISPATCH_PAGE_INDEX)),
         .s_axil_awaddr(write_addr_q), .s_axil_awprot(write_prot_q),
         .s_axil_awvalid(page_awvalid[PG_BAND]), .s_axil_awready(page_awready[PG_BAND]),
         .s_axil_wdata(write_data_q), .s_axil_wstrb(write_strb_q),
@@ -1082,8 +1069,14 @@ module ypcb_unified_top #(
         .mem_rsp_ready(band_mem_rsp_ready),
         .mem_rsp_rdata(band_mem_rsp_rdata),
         .mem_rsp_error(band_mem_rsp_error),
-        .busy(page_busy[PG_BAND]), .irq(page_irq[PG_BAND])
+        .busy(page_busy[PG_BAND]), .irq(page_irq[PG_BAND]),
+        .dispatch_irq(pool_dispatch_irq),
+        .dispatch_error(pool_dispatch_error),
+        .dispatch_error_code(pool_dispatch_error_code),
+        .dispatch_completed_tasks(pool_dispatch_completed_tasks)
     );
+    assign page_error[PG_BAND] = pool_dispatch_error;
+    assign page_error_code[PG_BAND*8+:8] = pool_dispatch_error_code;
 
 
     // ---- EW engine memory path: AXI4 master -> adapter -> aperture engine port
@@ -1113,6 +1106,8 @@ module ypcb_unified_top #(
     wire         ew_eng_rsp_valid, ew_eng_rsp_ready, ew_eng_rsp_error;
     wire [15:0]  ew_eng_rsp_rdata;
     wire         ew_bridge_busy;
+    wire         ew_page_error;
+    wire [7:0]   ew_page_error_code;
 
     // EW page job-active (exported by rk_ew_axi). Intended for the aperture's
     // page_busy; see build/ew-adapter/EW_AXI_BRIDGE_RESULT_20261112.md section 4.
@@ -1153,6 +1148,7 @@ module ypcb_unified_top #(
         .irq(page_irq[PG_EW]),
         .busy(ew_page_busy),
         .completed_tasks(ew_completed_tasks),
+        .error(ew_page_error), .error_code(ew_page_error_code),
         // UPDATED 2026-11-12 (this comment used to say the AXI4 master was
         // unused and tied off). It is NO LONGER tied off: every m_axi_* channel
         // below is a real net driven into `rk_ew_axi_bridge`, which converts the
@@ -1177,6 +1173,8 @@ module ypcb_unified_top #(
         .m_axi_rlast(ew_m_axi_rlast), .m_axi_rvalid(ew_m_axi_rvalid), .m_axi_rready(ew_m_axi_rready)
         /* verilator lint_on PINCONNECTEMPTY */
     );
+    assign page_error[PG_EW] = ew_page_error;
+    assign page_error_code[PG_EW*8+:8] = ew_page_error_code;
     // rk_ew_axi DOES export busy (rtl/rk_ew_axi.sv:34) and the instance above
     // connects it to `ew_page_busy`, which drives the EW aperture's `page_busy`
     // ownership input -- that is what keeps host staging off the banks during a
@@ -1184,16 +1182,15 @@ module ypcb_unified_top #(
     // doing so would gate `host_memory_enable` (and therefore the host bridge's
     // window access) for the whole duration of every EW job, which is a
     // transport-availability change that the mailbox bench has not characterised.
-    // The EW control page's `done`/`error` lanes do not exist (busy+irq only),
-    // so they are tied by PAGE_NO_STATUS_LANES and its dispatcher slot uses the
-    // real `irq` instead.
+    // The EW page has no separate `done` output; its held result IRQ signals
+    // completion. Its existing engine error/code are forwarded separately so
+    // RKOP does not mistake a failed page result for success.
     assign page_busy[PG_EW] = 1'b0;
 
     // ---- page 4: RKEW EW sparse aperture (six banks, 100 KiB) ------------
-    // Source: fpga/ypcb_image_b_top.sv:483-506. Decision 4: this is a separate
-    // decoded aperture at 0x1000_0000, NOT a low-window master. Host staging
-    // uses its absolute-address AXI slave on this page bus; the engine port is
-    // tied off because no engine client is attached in this image.
+    // This is a separate decoded aperture at 0x1000_0000, NOT a low-window
+    // master. Host staging uses its absolute-address AXI slave on this page bus;
+    // the serialized engine port is attached through `ew_bridge` above.
     // ---- EW AXI4 -> aperture adapter (the previously missing converter) ----
     rk_ew_axi_bridge ew_bridge (
         .clk(clk), .rst_n(reset_n),
@@ -1232,10 +1229,7 @@ module ypcb_unified_top #(
         // are DIFFERENT ports and must be different nets: wiring the aperture's
         // own `busy` back into its `page_busy` input would be a combination
         // loop (busy = ... || page_busy) and would permanently lock staging.
-        // With no engine client attached the page never owns the banks, so
-        // `page_busy` is tied 0 BY DESIGN (Lead ruling; Image B left this net
-        // effectively undriven, which is the defect removed here).
-        // OWNERSHIP now comes from the EW page's real job state (rk_ew_axi's
+        // OWNERSHIP comes from the EW page's real job state (rk_ew_axi's
         // new `busy` output). This is the two-way handshake the proven ew-int
         // page uses: page busy -> aperture page_busy (refuse host staging while
         // the engine owns the banks), aperture memory_ready -> page memory_ready.
@@ -1342,16 +1336,15 @@ module ypcb_unified_top #(
     );
 
     // ---- page status lanes that the engines do not export ---------------
-    // One consolidated tie-off for every page whose module has no `done`,
-    // `error` or `error_code` port (PAGE_NO_STATUS_LANES above), so each bit of
-    // the three arrays is driven exactly once. The conv page exports
-    // done/error/error_code; the ew-int page exports all three; the two
-    // apertures export only busy+irq; the band exports only busy+irq (its 19
-    // corpus pages keep their result inside the page-level job control); the
-    // GEMM page and the EW control page export only busy+irq.
+    // Tie each absent lane exactly once. Conv and ew-int export done/error/code;
+    // GEMM and EW use held IRQ for completion; EW and the selected pool child
+    // now also forward their existing error/code. Only the apertures lack
+    // dispatcher result-error lanes.
     for (genvar pg = 0; pg < NPAGES; pg = pg + 1) begin : page_status_tieoff
-        if (PAGE_NO_STATUS_LANES[pg]) begin : g_tie
+        if (PAGE_NO_DONE_LANES[pg]) begin : g_done_tie
             assign page_done[pg] = 1'b0;
+        end
+        if (PAGE_NO_ERROR_LANES[pg]) begin : g_error_tie
             assign page_error[pg] = 1'b0;
             assign page_error_code[pg*8+:8] = 8'd0;
         end
@@ -1651,6 +1644,7 @@ module ypcb_unified_top #(
         else
             $fatal(1, "UNIFIED_TOP_PROBES: %0d decode probe(s) disagree with the documented map",
                    errors);
+        $finish;
     end
 `endif
 
@@ -1661,7 +1655,7 @@ module ypcb_unified_top #(
     // compiled into a synthesis build (no SIMULATION define is used there).
 `ifdef UNIFIED_TOP_INVENTORY
     initial begin
-        $display("UNIFIED_TOP_INVENTORY page_bus_slots=%0d mask_bits=8", NPAGES);
+        $display("UNIFIED_TOP_INVENTORY page_bus_slots=%0d mask_bits=9", NPAGES);
         $display("  mask[0] memory            rk_bram                base=0x%08x bytes=%0d",
                  BRAM_BASE, BRAM_BYTES);
         $display("  mask[1] conv_runtime_page rk_conv_runtime_page_axi base=0x%08x bytes=4096",
@@ -1678,6 +1672,8 @@ module ypcb_unified_top #(
                  EWINT_PAGE_BASE);
         $display("  mask[7] ew_int_aperture_page rk_ew_int_aperture     base=0x%08x bytes=%0d",
                  EWINT_APERTURE_BASE, APERTURE_BYTES);
+        $display("  mask[8] op_dispatch       rk_op_dispatch          base=0x%08x bytes=4096",
+                 DISPATCH_BASE);
         $display("UNIFIED_TOP_INVENTORY PAGE_MASK=%b REQUIRED=%b RESERVED=%b",
                  PAGE_MASK, REQUIRED_PAGE_MASK, RESERVED_PAGE_MASK);
     end
@@ -1693,14 +1689,12 @@ module ypcb_unified_top #(
 
     assign eng_busy_bus[1]  = page_busy[PG_GEMM];
     // FIXED 2026-11-13: was `page_done[PG_GEMM]`, which is hard-tied to 1'b0
-    // because PG_GEMM is in PAGE_NO_STATUS_LANES (the page exports busy+irq only,
-    // rtl/cmac/rk_cmac_gemm_axi.sv:54-57). Binding a slot's completion to a
+    // because GEMM has no standalone `done` port. Binding completion to a
     // TIED lane makes eng_done[1] the constant 0, so the dispatcher can never
     // observe completion and EVERY GEMM job ends in JOB_TIMEOUT (code 0x08) --
     // exactly the dead-stub class the per-family gates exist to catch, but here
     // in the DELIVERABLE image rather than a bench. The page's real completion
-    // is its `irq` (rk_cmac_job_control.sv:54 `irq = result_valid`), which the
-    // proven dispatcher gate binds to eng_done[1] (tests/tb_op_dispatch_gemm.sv).
+    // is its held `irq`; its terminal error/code are now real status lanes too.
     assign eng_done_bus[1]  = page_irq[PG_GEMM];
     assign eng_error_bus[1] = page_error[PG_GEMM];
     assign eng_error_code_bus[1*8 +: 8] = page_error_code[PG_GEMM*8 +: 8];
@@ -1728,22 +1722,16 @@ module ypcb_unified_top #(
 
     assign eng_busy_bus[4]  = page_busy[PG_BAND];
     // FIXED 2026-11-13: was `page_done[PG_BAND]`, hard-tied to 1'b0 (PG_BAND is
-    // in PAGE_NO_STATUS_LANES; the band exports busy+irq only,
+    // in PAGE_NO_DONE_LANES; the band exports busy+irq only,
     // rtl/ppu/rk_ppu_pool_band_axi.sv:68-69,174). A tied completion lane means
     // eng_done[4] is the constant 0 and every pooling job times out with 0x08.
-    // The band's real completion is `irq = |pg_irq` (a page publishes a result),
-    // which is the SAME binding the proven pooling gate uses
-    // (tests/tb_op_dispatch_pool.sv, and its banner explains why a synthesised
-    // start-plus-!busy "done" was rejected: it reported RESULT_CODE=0 while
-    // mem_reqs was 0).
-    assign eng_done_bus[4]  = page_irq[PG_BAND];
+    // The band retains an aggregate IRQ for observers, but RKOP must consume
+    // only the page selected by this launch's address. The selected child also
+    // exports its sticky error/code and actual completed-task count.
+    assign eng_done_bus[4]  = pool_dispatch_irq;
     assign eng_error_bus[4] = page_error[PG_BAND];
     assign eng_error_code_bus[4*8 +: 8] = page_error_code[PG_BAND*8 +: 8];
-    // The pooling BAND exports no result data at all (busy+irq only,
-    // rtl/ppu/rk_ppu_pool_band_axi.sv:68-69), so a constant is the only
-    // honest value here. FINDING 6 applies to the four pages that DO
-    // compute a count; this slot is a documented exception, not an oversight.
-    assign eng_completed_tasks_bus[4*32 +: 32] = 32'd1;
+    assign eng_completed_tasks_bus[4*32 +: 32] = pool_dispatch_completed_tasks;
 
     // FINDING 4: FDIV shares the EW page, so the same real busy signal. The
     // aggregate `page_busy[PG_EW]` stays tied to 0 on purpose (see the note at

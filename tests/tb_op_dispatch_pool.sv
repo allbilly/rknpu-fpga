@@ -64,6 +64,7 @@ module tb_op_dispatch_pool;
     // ---- dispatcher job bus ---------------------------------------------
     wire [NENG-1:0]    eng_start_valid, eng_start_ready;
     wire [NENG*32-1:0] eng_start_address, eng_start_amount;
+    wire [31:0] eng_start_tag;
     wire [NENG-1:0]    eng_busy, eng_done, eng_error;
     wire [NENG*8-1:0]  eng_error_code;
     wire [NENG*32-1:0] eng_completed_tasks;
@@ -73,9 +74,10 @@ module tb_op_dispatch_pool;
     wire [31:0] disp_result_tag, disp_result_tasks;
     wire [7:0]  disp_result_engine;
 
-    // The band selects its corpus page FROM THE ADDRESS, so the bench must
-    // launch at BAND_BASE + page*4096 and the sequencer must be given that
-    // ABSOLUTE page base. Declared HERE (before the sequencer instance):
+    // The sequencer selects the corpus page by using BAND_BASE + page*4096 as
+    // its absolute control-register base. The separate RKOP status selector is
+    // passed as an explicit page index; CMD_ADDR remains the raw BO address.
+    // Declared HERE (before the sequencer instance):
     // Icarus rejects a use-before-declaration of a port expression, so the
     // declaration must precede the instance in BOTH simulators.
     integer page_idx;
@@ -95,6 +97,7 @@ module tb_op_dispatch_pool;
         .s_axil_rvalid(rvalid), .s_axil_rready(rready),
         .eng_start_valid(eng_start_valid), .eng_start_ready(eng_start_ready),
         .eng_start_address(eng_start_address), .eng_start_amount(eng_start_amount),
+        .eng_start_tag(eng_start_tag),
         .eng_busy(eng_busy), .eng_done(eng_done), .eng_error(eng_error),
         .eng_error_code(eng_error_code), .eng_completed_tasks(eng_completed_tasks),
         .irq(irq), .busy(disp_busy), .done(disp_done), .error(disp_error),
@@ -114,6 +117,35 @@ module tb_op_dispatch_pool;
     wire [7:0] seq_error_code, seq_launched_op;
     wire seq_ack_refused;   // evidence: page had no result to acknowledge
 
+    // A second, test-only host master accesses a sibling band page after the
+    // dispatched job. This reproduces mutable host AW traffic without changing
+    // the dispatcher's captured result selector.
+    logic band_host_mode = 1'b0;
+    logic [31:0] band_host_awaddr = 32'd0, band_host_wdata = 32'd0;
+    logic [2:0] band_host_awprot = 3'd0;
+    logic [3:0] band_host_wstrb = 4'd0;
+    logic band_host_awvalid = 1'b0, band_host_wvalid = 1'b0;
+    logic band_host_bready = 1'b0;
+    wire band_host_awready, band_host_wready, band_host_bvalid;
+    wire [1:0] band_host_bresp;
+    wire [31:0] band_s_awaddr = band_host_mode ? band_host_awaddr : seq_awaddr;
+    wire [2:0] band_s_awprot = band_host_mode ? band_host_awprot : seq_awprot;
+    wire band_s_awvalid = band_host_mode ? band_host_awvalid : seq_awvalid;
+    wire [31:0] band_s_wdata = band_host_mode ? band_host_wdata : seq_wdata;
+    wire [3:0] band_s_wstrb = band_host_mode ? band_host_wstrb : seq_wstrb;
+    wire band_s_wvalid = band_host_mode ? band_host_wvalid : seq_wvalid;
+    wire band_awready, band_wready, band_bvalid;
+    wire [1:0] band_bresp;
+
+    assign seq_awready = !band_host_mode && band_awready;
+    assign seq_wready = !band_host_mode && band_wready;
+    assign seq_bvalid = !band_host_mode && band_bvalid;
+    assign seq_bresp = band_bresp;
+    assign band_host_awready = band_host_mode && band_awready;
+    assign band_host_wready = band_host_mode && band_wready;
+    assign band_host_bvalid = band_host_mode && band_bvalid;
+    assign band_host_bresp = band_bresp;
+
     function automatic logic [3:0] onehot2slot(input logic [NENG-1:0] v);
         begin
             onehot2slot = 4'hf;
@@ -128,7 +160,7 @@ module tb_op_dispatch_pool;
         .desc_op(8'd1),                        // OP_POOL
         .desc_addr(eng_start_address[31:0]),   // VERBATIM
         .desc_amount(eng_start_amount[31:0]),  // VERBATIM
-        .desc_tag(32'd0),
+        .desc_tag(eng_start_tag),
         .desc_ready(seq_desc_ready),
         // BUG E FIX: absolute launch-register addresses = page base + offset.
         // The band normalises the child itself, so no [11:0] slice is needed here.
@@ -163,7 +195,9 @@ module tb_op_dispatch_pool;
     wire [15:0] pool_mem_req_wdata;
     wire pool_mem_rsp_valid, pool_mem_rsp_ready, pool_mem_rsp_error;
     wire [15:0] pool_mem_rsp_rdata;
-    wire pool_busy, pool_irq;
+    wire pool_busy, pool_irq, pool_dispatch_irq, pool_dispatch_error;
+    wire [7:0] pool_dispatch_error_code;
+    wire [31:0] pool_dispatch_completed_tasks;
 
     // ---- arbitration over the shared window (the proven top's pattern) ----
     // Declared here because the arbiter consumes them and the bridge instance
@@ -294,6 +328,8 @@ module tb_op_dispatch_pool;
     // ---- the pooling band -------------------------------------------------
     rk_ppu_pool_band_axi #(.N_PAGES(N_PAGES), .BAND_BASE(POOL_BAND)) band (
         .clk(clk), .rst_n(rst_n),
+        .dispatch_start_valid(eng_start_valid[4]),
+        .dispatch_page_index(32'(page_idx)),
         // memory_ready must NOT depend on this band's own busy (circular: the
         // child's can_submit requires it, and busy only rises after a start).
         // The unified top gates it on the HOST bridge and the other engines --
@@ -301,12 +337,12 @@ module tb_op_dispatch_pool;
         .memory_ready(rst_n && !h_bridge_busy),
         // The band normalises the child itself, so the sequencer's ABSOLUTE
         // addresses are passed through unchanged.
-        .s_axil_awaddr(seq_awaddr), .s_axil_awprot(seq_awprot),
-        .s_axil_awvalid(seq_awvalid), .s_axil_awready(seq_awready),
-        .s_axil_wdata(seq_wdata), .s_axil_wstrb(seq_wstrb),
-        .s_axil_wvalid(seq_wvalid), .s_axil_wready(seq_wready),
-        .s_axil_bresp(seq_bresp), .s_axil_bvalid(seq_bvalid),
-        .s_axil_bready(seq_bready),
+        .s_axil_awaddr(band_s_awaddr), .s_axil_awprot(band_s_awprot),
+        .s_axil_awvalid(band_s_awvalid), .s_axil_awready(band_awready),
+        .s_axil_wdata(band_s_wdata), .s_axil_wstrb(band_s_wstrb),
+        .s_axil_wvalid(band_s_wvalid), .s_axil_wready(band_wready),
+        .s_axil_bresp(band_bresp), .s_axil_bvalid(band_bvalid),
+        .s_axil_bready(band_host_mode ? band_host_bready : seq_bready),
         .s_axil_araddr(32'd0), .s_axil_arprot(3'd0),
         .s_axil_arvalid(1'b0), .s_axil_arready(),
         .s_axil_rdata(), .s_axil_rresp(),
@@ -316,19 +352,22 @@ module tb_op_dispatch_pool;
         .mem_req_wdata(pool_mem_req_wdata),
         .mem_rsp_valid(pool_mem_rsp_valid), .mem_rsp_ready(pool_mem_rsp_ready),
         .mem_rsp_rdata(pool_mem_rsp_rdata), .mem_rsp_error(pool_mem_rsp_error),
-        .busy(pool_busy), .irq(pool_irq)
+        .busy(pool_busy), .irq(pool_irq),
+        .dispatch_irq(pool_dispatch_irq),
+        .dispatch_error(pool_dispatch_error),
+        .dispatch_error_code(pool_dispatch_error_code),
+        .dispatch_completed_tasks(pool_dispatch_completed_tasks)
     );
 
     // ---- dispatcher job bus: slot 4 IS the real pooling band --------------
-    // The band's REAL completion is `irq` (= |pg_irq), which a page raises when
-    // it publishes a result; `busy` is the real run indicator. The earlier form
-    // fabricated done from a start pulse plus !busy, which let the dispatcher
-    // report success with the engine never having run.
+    // The band's selected-page completion is the dispatcher signal. Its public
+    // aggregate IRQ is deliberately not used: a sibling page may retain an old
+    // result and must not finish this descriptor.
     assign eng_busy[4]  = pool_busy;
-    assign eng_done[4]  = pool_irq;
-    assign eng_error[4] = 1'b0;
-    assign eng_error_code[4*8 +: 8] = 8'h00;
-    assign eng_completed_tasks[4*32 +: 32] = 32'd1;
+    assign eng_done[4]  = pool_dispatch_irq;
+    assign eng_error[4] = pool_dispatch_error;
+    assign eng_error_code[4*8 +: 8] = pool_dispatch_error_code;
+    assign eng_completed_tasks[4*32 +: 32] = pool_dispatch_completed_tasks;
     for (genvar e = 0; e < NENG; e = e + 1) begin : g_stub
         if (e != 4) begin : g_not4
             assign eng_busy[e] = 1'b0;
@@ -355,6 +394,46 @@ module tb_op_dispatch_pool;
                 if (bvalid) begin bready = 1'b1; ok = (bresp == 2'b00); g = 400; end
             end
             @(negedge clk); awvalid = 1'b0; wvalid = 1'b0; bready = 1'b0;
+        end
+    endtask
+
+    task automatic band_host_write(input logic [31:0] addr,
+                                   input logic [31:0] data,
+                                   output bit response_seen,
+                                   output logic [1:0] response);
+        integer g;
+        bit aw_seen, w_seen;
+        begin
+            response_seen = 1'b0;
+            response = 2'b00;
+            aw_seen = 1'b0;
+            w_seen = 1'b0;
+            g = 0;
+            @(negedge clk);
+            band_host_mode = 1'b1;
+            band_host_awaddr = addr;
+            band_host_awprot = 3'd0;
+            band_host_awvalid = 1'b1;
+            band_host_wdata = data;
+            band_host_wstrb = 4'hf;
+            band_host_wvalid = 1'b1;
+            while (g < 400 && !band_host_bvalid) begin
+                @(posedge clk);
+                if (band_host_awvalid && band_host_awready) aw_seen = 1'b1;
+                if (band_host_wvalid && band_host_wready) w_seen = 1'b1;
+                @(negedge clk);
+                g = g + 1;
+            end
+            if (band_host_bvalid && aw_seen && w_seen) begin
+                response_seen = 1'b1;
+                response = band_host_bresp;
+                band_host_bready = 1'b1;
+            end
+            @(negedge clk);
+            band_host_awvalid = 1'b0;
+            band_host_wvalid = 1'b0;
+            band_host_bready = 1'b0;
+            band_host_mode = 1'b0;
         end
     endtask
 
@@ -482,11 +561,18 @@ module tb_op_dispatch_pool;
     endtask
 
     string stim, name, outp;
-    integer cmd_qwords, ecase, i, c_n, in_n, oi_n;
+    integer cmd_qwords, start_amount, ecase, expected_engine_code;
+    integer expected_tasks, i, c_n, in_n, oi_n;
     logic [31:0] c_img [0:8191];
     logic [31:0] in_img [0:8191], oi_img [0:8191];
     bit ok;
     logic [31:0] value;
+    logic saved_dispatch_irq, saved_dispatch_error;
+    logic [7:0] saved_dispatch_error_code;
+    logic [31:0] saved_dispatch_completed_tasks;
+    integer host_probe_page;
+    bit band_host_response_seen;
+    logic [1:0] band_host_response;
 
     task automatic load_hex(input string fn, inout logic [31:0] mem [0:8191],
                             output integer count);
@@ -510,6 +596,10 @@ module tb_op_dispatch_pool;
         if (!$value$plusargs("OUT=%s", outp))  outp = "";
         if (!$value$plusargs("ECASE=%d", ecase)) ecase = 0;
         if (!$value$plusargs("CQWORDS=%d", cmd_qwords)) cmd_qwords = 0;
+        if (!$value$plusargs("AMOUNT=%d", start_amount)) start_amount = -1;
+        if (!$value$plusargs("EXPECTED_ENGINE_CODE=%d", expected_engine_code))
+            expected_engine_code = 0;
+        if (!$value$plusargs("EXPECTED_TASKS=%d", expected_tasks)) expected_tasks = 1;
         if (!$value$plusargs("PAGE=%d", page_idx)) page_idx = 0;
         page_base = POOL_BAND + 32'(page_idx) * POOL_PAGE_STRIDE;
         for (i = 0; i < 8192; i = i + 1) begin
@@ -527,6 +617,7 @@ module tb_op_dispatch_pool;
         load_hex({stim, "_out_init_words.hex"}, oi_img, oi_n);
         load_hex({stim, "_cmd_words.hex"}, c_img, c_n);
         if (cmd_qwords == 0) cmd_qwords = c_n / 2;
+        if (start_amount < 0) start_amount = cmd_qwords;
         $display("INFO %s: page=%0d base=%08x in=%0d out_init=%0d cmd_words=%0d cmd_qwords=%0d",
                  name, page_idx, page_base, in_n, oi_n, c_n, cmd_qwords);
         for (i = 0; i < in_n; i = i + 1) begin
@@ -548,7 +639,7 @@ module tb_op_dispatch_pool;
         check(ok, "descriptor OP = 1 (pool) accepted");
         pg_write(32'h14, CMD_BASE, ok);
         check(ok, "descriptor CMD_ADDR accepted");
-        pg_write(32'h18, 32'(cmd_qwords), ok);
+        pg_write(32'h18, 32'(start_amount), ok);
         check(ok, "descriptor CMD_AMOUNT accepted");
         pg_write(32'h1c, 32'hF001_9A11, ok);
         check(ok, "descriptor TAG accepted");
@@ -594,6 +685,37 @@ module tb_op_dispatch_pool;
         pg_read(32'h2c, value, ok);
         $display("INFO %s: RESULT_ENGINE = %0d", name, value[3:0]);
         check(ok && value[3:0] == 4'd4, "hardware routed to engine slot 4 (pooling)");
+        pg_read(32'h24, value, ok);
+        $display("INFO %s: RESULT_TASKS = %0d expected=%0d", name, value,
+                 expected_tasks);
+        check(ok && value == 32'(expected_tasks),
+              "RKOP RESULT_TASKS reports selected pooling page result");
+        pg_read(32'h30, value, ok);
+        $display("INFO %s: ENGINE_ERROR_CODE = %02x expected=%02x", name,
+                 value[7:0], expected_engine_code);
+        check(ok && value[7:0] == 8'(expected_engine_code),
+              "RKOP ENGINE_ERROR_CODE reports selected pooling page fault");
+
+        // Host traffic can move the AXI response selector after RKOP completes.
+        // It must not move the independently captured dispatcher result selector.
+        saved_dispatch_irq = pool_dispatch_irq;
+        saved_dispatch_error = pool_dispatch_error;
+        saved_dispatch_error_code = pool_dispatch_error_code;
+        saved_dispatch_completed_tasks = pool_dispatch_completed_tasks;
+        host_probe_page = (page_idx == N_PAGES - 1) ? page_idx - 1 : page_idx + 1;
+        band_host_write(POOL_BAND + 32'(host_probe_page) * POOL_PAGE_STRIDE + 32'h0c,
+                        32'd2, band_host_response_seen, band_host_response);
+        check(band_host_response_seen && band_host_response == 2'b10,
+              "sibling-page empty acknowledge completed with explicit SLVERR");
+        check(int'(band.aw_page_q) == host_probe_page,
+              "host AW traffic moved the AXI transaction selector to a sibling");
+        check(band.dispatch_page_valid_q && int'(band.dispatch_page_q) == page_idx,
+              "RKOP selector retained the page index captured at dispatch start");
+        check((pool_dispatch_irq === saved_dispatch_irq) &&
+              (pool_dispatch_error === saved_dispatch_error) &&
+              (pool_dispatch_error_code === saved_dispatch_error_code) &&
+              (pool_dispatch_completed_tasks === saved_dispatch_completed_tasks),
+              "sibling host AW traffic cannot redirect RKOP completion/error/task status");
 
         // ---- read the output BO back --------------------------------------
         if (outp != "") begin : DUMP

@@ -484,7 +484,7 @@ module ypcb_dual_endpoint_top #(
         .s_axil_rdata(gemm_rdata), .s_axil_rresp(gemm_rresp),
         .s_axil_rvalid(gemm_rvalid),
         .s_axil_rready(s_axil_rready && read_resp_target_q == T_GEMM),
-        .irq(gemm_irq), .busy(gemm_busy),
+        .irq(gemm_irq), .busy(gemm_busy), .error(), .error_code(),
         .mem_req_valid(gemm_mem_req_valid), .mem_req_ready(gemm_mem_req_ready),
         .mem_req_write(gemm_mem_req_write), .mem_req_addr(gemm_mem_req_addr),
         .mem_req_wdata(gemm_mem_req_wdata),

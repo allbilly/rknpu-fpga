@@ -5,17 +5,20 @@ and the `unified` profile's source list, then runs the mailbox->AXI scaffolding
 checks for each downstream-error hole index (a SLVERR quarantines the reviewed
 bridge by design, so one error transaction is exercised per session).
 
-This is the sibling of `test_merged_scaffold_bench.py` (Image A). It exists
-because the unified image is the project's deliverable and, until this bench,
-had a bitstream but NO functional evidence at all: nothing had ever driven the
-merged address decode through the real mailbox transport.
+This is the sibling of `test_merged_scaffold_bench.py` (Image A). It exercises
+the unified address map over the real mailbox transport and adds one narrow
+RKOP-to-EW ADD smoke plus optional FDIV and ew-int descriptor/rearm smokes; it
+does not replace the operation-family corpus.
 
-What it proves is deliberately narrow: every page of the unified map answers its
-identity, the shared 64 KiB window round-trips, the sparse aperture REAL banks
-round-trip, page writes do not alias, and the deliberate holes (especially
-Image B's OLD pooling-band range 0x0002_0000) fail closed with SLVERR instead of
-silently aliasing the relocated pages. It is NOT a family replay: no engine job
-is executed here.
+What it proves is deliberately narrow: engine pages answer their identities,
+RKOP accepts descriptor register access, the shared 64 KiB window and sparse
+aperture REAL banks round-trip, page writes do not alias, and deliberate holes
+(including 0x0002_1000..0x0002_2FFF after RKOP at 0x0002_0000) fail closed with
+SLVERR instead of aliasing. The bench submits one tiny EW ADD job through RKOP.
+With `FDIV_CMD_FILE`, it then ACKs/rearms and submits FDIV op 5 through slot 5
+to the same EW page, checking eight exact 0.125 outputs. With the `EWINT_*`
+fixture files it ACKs/rearms again and submits one masked INT16 ADD job through
+slot 3. These bounded smokes are not a six-family corpus replay.
 
 No Vivado, no synthesis, no hardware. Skipped when Icarus is unavailable.
 """
@@ -61,7 +64,7 @@ def guard_killed_vvp() -> bool:
 @unittest.skipUnless(shutil.which('iverilog') and shutil.which('vvp'),
                      'Icarus Verilog toolchain not installed')
 class UnifiedScaffoldBenchTests(unittest.TestCase):
-    def run_bench(self, hole: int) -> str:
+    def run_bench(self, hole: int, extra_args: tuple[str, ...] = ()) -> str:
         spec = tool.load_spec(profile='unified')
         sources = [str(ROOT / name) for name in spec['sources']]
         with tempfile.TemporaryDirectory(prefix='unified-bench-') as tmp:
@@ -76,7 +79,8 @@ class UnifiedScaffoldBenchTests(unittest.TestCase):
                                       text=True, timeout=180)
             self.assertEqual(compiled.returncode, 0,
                              f'compile failed:\n{compiled.stdout}\n{compiled.stderr}')
-            ran = subprocess.run([shutil.which('vvp'), str(binary)], cwd=ROOT,
+            run_argv = [shutil.which('vvp'), str(binary), *extra_args]
+            ran = subprocess.run(run_argv, cwd=ROOT,
                                  capture_output=True, text=True, timeout=1800)
             output = ran.stdout + ran.stderr
             # A heat-soaked host guard SIGKILLs CPU-active processes, which looks
@@ -101,7 +105,7 @@ class UnifiedScaffoldBenchTests(unittest.TestCase):
                     raise unittest.SkipTest(
                         f'BLOCKED-BY-HOST-THERMAL: the host guard killed the unified '
                         f'bench (hole {hole}) on {attempts} attempts; rerun in a cool window')
-                ran = subprocess.run([shutil.which('vvp'), str(binary)], cwd=ROOT,
+                ran = subprocess.run(run_argv, cwd=ROOT,
                                      capture_output=True, text=True, timeout=1800)
                 output = ran.stdout + ran.stderr
             self.assertEqual(ran.returncode, 0, output[-3000:])
@@ -121,6 +125,67 @@ class UnifiedScaffoldBenchTests(unittest.TestCase):
                 # a FATAL inside the bench.
                 self.assertIn(f'pages={EXPECTED_PAGES}', output)
                 self.assertIn('checks=', output)
+
+    def test_fdiv_and_ewint_descriptors_rearm_on_the_real_unified_top(self):
+        """Dispatch EW FP16, FDIV and ew-int jobs through one real top."""
+        with tempfile.TemporaryDirectory(prefix='unified-fdiv-stage-') as temp:
+            stage_dir = Path(temp)
+            staged = subprocess.run(
+                [sys.executable,
+                 str(ROOT / 'tools/merged/stage_ew_page_case.py'),
+                 '--family', 'ew-fp16', '--case', 'fdiv_p1_n8',
+                 '--out-dir', str(stage_dir)],
+                cwd=ROOT, capture_output=True, text=True, timeout=600)
+            self.assertEqual(staged.returncode, 0,
+                             staged.stdout + staged.stderr)
+            fdiv_cmd = stage_dir / 'fdiv_p1_n8_cmd_words.hex'
+            self.assertTrue(fdiv_cmd.is_file())
+
+            ewint_case = 'int16_add_c8_w1'
+            staged = subprocess.run(
+                [sys.executable,
+                 str(ROOT / 'tools/merged/stage_ew_page_case.py'),
+                 '--family', 'ew-int', '--case', ewint_case,
+                 '--out-dir', str(stage_dir)],
+                cwd=ROOT, capture_output=True, text=True, timeout=600)
+            self.assertEqual(staged.returncode, 0,
+                             staged.stdout + staged.stderr)
+
+            # Stage the pinned source oracle and byte mask as 32-bit words for
+            # the testbench comparator; no arithmetic or layout conversion is
+            # performed. Only the first output cache line is read by this
+            # bounded top-level smoke, while the dispatcher corpus separately
+            # checks the full 4096-byte masked BO.
+            capture = (ROOT / 'build/rk3588-example-captures/ew-int/cases' /
+                       ewint_case)
+            expected = (capture / 'expected.bin').read_bytes()
+            mask = (capture / 'expected.mask.bin').read_bytes()
+            self.assertEqual(len(expected), 4096)
+            self.assertEqual(len(mask), 4096)
+
+            def write_words(data: bytes, path: Path) -> None:
+                if len(data) % 4:
+                    raise ValueError(f'{path.name}: input is not whole 32-bit words')
+                path.write_text(''.join(
+                    f'{int.from_bytes(data[i:i + 4], "little"):08x}\n'
+                    for i in range(0, len(data), 4)))
+
+            expected_file = stage_dir / 'ewint_expected_words.hex'
+            mask_file = stage_dir / 'ewint_mask_words.hex'
+            write_words(expected[:64], expected_file)
+            write_words(mask[:64], mask_file)
+
+            output = self.run_bench(0, (
+                f'+FDIV_CMD_FILE={fdiv_cmd}',
+                f'+EWINT_CMD_FILE={stage_dir / (ewint_case + "_cmd_words.hex")}',
+                f'+EWINT_A_FILE={stage_dir / (ewint_case + "_a_words.hex")}',
+                f'+EWINT_B_FILE={stage_dir / (ewint_case + "_b_words.hex")}',
+                f'+EWINT_EXPECTED_FILE={expected_file}',
+                f'+EWINT_MASK_FILE={mask_file}',
+            ))
+            self.assertIn('PASS YPCB_UNIFIED_FDIV_REARM op=5 slot=5', output)
+            self.assertIn('PASS YPCB_UNIFIED_EWINT_DISPATCH op=4 slot=3', output)
+            self.assertIn(PASS_MARK, output)
 
 
 if __name__ == '__main__':

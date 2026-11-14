@@ -55,6 +55,36 @@ def f32(bits: int) -> float:
 
 
 class CorpusOracleTests(unittest.TestCase):
+    def test_report_denominator_is_recomputed_from_all_manifests(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('dispatcher_corpus', SWEEP)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+
+        summary = module.corpus_inventory_summary()
+        manifests = ROOT / 'build/rk3588-example-captures'
+        entries = 0
+        numeric = 0
+        execution_only = 0
+        status_counts = {}
+        for family in module.MANIFEST_FAMILIES:
+            rows = json.loads((manifests / family / 'manifest.json').read_text())['cases']
+            entries += len(rows)
+            for row in rows:
+                status = row.get('status', 'UNSPECIFIED')
+                status_counts[status] = status_counts.get(status, 0) + 1
+                if status == 'BLOCKED':
+                    continue
+                if family == 'fdiv-systematic' or row.get('oracle') == 'none':
+                    execution_only += 1
+                else:
+                    numeric += 1
+
+        self.assertEqual(summary['total_entries'], entries)
+        self.assertEqual(summary['numeric_comparable_cases'], numeric)
+        self.assertEqual(summary['execution_only_cases'], execution_only)
+        self.assertEqual(summary['statuses'], status_counts)
+
     def test_sweep_uses_the_device_capture(self):
         src = SWEEP.read_text()
         body = src[src.index('def compare('):]
@@ -87,6 +117,39 @@ class CorpusOracleTests(unittest.TestCase):
         self.assertIn("row.get('status') == 'BLOCKED'", src)
         self.assertIn("'READY_DEVICE_CAPTURED_ENGINE_REFUSED'", src)
 
+    def test_dispatch_inventory_preserves_manifest_only_blockers(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('dispatcher_corpus', SWEEP)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+
+        for family, capture_family, expected, blocked in (
+                ('ew-int', 'ew-int', 18, 3),
+                ('pooling', 'pooling', 21, 2)):
+            with self.subTest(family=family):
+                capdir = (ROOT / 'build/rk3588-example-captures' /
+                          capture_family / 'cases')
+                inventory = module.case_inventory(family, capdir)
+                self.assertEqual(len(inventory), expected)
+                self.assertEqual(sum(row['status'] == 'BLOCKED'
+                                     for row in inventory.values()), blocked)
+
+    def test_sweep_acceptance_keeps_skips_in_manifest_denominator(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('dispatcher_corpus', SWEEP)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+
+        partial = module.sweep_acceptance(total=3, passed=2, skipped=1)
+        self.assertEqual(partial['total'], 3)
+        self.assertEqual(partial['runnable_total'], 2)
+        self.assertTrue(partial['runnable_passed'])
+        self.assertFalse(partial['configured_passed'])
+        self.assertEqual(partial['acceptance_status'],
+                         'RUNNABLE_CASES_PASS_WITH_SKIPS_NOT_FULL_CORPUS')
+        failed = module.sweep_acceptance(total=3, passed=1, skipped=1)
+        self.assertFalse(failed['runnable_passed'])
+
     def test_c32_capture_compares_against_its_device_bo(self):
         import importlib.util
         spec = importlib.util.spec_from_file_location('dispatcher_corpus', SWEEP)
@@ -108,6 +171,175 @@ class CorpusOracleTests(unittest.TestCase):
         self.assertEqual(metrics['oracle'], 'device_out.bin')
         self.assertEqual(metrics['elements'], 2048)
         self.assertGreater(metrics['failures'], 0)
+
+    def test_c32_fp32_untouched_tail_is_byte_exact(self):
+        """Computed-value tolerance must not admit a write into the BO tail."""
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('dispatcher_corpus', SWEEP)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+
+        case = 'conv_simple_fp16_1x1_c32_h8_w8_oc32'
+        fixture = ROOT / 'build/rk3588-example-captures/conv-simple/cases' / case
+        device = (fixture / 'device_out.bin').read_bytes()
+        self.assertEqual(len(device), 8192)
+        self.assertEqual(device[6144:], bytes(8192 - 6144))
+
+        with tempfile.TemporaryDirectory() as temp:
+            dump = Path(temp) / 'exact-device-dump.hex'
+            words = struct.unpack(f'<{len(device) // 4}I', device)
+            dump.write_text(''.join(f'{word:08x}\n' for word in words))
+            ok, _, metrics = module.compare('conv-simple', case, dump)
+            self.assertTrue(ok)
+            self.assertEqual(metrics['untouched_tail_byte_mismatches'], 0)
+
+            # A small finite FP32 value is within the 0.001 arithmetic
+            # tolerance, but bytes in this untouched tail must still fail.
+            words = list(words)
+            words[6144 // 4] = struct.unpack('<I', struct.pack('<f', 1e-5))[0]
+            dump.write_text(''.join(f'{word:08x}\n' for word in words))
+            ok, detail, metrics = module.compare('conv-simple', case, dump)
+
+        self.assertFalse(ok)
+        self.assertIn('failures=0', detail)
+        self.assertIn('untouched-tail byte mismatches=4', detail)
+        self.assertEqual(metrics['untouched_tail_byte_mismatches'], 4)
+
+    def test_conv_comparison_rejects_short_or_oversized_bo_dumps(self):
+        """A matching prefix is not evidence for a complete output BO."""
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('dispatcher_corpus', SWEEP)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+
+        case = 'conv_simple_fp16_1x1_c32_h8_w8_oc32'
+        fixture = ROOT / 'build/rk3588-example-captures/conv-simple/cases' / case
+        device = (fixture / 'device_out.bin').read_bytes()
+        with tempfile.TemporaryDirectory() as temp:
+            dump = Path(temp) / 'surface.hex'
+
+            def write(payload):
+                words = struct.unpack(f'<{len(payload) // 4}I', payload)
+                dump.write_text(''.join(f'{word:08x}\n' for word in words))
+
+            write(device)
+            ok, _, _ = module.compare('conv-simple', case, dump)
+            self.assertTrue(ok)
+
+            write(device[:-4])
+            ok, detail, _ = module.compare('conv-simple', case, dump)
+            self.assertFalse(ok)
+            self.assertIn('complete BO dump 8188 B != device BO 8192 B', detail)
+
+            write(device + bytes(4))
+            ok, detail, _ = module.compare('conv-simple', case, dump)
+            self.assertFalse(ok)
+            self.assertIn('complete BO dump 8196 B != device BO 8192 B', detail)
+
+    def test_staged_hashes_accepts_prefix_files_from_case_stager(self):
+        """The stager emits siblings named <case>_*.hex, not a case directory."""
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('dispatcher_corpus', SWEEP)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            stem = root / 'case-a'
+            payloads = {
+                'case-a_meta.json': b'{"case":"case-a"}\n',
+                'case-a_a_words.hex': b'00003c00\n',
+                'case-a_cmd_words.hex': b'0000000000000000\n',
+                'case-b_meta.json': b'{"case":"case-b"}\n',
+            }
+            for name, data in payloads.items():
+                (root / name).write_bytes(data)
+
+            got = module.staged_hashes(stem)
+            self.assertEqual(set(got), {
+                'case-a_meta.json', 'case-a_a_words.hex', 'case-a_cmd_words.hex'})
+            self.assertNotIn('case-b_meta.json', got)
+            self.assertEqual(got['case-a_a_words.hex'],
+                             module.sha_file(root / 'case-a_a_words.hex'))
+
+    def test_conv_dump_span_comes_from_declared_staged_output_bo(self):
+        """Never infer the transport length from whichever oracle is present."""
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('dispatcher_corpus', SWEEP)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            stem = root / 'small-conv'
+            metadata = stem.with_name('small-conv_meta.json')
+            metadata.write_text(json.dumps({
+                'buffers': [
+                    {'name': 'input', 'bytes': 4096},
+                    {'name': 'out', 'bytes': 512},
+                ],
+            }))
+            self.assertEqual(module.staged_buffer_bytes(stem, 'out'), 512)
+            self.assertEqual(module.staged_buffer_bytes(stem, 'input'), 4096)
+
+            metadata.write_text(json.dumps({'buffers': [
+                {'name': 'out', 'bytes': 512},
+                {'name': 'out', 'bytes': 1024},
+            ]}))
+            with self.assertRaisesRegex(ValueError, 'found \\[512, 1024\\]'):
+                module.staged_buffer_bytes(stem, 'out')
+
+        runner = SWEEP.read_text()
+        bench = (ROOT / 'tests/tb_op_dispatch_conv.sv').read_text()
+        self.assertIn("f'+OUTBYTES={staged_buffer_bytes(stem, \"out\")}'", runner)
+        self.assertIn('k2 < output_bytes / 4', bench)
+
+    def test_ewint_dispatch_comparison_uses_full_bo_mask(self):
+        """Assert every masked byte, including expected zero-valued lanes."""
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('dispatcher_corpus', SWEEP)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+
+        case = 'int16_add_c8_w1'
+        fixture = ROOT / 'build/rk3588-example-captures/ew-int/cases' / case
+        expected = (fixture / 'expected.bin').read_bytes()
+        mask = (fixture / 'expected.mask.bin').read_bytes()
+        asserted_zero = next(i for i, (value, enabled) in
+                             enumerate(zip(expected, mask))
+                             if enabled and value == 0)
+        with tempfile.TemporaryDirectory() as temp:
+            dump = Path(temp) / 'ewint.hex'
+
+            def write_dump(payload):
+                words = struct.unpack(f'<{len(payload) // 4}I', payload)
+                dump.write_text(''.join(f'{word:08x}\n' for word in words))
+
+            write_dump(expected)
+            ok, _, metrics = module.compare('ew-int', case, dump)
+            self.assertTrue(ok)
+            self.assertEqual(metrics['asserted_bytes'], sum(v != 0 for v in mask))
+            self.assertFalse(metrics['oracle_is_device_capture'])
+            self.assertEqual(metrics['oracle_kind'], 'host-python-formula')
+            self.assertEqual(metrics['output_bytes'], len(expected))
+
+            corrupted = bytearray(expected)
+            corrupted[asserted_zero] = 1
+            write_dump(corrupted)
+            ok, detail, _ = module.compare('ew-int', case, dump)
+            self.assertFalse(ok)
+            self.assertIn('mismatches=1', detail)
+
+            # Unknowns must not be coerced to zero and accepted against an
+            # expected zero in an asserted lane.
+            words = struct.unpack(f'<{len(expected) // 4}I', expected)
+            first_word = asserted_zero // 4
+            dump.write_text(''.join('xxxxxxxx\n' if i == first_word else
+                                    f'{word:08x}\n'
+                                    for i, word in enumerate(words)))
+            ok, detail, _ = module.compare('ew-int', case, dump)
+            self.assertFalse(ok)
+            self.assertIn('mismatches=', detail)
 
     def test_gemm_scatter_rule_reproduces_the_device_surface(self):
         """`expected.bin` scattered by align_out must equal `device_out.bin`."""

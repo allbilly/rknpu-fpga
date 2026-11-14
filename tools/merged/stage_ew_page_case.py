@@ -356,19 +356,33 @@ def main(argv: list[str]) -> int:
     if len(tasks_words_qword) > declared:
         # The file carries trailing padding QWORD(s) beyond `regcmd_words`. DO NOT
         # truncate them: the conv page must DELIVER the full stream. Its source
-        # records that under-sending the 52-word family by one word leaves the
+        # records that under-sending the 52-QWORD conv family by one QWORD leaves the
         # decoder "in STREAM at word_index_q=51 with busy=1 forever"
         # (rtl/cmac/experimental/runtime/rk_conv_runtime_page_axi.sv:352-373).
-        # Truncating to the declared count made the stager tidy and hung the
-        # engine. The AMOUNT submitted is therefore the FULL file length.
+        # Truncating to the declared count made the stager tidy and hung that
+        # engine. Keep the padding words in the raw BO; each family below sets
+        # START_AMOUNT according to its backend contract.
         extra = tasks_words_qword[declared:]
         if any(w != 0 for w in extra):
             raise SystemExit(
                 f'command BO has {len(tasks_words_qword)} QWORDs, declares '
                 f'{declared}, and the {len(extra)} extra QWORD(s) are NOT all '
                 'zero: refusing -- a non-zero tail is not padding')
-        # keep the padding words; amount_qwords below uses the full length
-    amount_qwords = len(tasks_words_qword)
+        # keep the padding words in the raw BO
+    raw_bo_qwords = len(tasks_words_qword)
+    # The RK CMAC GEMM page's START_AMOUNT is the hardware backend body count,
+    # not the capture allocation length. Its DMA validates amount == 45 and
+    # fetches QWORDs 0..48 (45 body + 4 fixed tail commands); captured QWORD 49
+    # is zero padding that remains part of the staged/read-back raw BO.
+    if args.family == 'gemm':
+        if raw_bo_qwords != 50 or tasks_words_qword[49] != 0:
+            raise SystemExit(
+                f'GEMM raw BO must be exactly 50 QWORDs with zero padding at '
+                f'QWORD 49; got {raw_bo_qwords} QWORDs and '
+                f'tail={tasks_words_qword[-1] if tasks_words_qword else None!r}')
+        amount_qwords = 45
+    else:
+        amount_qwords = raw_bo_qwords
     if len(tasks) != 1:
         raise SystemExit(f'expected exactly one task, found {len(tasks)}: '
                          'the page bench replays a single terminal task')
@@ -379,10 +393,11 @@ def main(argv: list[str]) -> int:
         'job_json_sha256': sha_file(case_dir / 'job.json'),
         'regcmd_sha256_raw': sha_file(cmd_src),
         'regcmd_sha256_patched': hashlib.sha256(patched_cmd).hexdigest(),
-        # regcmd_words in job.json is a QWORD count. START_AMOUNT is also a QWORD
-        # count (rk_ew_dma: command_end = address + amount<<3). Reporting the
-        # 32-bit WORD count here made the DMA overrun the BO and fault code 3.
-        'regcmd_words_qwords': len(tasks_words_qword),
+        # job.json and the raw BO extent are recorded separately from
+        # START_AMOUNT. They usually match after padding policy; the GEMM
+        # backend is the explicit exception (45 body QWORDs, 50 raw BO QWORDs).
+        'regcmd_words_qwords': raw_bo_qwords,
+        'raw_bo_qwords': raw_bo_qwords,
         'start_amount_qwords': amount_qwords,
         'timeout_ns': job.get('timeout_ns'),
         'source_example': job.get('source_example'),

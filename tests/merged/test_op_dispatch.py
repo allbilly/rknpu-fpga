@@ -4,7 +4,7 @@ This guards `rtl/rk_op_dispatch.sv`, the module that closes the main structural
 gap of the project goal: **one task descriptor selects the engine**, instead of
 the host having to write whichever engine's own 4 KiB job-control page it wants.
 
-What the bench proves (tests/tb_op_dispatch.sv, 56 checks):
+What the bench proves (tests/tb_op_dispatch.sv, 62 checks):
   * every defined OP routes to exactly ONE engine slot, and no other engine sees
     start_valid (never two engines started in the same clock);
   * CMD_ADDR / CMD_AMOUNT reach the selected engine VERBATIM -- no arithmetic,
@@ -48,7 +48,7 @@ RTL = 'rtl/rk_op_dispatch.sv'
 TB = 'tests/tb_op_dispatch.sv'
 TOP = 'tb_op_dispatch'
 PASS_MARK = 'PASS_OP_DISPATCH'
-EXPECTED_CHECKS = 56
+EXPECTED_CHECKS = 62
 
 
 class OpDispatchTests(unittest.TestCase):

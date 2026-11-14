@@ -33,7 +33,8 @@
 // Plusargs
 //   STIM=<prefix>   prefix for _cmd_words.hex / _in_words.hex / _out_init_words.hex
 //   NAME=<case>     display tag
-//   CQWORDS=<n>     command QWORD count
+//   CQWORDS=<n>     complete raw command BO QWORD count (50)
+//   AMOUNT=<n>      GEMM body START_AMOUNT (45)
 //   ECASE=<n>       expected RESULT_CODE (default 0)
 //
 // No Vivado, no synthesis, no hardware.
@@ -68,6 +69,7 @@ module tb_op_dispatch_gemm_repeat;
     // ---- dispatcher job bus ---------------------------------------------
     wire [NENG-1:0]    eng_start_valid, eng_start_ready;
     wire [NENG*32-1:0] eng_start_address, eng_start_amount;
+    wire [31:0] eng_start_tag;
     wire [NENG-1:0]    eng_busy, eng_done, eng_error;
     wire [NENG*8-1:0]  eng_error_code;
     wire [NENG*32-1:0] eng_completed_tasks;
@@ -91,6 +93,7 @@ module tb_op_dispatch_gemm_repeat;
         .s_axil_rvalid(rvalid), .s_axil_rready(rready),
         .eng_start_valid(eng_start_valid), .eng_start_ready(eng_start_ready),
         .eng_start_address(eng_start_address), .eng_start_amount(eng_start_amount),
+        .eng_start_tag(eng_start_tag),
         .eng_busy(eng_busy), .eng_done(eng_done), .eng_error(eng_error),
         .eng_error_code(eng_error_code), .eng_completed_tasks(eng_completed_tasks),
         .irq(irq), .busy(disp_busy), .done(disp_done), .error(disp_error),
@@ -124,7 +127,7 @@ module tb_op_dispatch_gemm_repeat;
         .desc_op(8'd2),                        // OP_GEMM
         .desc_addr(eng_start_address[31:0]),   // VERBATIM
         .desc_amount(eng_start_amount[31:0]),  // VERBATIM
-        .desc_tag(32'd0),
+        .desc_tag(eng_start_tag),
         .desc_ready(seq_desc_ready),
         // BUG E FIX: absolute launch-register addresses = page base + offset.
         // The band normalises the child itself, so no [11:0] slice is needed here.
@@ -159,7 +162,9 @@ module tb_op_dispatch_gemm_repeat;
     wire [15:0] gemm_mem_req_wdata;
     wire gemm_mem_rsp_valid, gemm_mem_rsp_ready, gemm_mem_rsp_error;
     wire [15:0] gemm_mem_rsp_rdata;
-    wire gemm_busy, gemm_irq;
+    wire gemm_busy, gemm_irq, gemm_error;
+    wire [7:0] gemm_error_code;
+    wire [31:0] gemm_completed_tasks;
 
     // ---- arbitration over the shared window (the proven top's pattern) ----
     // Declared here because the arbiter consumes them and the bridge instance
@@ -277,7 +282,7 @@ module tb_op_dispatch_gemm_repeat;
     end
 
 
-    // ---- the pooling band -------------------------------------------------
+    // ---- the GEMM page ----------------------------------------------------
     rk_cmac_gemm_axi page (
         .clk(clk), .rst_n(rst_n),
         // memory_ready must NOT depend on this page's own busy (circular: the
@@ -304,22 +309,19 @@ module tb_op_dispatch_gemm_repeat;
         .mem_req_wdata(gemm_mem_req_wdata),
         .mem_rsp_valid(gemm_mem_rsp_valid), .mem_rsp_ready(gemm_mem_rsp_ready),
         .mem_rsp_rdata(gemm_mem_rsp_rdata), .mem_rsp_error(gemm_mem_rsp_error),
-        .busy(gemm_busy), .irq(gemm_irq)
+        .busy(gemm_busy), .irq(gemm_irq),
+        .completed_tasks(gemm_completed_tasks),
+        .error(gemm_error), .error_code(gemm_error_code)
     );
 
-    // ---- dispatcher job bus: slot 4 IS the real pooling band --------------
-    // The band's REAL completion is `irq` (= |pg_irq), which a page raises when
-    // it publishes a result; `busy` is the real run indicator. The earlier form
-    // fabricated done from a start pulse plus !busy, which let the dispatcher
-    // report success with the engine never having run.
-    // GEMM is SLOT 1 (slot_for_op: OP_GEMM -> 1). Binding it to slot 4 left slot 1
-    // as a dead stub, so the dispatcher never saw completion even though the engine
-    // ran and wrote 64 beats. Use the page's REAL busy and irq.
+    // ---- dispatcher job bus: GEMM is slot 1 -------------------------------
+    // Bind completion, error/code and the held task count to the actual page
+    // outputs; no synthesized status or success constants are used.
     assign eng_busy[1]  = gemm_busy;
     assign eng_done[1]  = gemm_irq;
-    assign eng_error[1] = 1'b0;
-    assign eng_error_code[1*8 +: 8] = 8'h00;
-    assign eng_completed_tasks[1*32 +: 32] = 32'd1;
+    assign eng_error[1] = gemm_error;
+    assign eng_error_code[1*8 +: 8] = gemm_error_code;
+    assign eng_completed_tasks[1*32 +: 32] = gemm_completed_tasks;
     for (genvar e = 0; e < NENG; e = e + 1) begin : g_stub
         if (e != 1) begin : g_not1
             assign eng_busy[e] = 1'b0;
@@ -480,7 +482,7 @@ module tb_op_dispatch_gemm_repeat;
     endtask
 
     string stim, name, outp;
-    integer cmd_qwords, ecase, i, c_n, in_n, wt_n;
+    integer raw_cmd_qwords, start_amount, ecase, i, c_n, in_n, wt_n;
     logic [31:0] c_img [0:8191];
     logic [31:0] in_img [0:8191], wt_img [0:8191];
     bit ok;
@@ -520,7 +522,8 @@ module tb_op_dispatch_gemm_repeat;
     initial begin : RUN
         if (!$value$plusargs("STIM=%s", stim)) stim = "";
         if (!$value$plusargs("NAME=%s", name)) name = "gemm_repeat";
-        if (!$value$plusargs("CQWORDS=%d", cmd_qwords)) cmd_qwords = 45;
+        if (!$value$plusargs("CQWORDS=%d", raw_cmd_qwords)) raw_cmd_qwords = 50;
+        if (!$value$plusargs("AMOUNT=%d", start_amount)) start_amount = 45;
         rst_n = 1'b0; repeat (10) @(posedge clk); rst_n = 1'b1;
         repeat (5) @(posedge clk);
 
@@ -531,6 +534,9 @@ module tb_op_dispatch_gemm_repeat;
         load_hex({stim, "_input_words.hex"}, in_img, in_n);
         load_hex({stim, "_weight_words.hex"}, wt_img, wt_n);
         load_hex({stim, "_cmd_words.hex"}, c_img, c_n);
+        if (c_n != raw_cmd_qwords * 2 || raw_cmd_qwords != 50 || start_amount != 45)
+            $fatal(1, "GEMM raw/body lengths disagree: words=%0d raw_qwords=%0d amount=%0d",
+                   c_n, raw_cmd_qwords, start_amount);
         $display("INFO %s: input=%0d weight=%0d cmd_words=%0d", name, in_n, wt_n, c_n);
         for (i = 0; i < in_n; i = i + 1) wn_write(IN_BASE + 32'(i * 4), in_img[i], ok);
         for (i = 0; i < wt_n; i = i + 1) wn_write(W_BASE + 32'(i * 4), wt_img[i], ok);
@@ -540,7 +546,7 @@ module tb_op_dispatch_gemm_repeat;
         // ---------------- JOB 1 --------------------------------------------
         pg_write(32'h10, 32'd2, ok);            // OP = GEMM
         pg_write(32'h14, CMD_BASE, ok);
-        pg_write(32'h18, 32'(cmd_qwords), ok);
+        pg_write(32'h18, 32'(start_amount), ok);
         pg_write(32'h1c, 32'h6E11_0C01, ok);
         pg_write(32'h0c, 32'd1, ok);            // SUBMIT
         begin : WAIT1
@@ -557,6 +563,11 @@ module tb_op_dispatch_gemm_repeat;
         $display("INFO %s: JOB1 RESULT_CODE=%02x ACK_REFUSED=%0d",
                  name, j1_code, j1_ack_refused);
         check(j1_code == 0, "job 1 completed with RESULT_CODE=0x00");
+        $display("INFO %s: JOB1 RESULT_TASKS=%0d PAGE_TASKS=%0d ENGINE_CODE=%02x",
+                 name, disp_result_tasks, gemm_completed_tasks, disp_engine_code);
+        check(disp_result_tasks == 32'd1 && gemm_completed_tasks == 32'd1 &&
+              disp_engine_code == 8'd0,
+              "job 1 captured the GEMM page's held successful task result");
 
         // Snapshot job 1's output region for the numerical comparison.
         for (i = 0; i < 1024; i = i + 1) wn_read(OUT_BASE + 32'(i * 4), j1_dump[i], ok);
@@ -567,7 +578,7 @@ module tb_op_dispatch_gemm_repeat;
         seq_ack_writes = 0;
         pg_write(32'h10, 32'd2, ok);
         pg_write(32'h14, CMD_BASE, ok);
-        pg_write(32'h18, 32'(cmd_qwords), ok);
+        pg_write(32'h18, 32'(start_amount), ok);
         pg_write(32'h1c, 32'h6E11_0C02, ok);
         pg_write(32'h0c, 32'd1, ok);
         begin : WAIT2
@@ -586,6 +597,11 @@ module tb_op_dispatch_gemm_repeat;
                  name, j2_code, j2_ack_refused, j2_ack_writes);
         check(j2_code == 0,
               "job 2 completed with RESULT_CODE=0x00 (FINDING 7 fixed)");
+        $display("INFO %s: JOB2 RESULT_TASKS=%0d PAGE_TASKS=%0d ENGINE_CODE=%02x",
+                 name, disp_result_tasks, gemm_completed_tasks, disp_engine_code);
+        check(disp_result_tasks == 32'd1 && gemm_completed_tasks == 32'd1 &&
+              disp_engine_code == 8'd0,
+              "job 2 captured the GEMM page's held successful task result");
         check(j2_ack_refused == 0,
               "job 2's acknowledge was ACCEPTED (the page had a result to clear)");
         check(j2_ack_writes == 1,

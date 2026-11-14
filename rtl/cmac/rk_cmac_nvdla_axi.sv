@@ -64,7 +64,7 @@ module rk_cmac_nvdla_axi #(
 
     // The controller samples this count only on done/error. One terminal task.
     assign core_completed_tasks = core_done && !core_error ? 32'd1 : 32'd0;
-    rk_cmac_job_control control(.*);
+    rk_cmac_job_control control(.*, .result_tasks(), .result_error(), .result_code());
     rk_cmac_nvdla_dma #(.TIMEOUT_CYCLES(TIMEOUT_CYCLES),
                         .OUTPUT_FP16(OUTPUT_FP16)) engine (
         .clk(clk), .rst_n(rst_n), .start_valid(core_start_valid), .start_ready(core_start_ready),

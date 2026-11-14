@@ -17,6 +17,8 @@ What this gate asserts
   * RKOP identity; operands + command BO staged at the **fixture manifest**
     addresses; the four descriptor fields accepted; SUBMIT accepted;
   * `RESULT_CODE = 0x00` and `RESULT_TAG` echo;
+  * `RESULT_TASKS` is captured from the GEMM page's held count, not a bench
+    constant or the expired `core_done` pulse;
   * `RESULT_ENGINE = 1` (the hardware chose the GEMM slot);
   * the engine actually ran (a non-zero read/write count);
   * **the output is numerically correct** against the frozen reference under the
@@ -68,7 +70,8 @@ TOP = 'tb_op_dispatch_gemm'
 PASS_MARK = 'PASS_OP_DISPATCH_GEMM'
 FAMILY = 'gemm'
 CASE = 'gemm_m1_n16_k32'
-CQWORDS = 45                      # body QWORDs; the DMA fetches 392 B (49 QWORDs)
+RAW_BO_QWORDS = 50                # complete immutable staged command BO
+BODY_QWORDS = 45                  # START_AMOUNT; DMA fetches 392 B (49 QWORDs)
 TOLERANCE_ABS = 0.1               # proven runner's tolerance for this case
 # ORACLE: the fixture's own DEVICE capture, exactly as the proven GEMM runner
 # stages it (`tools/cmac/run_gemm_fp32_axi.py:127` reads
@@ -110,7 +113,8 @@ class OpDispatchGemmTests(unittest.TestCase):
     def tearDownClass(cls):
         shutil.rmtree(cls.tmp, ignore_errors=True)
 
-    def _build_and_run(self, sim: str, build_dir: Path) -> tuple[str, Path]:
+    def _build_and_run(self, sim: str, build_dir: Path, *,
+                       amount: int = BODY_QWORDS, ecase: int = 0) -> tuple[str, Path]:
         prefix = [str(ROOT / f) for f in RTL] + [str(ROOT / TB)]
         if sim == 'icarus':
             binp = build_dir / 'gemm.vvp'
@@ -132,7 +136,8 @@ class OpDispatchGemmTests(unittest.TestCase):
             runner = [str(obj / 'sim')]
         stem = str(self.stim / CASE)
         run = subprocess.run(runner + [f'+STIM={stem}', f'+NAME={CASE}',
-                                      f'+CQWORDS={CQWORDS}', '+ECASE=0',
+                                      f'+CQWORDS={RAW_BO_QWORDS}', f'+AMOUNT={amount}',
+                                      f'+ECASE={ecase}',
                                       f'+OUT={self.out}-{sim}'],
                              cwd=ROOT, capture_output=True, text=True, timeout=3600)
         return run.stdout + run.stderr, Path(f'{self.out}-{sim}_out.hex')
@@ -188,6 +193,19 @@ class OpDispatchGemmTests(unittest.TestCase):
             out, dump = self._build_and_run('icarus', Path(d))
             self._assert_result(out, dump, 'Icarus')
 
+    @unittest.skipUnless(shutil.which('iverilog') and shutil.which('vvp'),
+                         'Icarus toolchain not installed')
+    def test_malformed_amount_50_propagates_gemm_error_code_7(self):
+        """A raw 50-QWORD BO is intact, but 50 is not the GEMM body amount."""
+        with tempfile.TemporaryDirectory(prefix='gmi-error-') as d:
+            out, dump = self._build_and_run('icarus', Path(d), amount=50, ecase=7)
+        self.assertIn(PASS_MARK, out, out)
+        self.assertRegex(out, r'RESULT_CODE = 07 \(expected 00000007\)')
+        self.assertRegex(out, r'ENGINE_ERROR_CODE = 07')
+        self.assertRegex(out, r'RESULT_TASKS = 0')
+        self.assertRegex(out, r'mem_reqs=0 writes=0')
+        self.assertFalse(dump.is_file(), 'error control must not produce output dump')
+
     @unittest.skipUnless(shutil.which('verilator'), 'Verilator not installed')
     def test_under_verilator(self):
         with tempfile.TemporaryDirectory(prefix='gmvl-') as d:
@@ -233,6 +251,31 @@ class OpDispatchGemmTests(unittest.TestCase):
                       f'the slot binding does not read the page busy wire '
                       f'({busy_wire})')
 
+    def test_slot1_task_count_is_the_real_gemm_page_output(self):
+        src = (ROOT / TB).read_text()
+        page_start = src.index('rk_cmac_gemm_axi page (')
+        page_block = src[page_start:src.index('    );', page_start)]
+        match = re.search(r'\.completed_tasks\((\w+)\)', page_block)
+        self.assertIsNotNone(match,
+                             'the shipped GEMM page completed_tasks output is not bound')
+        count_wire = match.group(1)
+        self.assertIn(f'assign eng_completed_tasks[1*32 +: 32] = {count_wire};', src,
+                      'dispatcher slot 1 must consume the page count, not a test constant')
+        self.assertNotRegex(src,
+                            r'assign\s+eng_completed_tasks\[1\*32\s*\+:\s*32\]\s*=\s*32.d1',
+                            'a constant slot-1 count masks the real page contract')
+
+    def test_slot1_error_and_code_are_the_real_gemm_page_outputs(self):
+        src = (ROOT / TB).read_text()
+        page_start = src.index('rk_cmac_gemm_axi page (')
+        page_block = src[page_start:src.index('    );', page_start)]
+        error = re.search(r'\.error\((\w+)\)', page_block)
+        code = re.search(r'\.error_code\((\w+)\)', page_block)
+        self.assertIsNotNone(error)
+        self.assertIsNotNone(code)
+        self.assertIn(f'assign eng_error[1] = {error.group(1)};', src)
+        self.assertIn(f'assign eng_error_code[1*8 +: 8] = {code.group(1)};', src)
+
     def test_addresses_come_from_the_fixture_manifest(self):
         from tools.merged.stage_ew_page_case import BANK_GEMM
         manifest = json.loads(
@@ -246,6 +289,23 @@ class OpDispatchGemmTests(unittest.TestCase):
                 f'{name} bank {BANK_GEMM[name]:#x} != fixture manifest {want:#x}; '
                 'a mismatch produces a command stream the engine accepts but '
                 'computes wrong answers from, with NO error reported')
+
+    def test_stager_keeps_full_raw_bo_but_emits_45_qword_body_amount(self):
+        meta = json.loads((self.stim / f'{CASE}_meta.json').read_text())
+        command_words = (self.stim / f'{CASE}_cmd_words.hex').read_text().splitlines()
+        self.assertEqual(meta['raw_bo_qwords'], 50)
+        self.assertEqual(meta['regcmd_words_qwords'], 50)
+        self.assertEqual(meta['start_amount_qwords'], 45)
+        self.assertEqual(len(command_words), 100,
+                         'the raw staged BO must retain all 50 QWORDs')
+
+    def test_dispatcher_corpus_keeps_raw_bo_and_body_amount_distinct(self):
+        from tools.merged.run_dispatcher_corpus import gemm_command_lengths
+
+        meta = json.loads((self.stim / f'{CASE}_meta.json').read_text())
+        self.assertEqual(gemm_command_lengths(meta), (50, 45))
+        with self.assertRaisesRegex(ValueError, 'raw BO length'):
+            gemm_command_lengths({**meta, 'raw_bo_qwords': 45})
 
     def test_multi_row_shape_against_the_device_surface(self):
         """An m2 shape, verified against the DEVICE surface -- the class that a
@@ -271,13 +331,23 @@ class OpDispatchGemmTests(unittest.TestCase):
                                 '--out-dir', str(self.stim)],
                                cwd=ROOT, check=True, capture_output=True, timeout=900)
                 stem = str(self.stim / CASE_M2)
-            # The sweep built a Verilator binary; reuse it if present, else skip.
-            sim = ROOT / 'build/dispatcher-corpus/gemm/obj-gemm/sim'
-            if not sim.is_file():
-                self.skipTest('no corpus GEMM binary to drive the m2 case')
+            # Compile this test against the current bench. Reusing the corpus
+            # binary can silently run an older START_AMOUNT ABI (it predates
+            # the distinction between the 50-QWORD BO and 45-QWORD body count).
+            if not shutil.which('iverilog') or not shutil.which('vvp'):
+                self.skipTest('Icarus toolchain not installed')
+            sim = Path(d) / 'gemm_m2.vvp'
+            prefix = [str(ROOT / f) for f in RTL] + [str(ROOT / TB)]
+            compile_run = subprocess.run(
+                [shutil.which('iverilog'), '-g2012', '-Itests',
+                 '-Irtl/vendor/nvdla', '-DDESIGNWARE_NOEXIST',
+                 '-o', str(sim), '-s', TOP] + prefix,
+                cwd=ROOT, capture_output=True, text=True, timeout=1800)
+            self.assertEqual(compile_run.returncode, 0, compile_run.stderr[-3000:])
             out = Path(d) / 'dump'
-            run = subprocess.run([str(sim), f'+STIM={stem}', f'+NAME={CASE_M2}',
-                                  '+CQWORDS=45', '+ECASE=0', f'+OUT={out}'],
+            run = subprocess.run([shutil.which('vvp'), str(sim),
+                                   f'+STIM={stem}', f'+NAME={CASE_M2}',
+                                   '+CQWORDS=50', '+AMOUNT=45', '+ECASE=0', f'+OUT={out}'],
                                  cwd=ROOT, capture_output=True, text=True, timeout=1800)
             text = run.stdout + run.stderr
             self.assertIn(PASS_MARK, text, f'm2 case did not pass:\n{text[-2000:]}')

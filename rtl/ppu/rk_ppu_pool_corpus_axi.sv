@@ -530,6 +530,10 @@ module rk_ppu_pool_corpus_axi #(
     input  logic        s_axil_rready,
     output logic        irq,
     output logic        busy,
+    // Sticky result status for the selected band-page dispatcher lane.
+    output logic        page_result_error,
+    output logic [7:0]  page_result_code,
+    output logic [31:0] page_result_tasks,
     output logic        mem_req_valid,
     input  logic        mem_req_ready,
     output logic        mem_req_write,
@@ -566,6 +570,9 @@ module rk_ppu_pool_corpus_axi #(
     assign engine_start_valid = rst_n && launch_pending;
     assign irq = rst_n && result_valid;
     assign busy = rst_n && (active || launch_pending);
+    assign page_result_error = rst_n && result_valid && result_error;
+    assign page_result_code = (rst_n && result_valid) ? result_code : 8'd0;
+    assign page_result_tasks = (rst_n && result_valid) ? result_tasks : 32'd0;
     assign s_axil_awready = rst_n && !have_aw && !bvalid;
     assign s_axil_wready = rst_n && !have_w && !bvalid;
     assign s_axil_arready = rst_n && !rvalid;

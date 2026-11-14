@@ -73,7 +73,7 @@ module tb_cmac_gemm_page;
         .s_axil_arvalid(arvalid), .s_axil_arready(arready),
         .s_axil_rdata(rdata), .s_axil_rresp(rresp),
         .s_axil_rvalid(rvalid), .s_axil_rready(rready),
-        .irq(irq), .busy(busy),
+        .irq(irq), .busy(busy), .error(), .error_code(),
         .mem_req_valid(mem_req_valid), .mem_req_ready(mem_req_ready),
         .mem_req_write(mem_req_write), .mem_req_addr(mem_req_addr),
         .mem_req_wdata(mem_req_wdata),

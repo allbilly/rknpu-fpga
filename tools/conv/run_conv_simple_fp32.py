@@ -47,6 +47,7 @@ RTL = [
     'rtl/cmac/rk_cmac_writer.sv', 'rtl/cmac/rk_cmac_output_nvdla.sv',
     'rtl/cmac/rk_cmac_fp32_writer.sv', 'rtl/cmac/rk_cmac_output_fp32.sv',
     'rtl/cmac/rk_cmac_frame_output.sv', 'rtl/cmac/rk_conv_output_atom.sv',
+    'rtl/cmac/rk_frame_stage.sv',
     'rtl/cmac/rk_conv_output_c1c2_fp32.sv', 'rtl/cmac/rk_cmac_rw_arbiter.sv',
     'rtl/cmac/rk_conv_simple_profile.sv', 'rtl/cmac/rk_conv_3x3_valid_c4_front.sv',
     'rtl/cmac/rk_conv_simple_core.sv', 'rtl/cmac/rk_conv_simple_dma.sv',

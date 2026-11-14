@@ -48,6 +48,7 @@ module tb_op_dispatch_integration;
     // ---- dispatcher job bus ---------------------------------------------
     wire [NENGINES-1:0]    eng_start_valid, eng_start_ready;
     wire [NENGINES*32-1:0] eng_start_address, eng_start_amount;
+    wire [31:0] eng_start_tag;
     wire [NENGINES-1:0]    eng_busy, eng_done, eng_error;
     wire [NENGINES*8-1:0]  eng_error_code;
     wire [NENGINES*32-1:0] eng_completed_tasks;
@@ -72,6 +73,7 @@ module tb_op_dispatch_integration;
         .s_axil_rvalid(rvalid), .s_axil_rready(rready),
         .eng_start_valid(eng_start_valid), .eng_start_ready(eng_start_ready),
         .eng_start_address(eng_start_address), .eng_start_amount(eng_start_amount),
+        .eng_start_tag(eng_start_tag),
         .eng_busy(eng_busy), .eng_done(eng_done), .eng_error(eng_error),
         .eng_error_code(eng_error_code),
         .eng_completed_tasks(eng_completed_tasks),
@@ -121,7 +123,7 @@ module tb_op_dispatch_integration;
         .desc_op(8'd3),                 // EW-FP16: the descriptor's OP
         .desc_addr(bus_addr),
         .desc_amount(bus_amount),
-        .desc_tag(32'h0),
+        .desc_tag(eng_start_tag),
         .desc_ready(eng_start_ready[0]),
         .page_base(32'h0002_3000),   // EW page base; the page slave takes [11:0]
         .engine_slot(seq_slot),

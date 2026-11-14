@@ -34,6 +34,11 @@ module rk_ew_axi #(
     output logic busy,
     // FINDING 6: real task count from rk_ew job control (previously internal).
     output logic [31:0] completed_tasks,
+    // Engine fault status is also exposed for descriptor-level dispatch. The
+    // page's IRQ covers both success and failure, so hiding these existing
+    // engine outputs would let RKOP mistake a failed job for a clean result.
+    output logic error,
+    output logic [7:0] error_code,
     output logic [3:0] m_axi_awid, m_axi_arid,
     output logic [30:0] m_axi_awaddr, m_axi_araddr,
     output logic [7:0] m_axi_awlen, m_axi_arlen,
@@ -72,6 +77,8 @@ module rk_ew_axi #(
     assign busy = core_busy;
     // FINDING 6: expose the already-computed count.
     assign completed_tasks = core_completed_tasks;
+    assign error = core_error;
+    assign error_code = core_error_code;
 
 
     rk_job_control control(.*);

@@ -92,6 +92,63 @@ class ConvRuntimeFp32PackContractTests(unittest.TestCase):
         self.assertEqual(cfg['input_bytes'], 4096)
         self.assertEqual(cfg['weight_bytes'], 2048)
         self.assertEqual(cfg['output_bytes'], 8192)
+        self.assertEqual(cfg['surface_add'], 2048)
+
+        # Reproduce the device-observed [c1][pixel][c2=4] placement. The
+        # eight four-channel planes map to 0,1,2,3,2,3,4,5; block 2 therefore
+        # overwrites block 1's aliased planes, while the final 2048 BO bytes
+        # are never addressed by this captured task.
+        atoms = cfg['output_height'] * cfg['output_width']
+
+        def output_offset(channel: int, pixel: int) -> int:
+            return ((channel // 16) * cfg['surface_add'] +
+                    ((channel % 16) // 4) * (atoms * 16) +
+                    pixel * 16 + (channel % 4) * 4)
+
+        plane_bases = [output_offset(channel, 0) // (atoms * 16)
+                       for channel in range(0, 32, 4)]
+        self.assertEqual(plane_bases, [0, 1, 2, 3, 2, 3, 4, 5])
+        for channel in range(8, 16):
+            self.assertEqual(output_offset(channel, 0),
+                             output_offset(channel + 8, 0))
+        self.assertEqual(max(output_offset(channel, atoms - 1) + 4
+                             for channel in range(32)), 6144)
+        self.assertEqual(output[6144:], bytes(8192 - 6144))
+
+    def test_registered_fp32_surface_walk_stays_inside_the_declared_bo(self) -> None:
+        """Exhaust every accepted FP32 lane/pixel against its decoded BO span."""
+        fp32_cases = []
+        for case in model.CASES:
+            loaded = model.load_case(case)
+            cfg = loaded['config']
+            if cfg['output_fp16']:
+                continue
+            fp32_cases.append(case)
+            atoms = cfg['output_height'] * cfg['output_width']
+            maximum_end = 0
+            for channel in range(cfg['output_channels']):
+                for pixel in range(atoms):
+                    offset = ((channel // 16) * cfg['surface_add'] +
+                              ((channel % 16) // 4) * atoms * 16 +
+                              pixel * 16 + (channel % 4) * 4)
+                    maximum_end = max(maximum_end, offset + 4)
+            self.assertLessEqual(
+                maximum_end, cfg['output_bytes'],
+                f'{case}: SURFACE_ADD walk ends at {maximum_end}, beyond the '
+                f'declared {cfg["output_bytes"]}-byte output BO')
+            self.assertEqual(cfg['output_bytes'], loaded['output_bytes'])
+
+        self.assertIn(CASE, fp32_cases)
+        self.assertGreaterEqual(len(fp32_cases), 2)
+
+    def test_fp32_writer_handshake_is_not_shortcut_by_the_layout_stage(self) -> None:
+        source = (ROOT / 'rtl/cmac/experimental/runtime/'
+                  'rk_conv_runtime_fp32_output.sv').read_text()
+        self.assertIn('writer_valid && writer_ready', source)
+        self.assertIn('writer_started_q && !writer_busy', source)
+        self.assertIn('writer_ack && !fault_q', source)
+        self.assertIn('writer_req_valid && !fault_q', source)
+        self.assertIn('writer_rsp_ready && !fault_q', source)
 
 
 if __name__ == '__main__':
