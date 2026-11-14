@@ -470,6 +470,27 @@ module ypcb_unified_top #(
     wire        seq_done, seq_error, seq_desc_ready, seq_ack_refused;
     wire [7:0]  seq_error_code;
     wire [3:0]  seq_active_slot;
+    logic [3:0] dispatch_seq_slot_q;
+    logic       dispatch_seq_complete_q;
+    wire        dispatch_seq_failed = seq_done && seq_error;
+
+    // The dispatcher accepts the selected slot before the sequencer has
+    // completed the five page writes. Keep stale page IRQ/error state hidden
+    // during that window, and retain the accepted slot so a sequencer failure
+    // can be reported through that slot's existing result path.
+    always_ff @(posedge clk or negedge reset_n) begin
+        if (!reset_n) begin
+            dispatch_seq_slot_q <= 4'hf;
+            dispatch_seq_complete_q <= 1'b0;
+        end else begin
+            if (|eng_start_valid) begin
+                dispatch_seq_slot_q <= onehot_to_slot(eng_start_valid);
+                dispatch_seq_complete_q <= 1'b0;
+            end else if (seq_done && !seq_error) begin
+                dispatch_seq_complete_q <= 1'b1;
+            end
+        end
+    end
 
     function automatic logic [2:0] slot_to_page(input logic [3:0] slot);
         begin
@@ -660,6 +681,10 @@ module ypcb_unified_top #(
     // Every slot is always ready: the dispatcher's start-ack is about picking a
     // slot, while the SEQUENCER owns the real four-write handshake downstream.
     // Driving bit 0 from the sequencer as well was a multiple-driver error.
+    // The result bindings below are qualified by `dispatch_seq_complete_q`, so
+    // a page's stale IRQ/error cannot finish a new descriptor before its launch
+    // writes complete. A sequencer failure is instead forwarded as the selected
+    // slot's error with its exact code in ENG_CODE.
     assign eng_start_ready = {NENG_DISP{1'b1}};
 
     // FINDING 6 (2026-11-13): real per-page completed-task counts. The pages
@@ -1681,11 +1706,17 @@ module ypcb_unified_top #(
 
     // ---- job-bus bindings (after all page instances) ----------------------
     assign eng_busy_bus[0]  = page_busy[PG_CONV];
-    assign eng_done_bus[0]  = page_done[PG_CONV];
-    assign eng_error_bus[0] = page_error[PG_CONV];
-    assign eng_error_code_bus[0*8 +: 8] = page_error_code[PG_CONV*8 +: 8];
+    assign eng_done_bus[0]  = dispatch_seq_complete_q && page_done[PG_CONV];
+    assign eng_error_bus[0] =
+        (dispatch_seq_failed && dispatch_seq_slot_q == 4'd0) ||
+        (dispatch_seq_complete_q && page_error[PG_CONV]);
+    assign eng_error_code_bus[0*8 +: 8] =
+        (dispatch_seq_failed && dispatch_seq_slot_q == 4'd0) ?
+        seq_error_code : page_error_code[PG_CONV*8 +: 8];
     // FINDING 6: the page's real count, not a constant.
-    assign eng_completed_tasks_bus[0*32 +: 32] = conv_completed_tasks;
+    assign eng_completed_tasks_bus[0*32 +: 32] =
+        (dispatch_seq_failed && dispatch_seq_slot_q == 4'd0) ?
+        32'd0 : conv_completed_tasks;
 
     assign eng_busy_bus[1]  = page_busy[PG_GEMM];
     // FIXED 2026-11-13: was `page_done[PG_GEMM]`, which is hard-tied to 1'b0
@@ -1695,11 +1726,17 @@ module ypcb_unified_top #(
     // exactly the dead-stub class the per-family gates exist to catch, but here
     // in the DELIVERABLE image rather than a bench. The page's real completion
     // is its held `irq`; its terminal error/code are now real status lanes too.
-    assign eng_done_bus[1]  = page_irq[PG_GEMM];
-    assign eng_error_bus[1] = page_error[PG_GEMM];
-    assign eng_error_code_bus[1*8 +: 8] = page_error_code[PG_GEMM*8 +: 8];
+    assign eng_done_bus[1]  = dispatch_seq_complete_q && page_irq[PG_GEMM];
+    assign eng_error_bus[1] =
+        (dispatch_seq_failed && dispatch_seq_slot_q == 4'd1) ||
+        (dispatch_seq_complete_q && page_error[PG_GEMM]);
+    assign eng_error_code_bus[1*8 +: 8] =
+        (dispatch_seq_failed && dispatch_seq_slot_q == 4'd1) ?
+        seq_error_code : page_error_code[PG_GEMM*8 +: 8];
     // FINDING 6: the page's real count.
-    assign eng_completed_tasks_bus[1*32 +: 32] = gemm_completed_tasks;
+    assign eng_completed_tasks_bus[1*32 +: 32] =
+        (dispatch_seq_failed && dispatch_seq_slot_q == 4'd1) ?
+        32'd0 : gemm_completed_tasks;
 
     // FINDING 4 (2026-11-13): `page_busy[PG_EW]` is tied to 1'b0 above, so this
     // lane was the CONSTANT 0 and rk_op_dispatch.sv:289 could never refuse a
@@ -1707,18 +1744,30 @@ module ypcb_unified_top #(
     // `ew_page_busy` (rtl/rk_ew_axi.sv:34), which has exactly one driver -- the
     // page port. Reading it here adds no driver and changes no aggregate.
     assign eng_busy_bus[2]  = ew_page_busy;
-    assign eng_done_bus[2]  = page_irq[PG_EW];
-    assign eng_error_bus[2] = page_error[PG_EW];
-    assign eng_error_code_bus[2*8 +: 8] = page_error_code[PG_EW*8 +: 8];
+    assign eng_done_bus[2]  = dispatch_seq_complete_q && page_irq[PG_EW];
+    assign eng_error_bus[2] =
+        (dispatch_seq_failed && dispatch_seq_slot_q == 4'd2) ||
+        (dispatch_seq_complete_q && page_error[PG_EW]);
+    assign eng_error_code_bus[2*8 +: 8] =
+        (dispatch_seq_failed && dispatch_seq_slot_q == 4'd2) ?
+        seq_error_code : page_error_code[PG_EW*8 +: 8];
     // FINDING 6: the page's real count.
-    assign eng_completed_tasks_bus[2*32 +: 32] = ew_completed_tasks;
+    assign eng_completed_tasks_bus[2*32 +: 32] =
+        (dispatch_seq_failed && dispatch_seq_slot_q == 4'd2) ?
+        32'd0 : ew_completed_tasks;
 
     assign eng_busy_bus[3]  = page_busy[PG_EWINT];
-    assign eng_done_bus[3]  = page_done[PG_EWINT];
-    assign eng_error_bus[3] = page_error[PG_EWINT];
-    assign eng_error_code_bus[3*8 +: 8] = page_error_code[PG_EWINT*8 +: 8];
+    assign eng_done_bus[3]  = dispatch_seq_complete_q && page_done[PG_EWINT];
+    assign eng_error_bus[3] =
+        (dispatch_seq_failed && dispatch_seq_slot_q == 4'd3) ||
+        (dispatch_seq_complete_q && page_error[PG_EWINT]);
+    assign eng_error_code_bus[3*8 +: 8] =
+        (dispatch_seq_failed && dispatch_seq_slot_q == 4'd3) ?
+        seq_error_code : page_error_code[PG_EWINT*8 +: 8];
     // FINDING 6: the page's real count.
-    assign eng_completed_tasks_bus[3*32 +: 32] = ew_int_completed_tasks;
+    assign eng_completed_tasks_bus[3*32 +: 32] =
+        (dispatch_seq_failed && dispatch_seq_slot_q == 4'd3) ?
+        32'd0 : ew_int_completed_tasks;
 
     assign eng_busy_bus[4]  = page_busy[PG_BAND];
     // FIXED 2026-11-13: was `page_done[PG_BAND]`, hard-tied to 1'b0 (PG_BAND is
@@ -1728,20 +1777,32 @@ module ypcb_unified_top #(
     // The band retains an aggregate IRQ for observers, but RKOP must consume
     // only the page selected by this launch's address. The selected child also
     // exports its sticky error/code and actual completed-task count.
-    assign eng_done_bus[4]  = pool_dispatch_irq;
-    assign eng_error_bus[4] = page_error[PG_BAND];
-    assign eng_error_code_bus[4*8 +: 8] = page_error_code[PG_BAND*8 +: 8];
-    assign eng_completed_tasks_bus[4*32 +: 32] = pool_dispatch_completed_tasks;
+    assign eng_done_bus[4]  = dispatch_seq_complete_q && pool_dispatch_irq;
+    assign eng_error_bus[4] =
+        (dispatch_seq_failed && dispatch_seq_slot_q == 4'd4) ||
+        (dispatch_seq_complete_q && page_error[PG_BAND]);
+    assign eng_error_code_bus[4*8 +: 8] =
+        (dispatch_seq_failed && dispatch_seq_slot_q == 4'd4) ?
+        seq_error_code : page_error_code[PG_BAND*8 +: 8];
+    assign eng_completed_tasks_bus[4*32 +: 32] =
+        (dispatch_seq_failed && dispatch_seq_slot_q == 4'd4) ?
+        32'd0 : pool_dispatch_completed_tasks;
 
     // FINDING 4: FDIV shares the EW page, so the same real busy signal. The
     // aggregate `page_busy[PG_EW]` stays tied to 0 on purpose (see the note at
     // the EW page instance): gating host transport for every EW job is an
     // uncharacterised change, and it is not needed for this fix.
     assign eng_busy_bus[5]  = ew_page_busy;
-    assign eng_done_bus[5]  = page_irq[PG_EW];
-    assign eng_error_bus[5] = page_error[PG_EW];
-    assign eng_error_code_bus[5*8 +: 8] = page_error_code[PG_EW*8 +: 8];
+    assign eng_done_bus[5]  = dispatch_seq_complete_q && page_irq[PG_EW];
+    assign eng_error_bus[5] =
+        (dispatch_seq_failed && dispatch_seq_slot_q == 4'd5) ||
+        (dispatch_seq_complete_q && page_error[PG_EW]);
+    assign eng_error_code_bus[5*8 +: 8] =
+        (dispatch_seq_failed && dispatch_seq_slot_q == 4'd5) ?
+        seq_error_code : page_error_code[PG_EW*8 +: 8];
     // FINDING 6: FDIV shares the EW page, so it reports the EW count.
-    assign eng_completed_tasks_bus[5*32 +: 32] = ew_completed_tasks;
+    assign eng_completed_tasks_bus[5*32 +: 32] =
+        (dispatch_seq_failed && dispatch_seq_slot_q == 4'd5) ?
+        32'd0 : ew_completed_tasks;
 
 endmodule

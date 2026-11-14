@@ -1,0 +1,93 @@
+{
+  "comparison_utc": "2026-11-14T20:02:30.322712Z",
+  "baseline_run": "conv-simple-20261105T215921Z",
+  "scope": "complete raw device output BO bytes; host expected.bin was not used",
+  "cases": {
+    "simple_conv_int8_5x5_c8_h8_w8_oc32": {
+      "capture_status": "OK",
+      "submit_ret": 0,
+      "capture_started_utc": "2026-11-14T20:00:41Z",
+      "capture_finished_utc": "2026-11-14T20:00:41Z",
+      "device": {
+        "board_compatible": [
+          "xunlong,orangepi-5",
+          "rockchip,rk3588s"
+        ],
+        "kernel": "6.18.24-current-rockchip64",
+        "major": 261,
+        "minor": 0,
+        "path": "/dev/accel/accel0",
+        "sysfs_device": "/sys/devices/platform/rknn"
+      },
+      "runner": {
+        "hostname": "orangepi5",
+        "kernel": "6.18.24-current-rockchip64",
+        "name": "rocket_run.py",
+        "python": "3.14.4",
+        "sha256": "a51de01f1b8da29e17142ec93f02995ba3a6187e6603a5a64f386d1ab3ab26cd",
+        "version": "1.0.0"
+      },
+      "fresh_output": {
+        "path": "/home/a/rknpu-fpga/build/rk3588-example-captures/results/20261114T195838Z-rk3588-int8-2cases/device-captures/simple_conv_int8_5x5_c8_h8_w8_oc32/out.bin",
+        "size_bytes": 1024,
+        "sha256": "6cf92c1c7ae4453461338c7e7decfcec62a837393e51d9bd3fc6a7314af38f3e",
+        "capture_json_sha256": "6cf92c1c7ae4453461338c7e7decfcec62a837393e51d9bd3fc6a7314af38f3e",
+        "hash_matches_capture": true
+      },
+      "nov5_baseline": {
+        "path": "/home/a/rknpu-fpga/build/rk3588-example-captures/results/conv-simple-20261105T215921Z/conv-simple/simple_conv_int8_5x5_c8_h8_w8_oc32/out.bin",
+        "size_bytes": 1024,
+        "sha256": "6cf92c1c7ae4453461338c7e7decfcec62a837393e51d9bd3fc6a7314af38f3e"
+      },
+      "full_buffer_byte_comparison": {
+        "equal": true,
+        "different_byte_count": 0,
+        "first_mismatch_offsets": [],
+        "lengths_equal": true
+      }
+    },
+    "simple_conv_int8_depthwise_3x3_c64_h8_w8_oc64_g64": {
+      "capture_status": "OK",
+      "submit_ret": 0,
+      "capture_started_utc": "2026-11-14T20:00:41Z",
+      "capture_finished_utc": "2026-11-14T20:00:41Z",
+      "device": {
+        "board_compatible": [
+          "xunlong,orangepi-5",
+          "rockchip,rk3588s"
+        ],
+        "kernel": "6.18.24-current-rockchip64",
+        "major": 261,
+        "minor": 0,
+        "path": "/dev/accel/accel0",
+        "sysfs_device": "/sys/devices/platform/rknn"
+      },
+      "runner": {
+        "hostname": "orangepi5",
+        "kernel": "6.18.24-current-rockchip64",
+        "name": "rocket_run.py",
+        "python": "3.14.4",
+        "sha256": "a51de01f1b8da29e17142ec93f02995ba3a6187e6603a5a64f386d1ab3ab26cd",
+        "version": "1.0.0"
+      },
+      "fresh_output": {
+        "path": "/home/a/rknpu-fpga/build/rk3588-example-captures/results/20261114T195838Z-rk3588-int8-2cases/device-captures/simple_conv_int8_depthwise_3x3_c64_h8_w8_oc64_g64/out.bin",
+        "size_bytes": 4608,
+        "sha256": "2ffa3930ceab5790f3014ac3aafaa99d3f43754e4777c0df5524475a5ed311d6",
+        "capture_json_sha256": "2ffa3930ceab5790f3014ac3aafaa99d3f43754e4777c0df5524475a5ed311d6",
+        "hash_matches_capture": true
+      },
+      "nov5_baseline": {
+        "path": "/home/a/rknpu-fpga/build/rk3588-example-captures/results/conv-simple-20261105T215921Z/conv-simple/simple_conv_int8_depthwise_3x3_c64_h8_w8_oc64_g64/out.bin",
+        "size_bytes": 4608,
+        "sha256": "2ffa3930ceab5790f3014ac3aafaa99d3f43754e4777c0df5524475a5ed311d6"
+      },
+      "full_buffer_byte_comparison": {
+        "equal": true,
+        "different_byte_count": 0,
+        "first_mismatch_offsets": [],
+        "lengths_equal": true
+      }
+    }
+  }
+}

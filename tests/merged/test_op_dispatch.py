@@ -48,7 +48,7 @@ RTL = 'rtl/rk_op_dispatch.sv'
 TB = 'tests/tb_op_dispatch.sv'
 TOP = 'tb_op_dispatch'
 PASS_MARK = 'PASS_OP_DISPATCH'
-EXPECTED_CHECKS = 62
+EXPECTED_CHECKS = 64
 
 
 class OpDispatchTests(unittest.TestCase):

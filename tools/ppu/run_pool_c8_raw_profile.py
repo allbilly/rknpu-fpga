@@ -25,9 +25,6 @@ CAPTURE = FIXTURE / 'capture.json'
 RAW_COMMAND = FIXTURE / 'regcmd.bin'
 RTL = ROOT / 'rtl/ppu/rk_ppu_pool_c8_raw_profile.sv'
 TB = ROOT / 'tests/ppu_pooling/tb_ppu_pool_c8_raw_profile.sv'
-POOL_SOURCE = Path('/home/fedora/rk3588/examples/expt/pooling.py')
-REGISTER_SOURCE = Path('/home/fedora/rk3588/experimental/rockchip.py')
-EMITTER_SOURCE = Path('/home/fedora/rk3588/experimental/pool.py')
 TOP = 'tb_ppu_pool_c8_raw_profile'
 FILE_NAMES = ('capture.json', 'device_out.bin', 'in.bin', 'job.json',
               'out_init.bin', 'regcmd.bin', 'regcmd.txt')
@@ -36,6 +33,18 @@ SOURCE_HASHES = {
     'rockchip.py': '6b5630f962e2f38dc96936ad8c39bb374124584bd68a136f34db8c92af421e4d',
     'pool.py': 'dfe39e86686d1133e5731ecbc7056ae7d10163bc9af9db52aacf92f1f9482d70',
 }
+# Capture metadata keeps the original Fedora path. If that checkout was
+# relocated, use the existing local checkout; load_contract() hash-checks all
+# three files against SOURCE_HASHES before accepting the evidence.
+RK3588_ROOT = next(
+    (root for root in (Path('/home/fedora/rk3588'), Path('/home/a/rk3588'))
+     if all((root / relative).is_file() for relative in (
+         'examples/expt/pooling.py', 'experimental/rockchip.py',
+         'experimental/pool.py'))),
+    Path('/home/fedora/rk3588'))
+POOL_SOURCE = RK3588_ROOT / 'examples/expt/pooling.py'
+REGISTER_SOURCE = RK3588_ROOT / 'experimental/rockchip.py'
+EMITTER_SOURCE = RK3588_ROOT / 'experimental/pool.py'
 ERROR_MODES = {1: 2, 2: 3, 3: 1, 4: 1, 5: 3,
                6: 3, 7: 1, 8: 2, 9: 3, 10: 2}
 FATAL_RE = re.compile(r'(?:%Fatal|\bFATAL\b|\$fatal)', re.IGNORECASE)

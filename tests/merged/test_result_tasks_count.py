@@ -86,9 +86,8 @@ class TaskCountTests(unittest.TestCase):
         body = code(TOP)
         self.assertIn('.error(page_error[PG_GEMM])', body)
         self.assertIn('.error_code(page_error_code[PG_GEMM*8+:8])', body)
-        self.assertIn('assign eng_error_bus[1] = page_error[PG_GEMM];', body)
-        self.assertIn('assign eng_error_code_bus[1*8 +: 8] = page_error_code[PG_GEMM*8 +: 8];',
-                      body)
+        self.assertIn('dispatch_seq_complete_q && page_error[PG_GEMM]', body)
+        self.assertIn('seq_error_code : page_error_code[PG_GEMM*8 +: 8]', body)
         no_errors = re.search(r'PAGE_NO_ERROR_LANES\s*=\s*(.*?)\s*;', body, re.S).group(1)
         self.assertNotIn('PG_GEMM', no_errors)
 
@@ -98,7 +97,9 @@ class TaskCountTests(unittest.TestCase):
                           (2, 'ew_completed_tasks'), (3, 'ew_int_completed_tasks'),
                           (5, 'ew_completed_tasks')):
             self.assertRegex(
-                body, rf'assign eng_completed_tasks_bus\[{slot}\*32 \+: 32\] = {net};',
+                body, rf'assign eng_completed_tasks_bus\[{slot}\*32 \+: 32\]\s*=\s*'
+                rf'\(dispatch_seq_failed && dispatch_seq_slot_q == 4\'d{slot}\)\s*\?\s*'
+                rf'32\'d0\s*:\s*{net};',
                 f'slot {slot} still does not read {net}; RESULT_TASKS would be '
                 'a constant again')
 
@@ -121,7 +122,9 @@ class TaskCountTests(unittest.TestCase):
             r'pg_result_tasks\[[^;]+;',
             'the band task count must come from its selected corpus page')
         self.assertIn(
-            'assign eng_completed_tasks_bus[4*32 +: 32] = pool_dispatch_completed_tasks;',
+            'assign eng_completed_tasks_bus[4*32 +: 32] =\n'
+            '        (dispatch_seq_failed && dispatch_seq_slot_q == 4\'d4) ?\n'
+            '        32\'d0 : pool_dispatch_completed_tasks;',
             code(TOP), 'unified dispatcher slot 4 must consume the real band task count')
         self.assertIn('output logic        busy', header)
         self.assertIn('output logic        irq', header)

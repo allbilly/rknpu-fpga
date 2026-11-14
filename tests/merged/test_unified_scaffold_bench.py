@@ -14,7 +14,9 @@ What it proves is deliberately narrow: engine pages answer their identities,
 RKOP accepts descriptor register access, the shared 64 KiB window and sparse
 aperture REAL banks round-trip, page writes do not alias, and deliberate holes
 (including 0x0002_1000..0x0002_2FFF after RKOP at 0x0002_0000) fail closed with
-SLVERR instead of aliasing. The bench submits one tiny EW ADD job through RKOP.
+SLVERR instead of aliasing. The bench submits one tiny EW ADD job through RKOP,
+then checks that an engine error and a subsequent page-write refusal are both
+reported through RKOP.
 With `FDIV_CMD_FILE`, it then ACKs/rearms and submits FDIV op 5 through slot 5
 to the same EW page, checking eight exact 0.125 outputs. With the `EWINT_*`
 fixture files it ACKs/rearms again and submits one masked INT16 ADD job through
@@ -39,6 +41,7 @@ from tools.merged import vivado_merged_image as tool  # noqa: E402
 BENCH = 'tests/tb_ypcb_unified_top.sv'
 STUBS = 'tests/merged/merged_primitive_stubs.sv'
 PASS_MARK = 'PASS YPCB_UNIFIED_SCAFFOLD'
+SEQ_FAILURE_MARK = 'PASS YPCB_UNIFIED_SEQ_FAILURE result_code=07 engine_code=11 slot=2'
 GUARD_LOG = ROOT / 'build/verif/host_guard/guard.log'
 
 # Seven deliberate holes are exercised. The pooling-band identity probes are ON
@@ -110,6 +113,9 @@ class UnifiedScaffoldBenchTests(unittest.TestCase):
                 output = ran.stdout + ran.stderr
             self.assertEqual(ran.returncode, 0, output[-3000:])
             self.assertIn(PASS_MARK, output)
+            self.assertIn(SEQ_FAILURE_MARK, output,
+                          'the actual unified top did not report the sequencer '
+                          'page-write refusal through RKOP')
             self.assertIn(f'hole={hole}', output)
             return output
 

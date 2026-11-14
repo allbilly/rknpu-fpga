@@ -187,7 +187,8 @@ class UnifiedDispatchLaneTests(unittest.TestCase):
         self.assertNotIn('PG_GEMM', self.tied_error)
         self.assertIn('.error(page_error[PG_GEMM])', self.src)
         self.assertIn('.error_code(page_error_code[PG_GEMM*8+:8])', self.src)
-        self.assertIn('assign eng_error_bus[1] = page_error[PG_GEMM];', self.src)
+        self.assertIn('dispatch_seq_complete_q && page_error[PG_GEMM]', self.src)
+        self.assertIn('dispatch_seq_failed && dispatch_seq_slot_q == 4\'d1', self.src)
 
     def test_irq_is_the_page_completion_signal(self):
         """For busy+irq-only pages the slot must use `irq`, and irq must exist."""
@@ -232,11 +233,22 @@ class UnifiedDispatchLaneTests(unittest.TestCase):
     def test_gemm_and_band_bind_through_irq_specifically(self):
         """Name the two pages whose dead lane was found, so a regression is
         unmistakable rather than merely a count."""
-        self.assertIn('assign eng_done_bus[1]  = page_irq[PG_GEMM];', self.src,
+        self.assertIn('dispatch_seq_complete_q && page_irq[PG_GEMM]', self.src,
                       'GEMM slot 1 must bind its real page IRQ')
-        self.assertIn('assign eng_done_bus[4]  = pool_dispatch_irq;', self.src,
+        self.assertIn('dispatch_seq_complete_q && pool_dispatch_irq', self.src,
                       'pool slot 4 must bind the selected page IRQ, not the band '
                       'aggregate or a sibling page result')
+
+    def test_sequencer_status_is_visible_only_for_the_active_descriptor(self):
+        self.assertIn('wire        dispatch_seq_failed = seq_done && seq_error;', self.src)
+        self.assertIn('dispatch_seq_complete_q <= 1\'b0;', self.src)
+        self.assertIn('dispatch_seq_complete_q <= 1\'b1;', self.src)
+        for slot in range(6):
+            self.assertIn(
+                f'dispatch_seq_failed && dispatch_seq_slot_q == 4\'d{slot}',
+                self.src,
+                f'sequencer failure is not routed to selected slot {slot}')
+        self.assertIn('seq_error_code : page_error_code', self.src)
 
 
 if __name__ == '__main__':

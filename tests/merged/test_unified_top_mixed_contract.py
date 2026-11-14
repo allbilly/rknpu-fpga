@@ -95,7 +95,7 @@ class UnifiedTopMixedContractTests(unittest.TestCase):
         self.assertIn('.eng_start_tag(eng_start_tag)', top)
         self.assertIn('.desc_tag(eng_start_tag)', top)
         self.assertIn('.error(ew_page_error), .error_code(ew_page_error_code)', top)
-        self.assertIn('assign eng_error_bus[2] = page_error[PG_EW];', top)
+        self.assertIn('dispatch_seq_complete_q && page_error[PG_EW]', top)
         self.assertIn('dispatch_irq(pool_dispatch_irq)', top)
         self.assertIn('.dispatch_start_valid(eng_start_valid[4])', top)
         self.assertIn('if (dispatch_start_valid)', pool)
@@ -106,8 +106,9 @@ class UnifiedTopMixedContractTests(unittest.TestCase):
         self.assertNotIn('pg_result_error[aw_page_q]', pool)
         self.assertIn('page_result_error = rst_n && result_valid && result_error',
                       (ROOT / 'rtl/ppu/rk_ppu_pool_corpus_axi.sv').read_text())
-        self.assertIn('assign eng_error_bus[4] = page_error[PG_BAND];', top)
-        self.assertIn('assign eng_completed_tasks_bus[4*32 +: 32] = pool_dispatch_completed_tasks;', top)
+        self.assertIn('dispatch_seq_complete_q && page_error[PG_BAND]', top)
+        self.assertIn('dispatch_seq_failed && dispatch_seq_slot_q == 4\'d4', top)
+        self.assertIn('32\'d0 : pool_dispatch_completed_tasks;', top)
 
 
 if __name__ == '__main__':

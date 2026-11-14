@@ -43,12 +43,14 @@
 //   0x04  OP not routable in this build (engine page not instantiated)
 //   0x05  re-submit while a job is in flight
 //   0x06  engine refused start (start_ready low for longer than the watchdog)
-//   0x07  engine reported error (error_code forwarded from the engine)
+//   0x07  selected engine/page path failed (ENG_CODE forwards the engine or
+//         launch-sequencer reason)
 //   0x08  completion watchdog: engine claimed busy but never done/error
 //
-// The engine's own error_code is NOT overwritten by 0x07; it is forwarded in
-// the low bits of the result so a real engine fault stays diagnosable. Code 0x07
-// marks "the engine failed", the forwarded code says why.
+// The selected path's detailed code is NOT overwritten by 0x07; it is forwarded
+// in ENG_CODE so an engine fault or refused page-launch write stays diagnosable.
+// Code 0x07 marks "the selected execution path failed"; the forwarded code says
+// why.
 //
 // No Vivado, no synthesis, no hardware. Simulation-proven; this file does not
 // claim board behaviour.
@@ -103,7 +105,7 @@ module rk_op_dispatch #(
     output logic        done,          // one-cycle pulse on completion
     output logic        error,         // sticky until COMMAND=2 (clears)
     output logic [7:0]  error_code,    // see the table above
-    output logic [7:0]  engine_error_code,  // forwarded from the engine (0x07)
+    output logic [7:0]  engine_error_code,  // detailed engine/page-path reason
     output logic [31:0] result_tag,
     output logic [31:0] result_tasks,
     output logic [7:0]  result_engine   // which engine (index) ran, for proof
@@ -277,7 +279,7 @@ module rk_op_dispatch #(
                                     // Refused: report SLVERR, not OKAY.
                                     s_axil_bresp <= 2'b10;
                                     err_q <= 1'b1; err_code_q <= 8'd5;
-                                end else if (!have_op_q || !have_amount_q) begin
+                                end else if (!have_op_q || !have_addr_q || !have_amount_q) begin
                                     err_q <= 1'b1; err_code_q <= 8'd1; // incomplete desc
                                 end else if (op_q > OP_MAX) begin
                                     // Unknown OP: explicit refusal, by name.

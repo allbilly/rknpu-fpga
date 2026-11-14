@@ -20,14 +20,20 @@ FIXTURE = ROOT / 'tests/ppu_pooling/fixtures' / CASE
 RTL = ROOT / 'rtl/ppu/rk_ppu_pool_pad1_raw_profile.sv'
 TB = ROOT / 'tests/ppu_pooling/tb_ppu_pool_pad1_raw_profile.sv'
 RUNNER = Path(__file__).resolve()
-POOL_SOURCE = Path('/home/fedora/rk3588/examples/expt/pooling.py')
-REGISTER_SOURCE = Path('/home/fedora/rk3588/experimental/rockchip.py')
-EMITTER_SOURCE = Path('/home/fedora/rk3588/experimental/pool.py')
 SOURCE_HASHES = {
     'pooling.py': '2ba6c5ae06ffac0daeb0d64d13320ada4c4f26593b86248da7ea1e24e20e4f6e',
     'rockchip.py': '6b5630f962e2f38dc96936ad8c39bb374124584bd68a136f34db8c92af421e4d',
     'pool.py': 'dfe39e86686d1133e5731ecbc7056ae7d10163bc9af9db52aacf92f1f9482d70',
 }
+RK3588_ROOT = next(
+    (root for root in (Path('/home/fedora/rk3588'), Path('/home/a/rk3588'))
+     if all((root / relative).is_file() for relative in (
+         'examples/expt/pooling.py', 'experimental/rockchip.py',
+         'experimental/pool.py'))),
+    Path('/home/fedora/rk3588'))
+POOL_SOURCE = RK3588_ROOT / 'examples/expt/pooling.py'
+REGISTER_SOURCE = RK3588_ROOT / 'experimental/rockchip.py'
+EMITTER_SOURCE = RK3588_ROOT / 'experimental/pool.py'
 FILE_NAMES = ('capture.json', 'device_out.bin', 'in.bin', 'job.json',
               'out_init.bin', 'regcmd.bin', 'regcmd.txt')
 ERROR_MODES = {1: 2, 2: 3, 3: 1, 4: 1, 5: 3, 6: 3,

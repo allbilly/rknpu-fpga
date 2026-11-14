@@ -332,21 +332,36 @@ module tb_op_dispatch;
         check(seen_start == '0, "OP 0xFF started NO engine");
         clear_page();
 
-        // ---- 3. FAIL-CLOSED: zero amount ---------------------------------
+        // ---- 3. FAIL-CLOSED: address field must be present ----------------
+        // Address zero is a valid command-BO base for some families, so the
+        // value alone cannot distinguish an omitted field from an explicit 0.
+        // The descriptor's have_addr bit must gate SUBMIT.
+        pg_write(32'h10, 32'd0, ok);        // OP = CONV
+        pg_write(32'h18, 32'd4, ok);       // omit CMD_ADDR (default value is 0)
+        pg_write(32'h1c, 32'h44, ok);
+        pg_write(32'h0c, 32'd1, ok);       // SUBMIT
+        pg_read(32'h28, value, ok);
+        check(ok && value[7:0] == 8'h01,
+              $sformatf("missing CMD_ADDR refused with code 0x01 (got %02x)",
+                        value[7:0]));
+        check(seen_start == '0, "missing CMD_ADDR started NO engine");
+        clear_page();
+
+        // ---- 4. FAIL-CLOSED: zero amount ---------------------------------
         submit(8'd0, 32'h1000_1000, 32'd0, 32'h1, refused, code);
         check(refused && code == 8'h02,
               $sformatf("zero CMD_AMOUNT refused with 0x02 (got %02x)", code));
         check(seen_start == '0, "zero amount started NO engine");
         clear_page();
 
-        // ---- 4. FAIL-CLOSED: misaligned address --------------------------
+        // ---- 5. FAIL-CLOSED: misaligned address --------------------------
         submit(8'd0, 32'h1000_1002, 32'd4, 32'h1, refused, code);
         check(refused && code == 8'h03,
               $sformatf("misaligned CMD_ADDR refused with 0x03 (got %02x)", code));
         check(seen_start == '0, "misaligned address started NO engine");
         clear_page();
 
-        // ---- 5. FAIL-CLOSED: submit while busy ---------------------------
+        // ---- 6. FAIL-CLOSED: submit while busy ---------------------------
         force_never_done = 1;
         begin
             bit ok2;
@@ -378,7 +393,7 @@ module tb_op_dispatch;
         clear_page();
         seen_start = '0;
 
-        // ---- 6. FAIL-CLOSED: engine error forwards its code ---------------
+        // ---- 7. FAIL-CLOSED: engine error forwards its code ---------------
         force_error_engine = 1;
         submit(8'd2, 32'h2000_0000, 32'd8, 32'h22, refused, code);
         check(refused && code == 8'h07,
@@ -390,7 +405,7 @@ module tb_op_dispatch;
         clear_page();
         seen_start = '0;
 
-        // ---- 7. FAIL-CLOSED: engine refuses to start (watchdog) -----------
+        // ---- 8. FAIL-CLOSED: engine refuses to start (watchdog) -----------
         force_refuse_start = 1;
         submit(8'd0, 32'h1000_1000, 32'd4, 32'h33, refused, code);
         check(refused && code == 8'h06,
@@ -400,7 +415,7 @@ module tb_op_dispatch;
         clear_page();
         seen_start = '0;
 
-        // ---- 8. exactly one job at a time ---------------------------------
+        // ---- 9. exactly one job at a time ---------------------------------
         check(concurrent_max <= 1,
               "across the whole run, at most one engine was started at once");
 

@@ -37,8 +37,9 @@ class UnifiedTopGemmComparatorTests(unittest.TestCase):
         self.assertIn("assign error_code = rst_n ? result_code : 8'd0;", page)
         self.assertIn('.error(page_error[PG_GEMM])', top)
         self.assertIn('.error_code(page_error_code[PG_GEMM*8+:8])', top)
-        self.assertIn('assign eng_completed_tasks_bus[1*32 +: 32] = gemm_completed_tasks;', top)
-        self.assertIn('assign eng_error_bus[1] = page_error[PG_GEMM];', top)
+        self.assertIn('dispatch_seq_failed && dispatch_seq_slot_q == 4\'d1', top)
+        self.assertIn('32\'d0 : gemm_completed_tasks;', top)
+        self.assertIn('dispatch_seq_complete_q && page_error[PG_GEMM]', top)
         # The previous live pulse was sampled only after the result-valid IRQ.
         self.assertNotIn('assign completed_tasks = core_completed_tasks;', page)
 

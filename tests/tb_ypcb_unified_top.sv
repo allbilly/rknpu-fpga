@@ -824,6 +824,74 @@ module tb_ypcb_unified_top #(
             $display("PASS YPCB_UNIFIED_MIXED_SIX_FAMILY families=6 dispatched_jobs=7 order=ew-add,fdiv,ew-int,conv,pool-page0,gemm,gemm-repeat");
         end
 
+        // ---- 4d. sequencer launch failures reach the RKOP result registers --
+        // First make the real EW page latch an engine error using a nonzero but
+        // unsupported raw QWORD count. Then submit again: its COMMAND=2 ACK is
+        // refused because the page holds an error result, and the subsequent
+        // START_ADDRESS write is refused by rk_job_control. The top must report
+        // the sequencer's exact step code through RKOP rather than waiting for
+        // the dispatcher watchdog. This is deliberately last among engine jobs:
+        // the page's error result is sticky until reset.
+        begin : SEQUENCER_FAILURE_REPORT
+            integer tries;
+            logic [31:0] st;
+            write_word(PAGE_RKOP + 32'h0c, 32'd2);
+            write_word(PAGE_RKOP + 32'h10, 32'd3); // EW-FP16
+            write_word(PAGE_RKOP + 32'h14, EW_CMD_BANK);
+            write_word(PAGE_RKOP + 32'h18, 32'd1); // nonzero, rejected by EW DMA
+            write_word(PAGE_RKOP + 32'h1c, 32'hD15C_E001);
+            write_word(PAGE_RKOP + 32'h0c, 32'd1);
+            tries = 0;
+            read_word(PAGE_RKOP + 32'h08, st);
+            while ((st[5] == 1'b0) && (tries < 120)) begin
+                read_word(PAGE_RKOP + 32'h08, st);
+                tries = tries + 1;
+            end
+            if (st[5] !== 1'b1)
+                $fatal(1, "UNIFIED malformed EW descriptor did not terminate: STATUS=%08x",
+                       st);
+            expect_word(PAGE_RKOP + 32'h28, 32'd7,
+                        "EW engine failure uses RKOP code 0x07");
+            expect_word(PAGE_RKOP + 32'h30, 32'd7,
+                        "EW DMA error code is forwarded");
+            expect_word(PAGE_RKOP + 32'h20, 32'hD15C_E001,
+                        "failed EW descriptor tag is retained");
+            read_word(PAGE_RKEW + 32'h08, value);
+            if (value[3] !== 1'b1)
+                $fatal(1, "EW page did not retain its failed result: STATUS=%08x", value);
+
+            write_word(PAGE_RKOP + 32'h0c, 32'd2);
+            write_word(PAGE_RKOP + 32'h10, 32'd3);
+            write_word(PAGE_RKOP + 32'h14, EW_CMD_BANK);
+            write_word(PAGE_RKOP + 32'h18, 32'd22);
+            write_word(PAGE_RKOP + 32'h1c, 32'hD15C_E002);
+            write_word(PAGE_RKOP + 32'h0c, 32'd1);
+            tries = 0;
+            read_word(PAGE_RKOP + 32'h08, st);
+            while ((st[5] == 1'b0) && (tries < 120)) begin
+                read_word(PAGE_RKOP + 32'h08, st);
+                tries = tries + 1;
+            end
+            if (st[5] !== 1'b1)
+                $fatal(1, "UNIFIED refused EW relaunch did not terminate: STATUS=%08x",
+                       st);
+            expect_word(PAGE_RKOP + 32'h28, 32'd7,
+                        "sequencer refusal is host-visible as RKOP code 0x07");
+            expect_word(PAGE_RKOP + 32'h30, 32'h11,
+                        "sequencer START_ADDRESS refusal code 0x11 is forwarded");
+            expect_word(PAGE_RKOP + 32'h20, 32'hD15C_E002,
+                        "sequencer failure retains the new descriptor tag");
+            expect_word(PAGE_RKOP + 32'h24, 32'd0,
+                        "failed launch reports zero completed tasks");
+            expect_word(PAGE_RKOP + 32'h2c, 32'd2,
+                        "sequencer failure identifies EW slot 2");
+            if (dut.seq_error_code !== 8'h11)
+                $fatal(1, "sequencer internal failure code=%02x expected 11",
+                       dut.seq_error_code);
+            checks = checks + 1;
+            $display("PASS YPCB_UNIFIED_SEQ_FAILURE result_code=07 engine_code=11 slot=2");
+        end
+
         // ---- 5. deliberate holes must SLVERR, never alias ------------------
         // 0x0002_0000 is the active RKOP descriptor page. The old Image-B
         // pooling-band range after that page (0x0002_1000..0x0002_2FFF) remains

@@ -18,7 +18,14 @@ FIXTURE = ROOT / 'tests/ppu_pooling/fixtures' / CASE
 MANIFEST = FIXTURE / 'manifest.json'
 RTL = ROOT / 'rtl/ppu/rk_ppu_pool_avg_global3x5_c8_fp16_capture.sv'
 TB = ROOT / 'tests/ppu_pooling/tb_ppu_pool_avg_global3x5_c8_fp16_capture.sv'
-DONOR = Path('/home/fedora/rk3588/examples/expt/pooling.py')
+# The archived manifests name the original Fedora checkout. Resolve that same
+# pinned donor from the current checkout when it was relocated; load_contract()
+# still verifies its exact SHA-256 before use.
+RK3588_ROOT = next(
+    (root for root in (Path('/home/fedora/rk3588'), Path('/home/a/rk3588'))
+     if (root / 'examples/expt/pooling.py').is_file()),
+    Path('/home/fedora/rk3588'))
+DONOR = RK3588_ROOT / 'examples/expt/pooling.py'
 FILES = ('capture.json', 'device_out.bin', 'expected.bin', 'in.bin', 'job.json',
          'out_init.bin', 'regcmd.bin', 'regcmd.txt')
 TOP = 'tb_ppu_pool_avg_global3x5_c8_fp16_capture'
