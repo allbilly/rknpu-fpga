@@ -109,7 +109,7 @@ generated-check:
 	$(PYTHON) tools/conv/gen_conv_demo.py --check
 	$(PYTHON) tools/ppu/gen_pool_demo.py --check
 model-test: generated-check build/half_datapath.so
-	$(PYTHON) -m unittest discover -s tests -v
+	+$(if $(findstring n,$(firstword -$(MAKEFLAGS))),echo ,)$(PYTHON) -m unittest discover -s tests -v
 	$(PYTHON) tools/test_numeric.py
 vectors:
 	$(PYTHON) tools/gen_vectors.py
@@ -707,5 +707,5 @@ ddr-dual-host-npu-test: generated-check
 # OS-backed command/session cleanup and interruption controls; no hardware.
 .PHONY: process-controls
 process-controls: generated-check
-	$(PYTHON) -m unittest discover -s tests/process -v
-	$(PYTHON) -O -m unittest discover -s tests/process -v
+	+$(if $(findstring n,$(firstword -$(MAKEFLAGS))),echo ,)$(PYTHON) -m unittest discover -s tests/process -v
+	+$(if $(findstring n,$(firstword -$(MAKEFLAGS))),echo ,)$(PYTHON) -O -m unittest discover -s tests/process -v

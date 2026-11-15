@@ -20,6 +20,9 @@ class RegisteredMemoryRunnerTests(unittest.TestCase):
                 runner = root / 'tools/tinystories/run_memory.py'
                 runner.parent.mkdir(parents=True)
                 runner.write_bytes((ROOT / 'tools/tinystories/run_memory.py').read_bytes())
+                jobserver = root / 'tools/jobserver.py'
+                jobserver.parent.mkdir(parents=True, exist_ok=True)
+                jobserver.write_bytes((ROOT / 'tools/jobserver.py').read_bytes())
                 for name in ('rtl/tinystories/rk_shared_bram_regport.sv',
                              'tests/tinystories/tb_shared_bram_regport.sv'):
                     source = root / name
@@ -33,7 +36,8 @@ class RegisteredMemoryRunnerTests(unittest.TestCase):
                                     f'exit {returncode}\n')
                     tool.chmod(0o755)
                 result = subprocess.run([sys.executable, '-O', str(runner)],
-                                        env=dict(os.environ, PATH=str(bindir)),
+                                        env=dict(os.environ, PATH=str(bindir),
+                                                 MAKEFLAGS=''),
                                         capture_output=True, text=True, timeout=15)
                 self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
                 report = json.loads(next((root / 'build').rglob('report.json')).read_text())
