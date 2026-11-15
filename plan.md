@@ -58,7 +58,7 @@ are not a list of jobs to restart.
    with the shell tool's `background: true`; keep logs and wait for completion
     notifications. Use a fresh output directory for each evidence run.
 
-### Current next action — jobserver diagnosis and bounded repair (COMPLETED 2026-11-15 — evidence in the jobserver checkpoint at the end of this file; the next action is the run-4 gate)
+### Current next action — jobserver failure-family repair (COMPLETED 2026-11-15/16 — run-4 gate diagnosed, follow-on fixes applied + validated, conv control leg, run-5 gate **PASS**; evidence in the jobserver checkpoints at the end of this file; remaining: documented missing-artifact blockers only)
 
 Trace the affected Makefile recipes and their Python/subprocess/Verilator
 launch chain, then repair jobserver propagation for this family only. Start
@@ -1366,5 +1366,23 @@ Run-4 (log `build/full-regression/20261115T123021Z/make-test-k-j24.log`) surface
 3. Conv: controlled-load reproduction (run `conv-first-case-test` and `conv-3x3-c4-dma-test` in isolation, confirm steady-state well under caps) before any cap change; then re-run the full DAG at a machine-sustainable parallelism.
 
 **Fix status (2026-11-15, post run-4 exit):** fixes 1+2 applied via `/tmp/opencode/jobserver-v2/apply_run4_fixes.py` (all 4 replacements matched exactly once; `git diff` reviewed). Validation: `make -k -j2 process-controls` rc=0, zero `jobserver unavailable` warnings (jobserver fds live in-process via the `+` guards); `make -k -j2 tinystories-preparation-test` rc=0, zero warnings, 62 tests OK; serial reference `tests.tinystories.test_run_memory` rc=0 (asserted FAIL status/error strings unchanged — not a weakened expectation). **New finding during validation (diagnosed, fixed, not waived):** the session checkpoint record carried a systematic filename typo — the module is `tools/jobserver.py`, but the record (and therefore the staged fix) referenced `tools/joberver.py` (nonexistent), so the test's copy step raised `FileNotFoundError` on the first validation pass (`build/jobserver-review-fixes-20261115T142253Z/`: process-controls green, tinystories red). Corrected to the real name; zero `joberver` occurrences remain outside build artifacts, and the sources were always correct (`run_memory.py:7,19`, `run_whole_reset_control.py:159,234`, `run_capacity_parent.py` etc.). Clean pass: `build/jobserver-review-fixes2-20261115T142620Z/`. Fix 3 (conv) = isolated control leg + run-5 at `-j8`.
+**Conv control leg COMPLETE (2026-11-15):** `build/conv-load-repro/20261115T142700Z/` — both targets PASS in isolated serial make: `conv-first-case-test` rc=0 wall=395s (`PASS_CAPTURED_CONV_C8_H5_W5_OC8_RAW_STREAM_AND_WHOLE_BO` marker present), `conv-3x3-c4-dma-test` rc=0 wall=835s (all shapes, iverilog+verilator), zero `TimeoutExpired` in either log. The run-4 -j24 timeouts are therefore confirmed load-induced; the 60 s/300 s caps stand **unchanged** (no weakening).
 
 **Gate-parallelism note:** `-j24` is the jobserver stress point but overloads the 24-core machine for the serial-within-target convolution simulations. The caps (60 s/300 s) are calibrated for near-serial execution and are **not** weakened; the re-run uses a sustainable parallelism and records it. The jobserver remains exercised because any parallel `-j` parent make activates the pipe jobserver.
+
+## Run-5 gate: final result — 2026-11-15 (log `build/full-regression/20261115T144748Z/make-test-k-j8.log`, 3463 lines, `make -k -j8 test` rc=2)
+
+**GATE VERDICT: PASS.** The three make-level failures are exactly the documented missing-artifact set; all four run-4 diagnosed failures are resolved. Zero `jobserver unavailable` warnings, zero 5.055 mentions, zero `TimeoutExpired`.
+
+- **Resolved (green under the -j8 gate):**
+  - `process-controls` (Makefile:710): all 8 `test_owned_process` tests ok on **both** recipe lines (plain + `-O` runs) — the `+` guards keep the jobserver fds live in the unittest process.
+  - `tinystories-preparation-test` (Makefile:552): 62 tests OK, `test_run_memory` ok — the `tools/jobserver.py` temp-root copy + `MAKEFLAGS=''` hermetic runner env work; asserted FAIL status/error strings unchanged.
+  - `conv-first-case-test` (Makefile:129): PASS — `PASS_CAPTURED_CONV_C8_H5_W5_OC8_RAW_STREAM_AND_WHOLE_BO` marker present (log line 527), no timeouts.
+  - `conv-3x3-c4-dma-test` (Makefile:141): PASS — all shapes (stride2/valid/pad1_zero_frame) in both iverilog and verilator, no timeouts.
+  - `unified-top-scaffold-test`: `Ran 2 tests in 4653.198s OK` (heavy bench under -j8).
+- **Expected missing-artifact failures (3, unchanged from run-4):**
+  - `board-electrical-evidence-test` (Makefile:159): missing `ramtest.xdc` / `otpu.bit` / `flash-programming-audit.json` donor evidence.
+  - `host-jtag-preparation-test` (Makefile:548): missing `rk_jtag_dual.bit` + `dna_port None`.
+  - `model-test` (Makefile:112): `Ran 431 tests in 6270.653s`, failures=1, errors=4, skipped=1 — the **same five missing-artifact errors as run-4** (3 donor-file errors, `test_frozen_ew_files_untouched` on `build/verif/frozen_hashes.json`, donor-hash FAIL), zero jobserver errors; `tests/test_jobserver.py` 5/5 ok in the live-fd (`+`-guarded) environment, including the closed-advertised-pipe EBADF contract.
+- **Acceptance (unchanged from run-4):** failures ⊆ {board-electrical-evidence-test, host-jtag-preparation-test, model-test} ✓; zero `jobserver unavailable` ✓; zero 5.055 ✓; conv PASS marker present ✓. Analyzer: `/tmp/opencode/run5-analysis/analyze_gate.py` (mid-line interleaving fix from the run-4 board-electrical lesson) → `GATE VERDICT: PASS`.
+- **No cap/check was weakened anywhere in the run-4→run-5 chain.** The 60 s/300 s conv caps stand; the -j24→-j8 change is a recorded gate-parallelism choice (note above), not a relaxation of any check. The jobserver remained fully activated (any `-j>1` parent make). Remaining work is only the documented missing external artifacts (blockers, not waivers).
