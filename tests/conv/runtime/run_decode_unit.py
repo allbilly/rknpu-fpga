@@ -86,7 +86,12 @@ def sha(path: Path) -> str:
 def golden(loaded: dict) -> dict:
     config = loaded['config']
     config = dict(config)
-    config['weight_mode_id'] = {'kh_major': 0, 'depthwise_spatial': 1,
+    # oc_major reports the same RTL weight mode as kh_major (wmode 0): at
+    # taps == 1 the conv_gemm [OC][kh][kw][aligned_in] walk is byte-identical
+    # to the kh-major walk, so the decoder cannot (and must not) distinguish
+    # them beyond the redundant WEIGHT_SIZE0/1 tie that selected the order.
+    config['weight_mode_id'] = {'kh_major': 0, 'oc_major': 0,
+                                'depthwise_spatial': 1,
                                 'chunked': 2}[config['weight_mode']]
     config['planes'] = -(-config['input_channels'] // config['pack_c2'])
     config['block_stride'] = config['output_height'] * config['output_width']

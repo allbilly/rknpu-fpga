@@ -58,7 +58,48 @@ are not a list of jobs to restart.
    with the shell tool's `background: true`; keep logs and wait for completion
     notifications. Use a fresh output directory for each evidence run.
 
-### Current next action — conv_1x1 model/RTL divergence resolution (Task E COMPLETE 2026-11-15/16 — all three legs closed at rev `32561686`: corpus 45/57 PASS-state re-confirmed on pinned 5.048, profile check `VERIFIED_RENDER_ONLY`, mixed-top `PASS_BOUNDED_SIX_FAMILY_MIXED_TOP` with 95/51 hashes re-verified against the current tree; vendor-conv no-runner disposition recorded AND revised (unfrozen device captures present for the three bundle-only cases); vendor-conv RTL negative replays complete: 4 PASS / 1 divergence FAIL (conv_1x1 model-stale finding) / 1 SKIPPED_BENCH_CAPACITY; prior chain: jobserver family COMPLETED — run-5 gate **PASS**; remaining after the conv_1x1 unit: documented missing-artifact blockers only)
+### Current next action — no blocking in-repo work remains (2026-11-16: Task E COMPLETE; conv_1x1 model/RTL divergence RESOLVED — model synced to the RTL's documented IC==1/oc-major contract, 16/16 positive + 4/5 negative verified, zero RTL changes; jobserver family COMPLETED — run-5 gate **PASS**; PERST/MULTIDRIVEN closed on pinned 5.048; conv 60 s/300 s caps stand)
+
+The conv_1x1 unit is closed; full record in the "conv_1x1 model-sync unit —
+COMPLETE" checkpoint at the end of this file (decision, evidence chain,
+changed files, verification receipts). No expectation was changed to force a
+green run: the sync decision rests on the donor-source + frozen-device-capture
+evidence recorded there.
+
+**Remaining items (honest state, in priority order):**
+
+1. **Task D — OPEN solely on the documented missing external artifacts**
+   (blockers, not waivers; re-verified 2026-11-15, all still MISSING; no
+   in-repo producer):
+   `/home/a/openTPU/bitstreams/ch1-pcie-2gb/evidence/flash-programming-audit.json`,
+   `/home/a/openTPU/bitstreams/ch1-pcie-2gb/otpu.bit`,
+   `/home/a/openTPU/boards/ypcb-00338/ramtest/ramtest.xdc` (block
+   `board-electrical-evidence-test`); `build/verif/frozen_hashes.json` (no
+   producer in repo; part of model-test's 4-ERROR set);
+   `build/jtag-dual-image/20261109T160627Z/implementation/rk_jtag_dual.bit`
+   (+ missing `P1-SUMMARY.md`, `dna_port None`; blocks
+   `host-jtag-preparation-test`). Recovery requires authentic pinned sources —
+   do not fabricate artifacts or remove checks.
+2. **Remaining vendor-bundle contract extensions** (per-case next actions from
+   the disposition, SHA `03586d3d…`; each a separate bounded unit, none
+   started): `conv_grouped_3x3_c4_oc4_g2_h5w5`, `conv_legacy_3x3_c4_oc4_h9w9`,
+   `conv_depthwise_3x3_c3_oc3_h11w28_task0/task1` — source-backed contract
+   evidence first, then decoder + model extension with positive/negative
+   tests; the three bundle-only cases additionally require an oracle-verified
+   fixture freeze (their 2026-11-05 device captures exist but are unfrozen).
+   `conv_py_3x3_c32_oc128_h14w14_fullsetup` is additionally bench-capacity
+   bound (112 > 54 QWORD; extending the `cmd_last` protocol is a separate
+   change).
+3. **Task F — hardware:** only on explicit authorization of a specific
+   operation; no card programming, flashing, or RK3588 accelerator work as
+   part of an offline task.
+
+### conv_1x1 model/RTL divergence card — COMPLETED 2026-11-16; do not relaunch
+
+**RESOLVED:** the Python golden model was the stale side and was synced to
+the RTL's documented IC==1/oc-major contract (zero RTL changes; 16/16
+positive + 4 PASS/1 SKIP negative; report SHAs and tool versions in the
+end-of-file checkpoint). The original card is retained for audit:
 
 The divergence was recorded in the Task E checkpoint (vendor-conv RTL
 negative replays): `conv_1x1_c1_oc6_h4w4` decodes OK in the RTL (IC==1 NHWC
@@ -192,6 +233,7 @@ and the result is recorded in Task C (report SHA-256
 | Pooling selector regression passed | Host address writes cannot change the selected pool result during a job | Unified dispatch selects only page 0; pages 1–18 need an evidenced selection contract |
 | Unified profile check passed | Nine-page source/render configuration is consistent | Synthesis, place-and-route, accepted bitstream and physical qualification |
 | Full regression remains unqualified/failing; Task D OPEN | Run 1 was truncated after a failure. Run 2 (`make -k -j24 test`, log `build/full-regression/20261115T034330Z/make-test-k.log`, 5643 s, exit 2) exercised the independent target graph and recorded 22 failing targets: board-electrical + model-test aggregate + 20 first-observation targets across six diagnostic families. Model discovery: 426 tests, 1 failure, 4 errors, 1 skip. Separately completed numeric check: PASS, 1,813,617 comparisons. The footprint review establishes no direct attribution, not proven pre-existence | Validate repairs under the current continuation card and checkpoint follow-up list. Missing authentic artifacts remain blockers. EW-int pin repair and PPU donor-path validation are completed subtasks; neither closes Task D |
+| Runtime conv decode unit: 16/16 positive + 4/5 vendor-negative (1 SKIP) | The frozen IC==1 NHWC oc-major device profile (`conv_1x1_c1_oc6_h4w4`) now decodes identically in the RTL and the synced golden model (42/42 fields); the five remaining no-runner bundles still fail closed at model code 2 (grouped/legacy/depthwise×2) or are bench-capacity bound (fullsetup, 112 > 54 QWORD). Zero RTL changes (RTL/tb hashes byte-identical to the 15/15 baseline) | Decoder-only evidence (no output-byte comparison, by design); simulation does not qualify FPGA/RK3588. The four remaining bundles stay `UNSUPPORTED_BY_DECODER_CONTRACT` pending their per-case source-backed contract units |
 
 The latest completed mixed receipt is
 `build/unified-image/mixed-20261115T172946Z/report.json` (SHA-256
@@ -1458,3 +1500,22 @@ evidence after source changes). Pre-launch `make generated-check` PASS
 - **Profile check — COMPLETE** (see launch bullet): `VERIFIED_RENDER_ONLY`, 9 pages, `PAGE_MASK=111111111`, no Vivado, no hardware.
 
 **Remaining after this checkpoint:** all three Task E legs are complete and verified at the current source revision (corpus 45/57 PASS-state re-confirmed on pinned 5.048; profile check `VERIFIED_RENDER_ONLY`; mixed-top `PASS_BOUNDED_SIX_FAMILY_MIXED_TOP` with all comparisons and hash bindings recorded above) — Task E's in-repo evidence is closed. The next bounded work unit is the **conv_1x1 model-sync decision** (recorded in the negative-replay bullet above and in the disposition's `open_finding`): sync the Python golden model to the RTL's documented IC==1/oc-major contract (source evidence `conv_gemm.py` :240-250, :275-276, :486-490 as cited in the RTL) or narrow the RTL — decided with a numeric/shape contract plus positive/negative tests; the frozen fixture `tests/conv/fixtures/conv_1x1_c1_oc6_h4w4/` uses `input.bin`/`weight.bin` naming (freezer manifest format), which the model's `load_case` conv-fp16 path does not load as-is, so the unit must investigate the fixture manifest/load path first. Expectations must not be changed to force a green run. Task D remains open solely on the documented missing external artifacts (no in-repo producer; blockers, not waivers).
+
+## conv_1x1 model-sync unit — COMPLETE 2026-11-16 (verified at HEAD `d9dbf8c1` plus this unit's two test-file edits, bound by the hashes below; zero RTL changes)
+
+- **Decision (the unit's one decision): sync the Python golden model to the RTL's documented IC==1/oc-major contract.** The RTL decoder was correct; the model was stale. No RTL change, no RTL narrowing, no expectation change to force a green run.
+- **Evidence (all re-verified this unit against disk, not copied forward from logs):**
+  - Donor source `/home/a/rk3588/examples/conv_gemm.py` (also present at `/home/a/rk3588/experimental/kernel_6_18/conv_gemm.py`; not in the git tree): `_conv_input_pack_c2` (:248-251) returns 2 for `in_c == 1`; `should_use_nhwc_pack(1, 2)` is true (`c2 // channels == 2`); `use_nhwc` set (:275-276); CONV_CON1 emission (:486-490) `(2<<4)|(2<<7)|((1<<30)|(1<<29)|((7+in_c)<<12))` = `0x6000_8120` for ic=1 — exactly the frozen capture; CVT_CON0 emission (:516-518) `(use_nhwc<<3)|(use_nhwc<<1)|1` = `0x0b`; `_pack_default` (:307-312) = `[OC][kh][kw][aligned_in]`; WS0 = kh·kw·align_c·2·out_c = 96, WS1 = taps·align_c·2 = 16 — exactly the stream's redundant selector words.
+  - The frozen device capture (`submit_ret 0`, `build/rk3588-example-captures/conv-gemm-vendor/results/conv-gemm-vendor-20261105T214000Z/conv-gemm-vendor/conv_1x1_c1_oc6_h4w4/`, bundle `build/rk3588-example-captures/conv-gemm-vendor/cases/conv_1x1_c1_oc6_h4w4/`): the RTL's recorded `DECODE_OK` (negative replay, report SHA `814cd6f8…`) matches every one of the 42 post-sync model-derived fields: `ih=4 iw=4 oh=4 ow=4 kh=1 kw=1 stride=1 dw=0 ic=1 ical=8 pack=1 planes=1 oc=6 kernels=6 blocks=1 wmode=0 align=8 fp16=1 in_base=4096 w_base=8192 out_base=12288 in_bytes=32 w_bytes=96 out_bytes=512 surface_add=512 taps=1 frame_w=6 w_hw=48 w_lanes=48 block_stride=16 total_atoms=16 plane_words=16 pixel_bytes=2 plane_bytes=32 block_bytes=256 chunk_bytes=96 block_plane_bytes=256 real_mask=1`.
+  - Fixture load path: `tests/conv/fixtures/conv_1x1_c1_oc6_h4w4/` is freezer format (manifest `shape` is the string `b1_c1_h4_w4_oc6_wic1_k1x1_g1`; `command_stream.addresses` {input 4096, weight 8192, output 12288}; patches value32 @18/24/32; files 192 B real output / 4096 B input / 4096 B weight / 4096 B device_out / 256 B oracle). The model's `load_case` loads it; `check_case` gained a freezer branch tying decoded extents to the manifest-declared real sizes (in/w/out 32/96/512 B) with BO-allocation fits, preserving the exact file-size ties for the pinned fixtures.
+- **Scope safety (why no existing case changed):** every pre-existing case has `oc > 8` or `taps > 1` (or is the 54-word family), so the `oc_major` gate — mirroring RTL L429-432 (`!depthwise && taps==1 && out_c<=8 && ws0==min(oc,8)*align_c*2 && ws1==taps*align_c*2`) — is False for all of them; the 54-word family is excluded by the `family == 'conv_simple'` guard. The bundle case `conv_1x1_valid_c8_h5_w5_oc8` is a 54-word stream (ic 8, oc 8, ws0 256, in/w/out 800/256/1600) and is untouched (`kh_major`).
+- **Changed files (model + harness only; RTL byte-identical, SHA-256 `2feb4184b906f1981916f49ae9a2e3d398c24d85a95d538146f542fd83d9a864` in both new reports, identical to the 15/15 baseline):**
+  - `tests/conv/runtime/conv_runtime_model.py` (SHA-256 `8037f429b135967ebe521a27812c6dccf04d3ed0bbf9a601062dabf13663c15f` = the new negative report's `model_hash`): docstring donor list + `import re`; NHWC gate `1 < ic` → `1 <= ic` with the IC==1 evidence comment; CVT_CON0 check moved from the channel-packing branch into the weight section as derived `cvt0_expected` (oc_major → NHWC-keyed `0x0b`/`0x01`; else kernel-keyed `0x0b`/`0x01`); `oc_major` gate + new `'oc_major'` weight mode (lanes = kernels·align_c, chunk_lanes 0); `CASES += conv_1x1_c1_oc6_h4w4: 'conv-simple'`; `VENDOR_NEGATIVE_BUNDLES -= conv_1x1` (5 remain); `check_case` freezer-format branch.
+  - `tests/conv/runtime/run_decode_unit.py` (SHA-256 `3142ce244ed4bd5e6d5413c31437213b236679ab978053a5a6df3c30245691ce`): `golden()` weight-mode map += `'oc_major': 0` (byte-identical to the kh-major walk at taps==1 → same RTL wmode 0).
+- **Verification (fresh this unit; pinned toolchain; guard `BENCH_MIN_BATTERY=30 BENCH_CPUS=0-1 BENCH_CPU_QUOTA=60`):**
+  - Model self-test `python3 tests/conv/runtime/conv_runtime_model.py`: **16/16 cases decode consistently, 0 field-map problems**; new row `PASS conv-simple conv_1x1_c1_oc6_h4w4 4x4 k1x1 s1 C1->OC6 4x4 in=32 w=96 out=512 fp16 oc_major pack=1 align=8/16`.
+  - Positive decode unit `run_decode_unit.py` (iverilog **14.0 (devel) s20260301-964-g3c970ad81-dirty**, oss-cad-suite): **16/16 PASS** — the 15/15 baseline stays green and the new case passes all 42 field checks. Report `build/runtime-conv-lab/decode-unit/iverilog-20261115T225619Z/report.json` (SHA-256 `801328e5fc4a0f5e5daeaf7f7a4e7effc99c8cf40b702414d050661451955f9c`).
+  - Vendor-negative `run_decode_unit.py --vendor-negative` (all 5 remaining): **4 PASS + 1 SKIP** — `conv_grouped_3x3_c4_oc4_g2_h5w5`, `conv_legacy_3x3_c4_oc4_h9w9`, `conv_depthwise_…_task0/task1` all `DECODE_ERROR code=2` == model code 2; `conv_py_3x3_c32_oc128_h14w14_fullsetup` 112 QWORDs > bench `MAX_WORDS=54` → `SKIPPED_BENCH_CAPACITY` (unchanged). Rejection codes unchanged from the prior replay; the cvt0-family message text is recomputed at run time (recorded in the report, not asserted) and reads "CNA CVT_CON0 is not the captured packing-family mode". Report `build/runtime-conv-lab/decode-unit/vendor-negative-20261115T225619Z/report.json` (SHA-256 `272bebfd1cd026e539520b5b4c9bad747c4f28381e107ef7d925f03db29de069`).
+  - `make generated-check` (pinned-5.048 PATH prefix): all generators current (regfile, demo, pool corpus, conv 3x3 profiles, conv-simple profiles, conv demo, pool demo).
+- **Honest notes:** the decode unit is a decoder-only comparison (no output-byte comparison — by design; the frozen fixture's numeric comparison belongs to a later runner-backed unit). Simulation does not validate the FPGA or RK3588 silicon. The numerical special-value policy remains candidate behavior until hardware differential tests establish it. No cap, check, timing, DRC or electrical constraint was touched; the conv 60 s/300 s caps stand.
+- **Remaining:** Task D remains open solely on the documented missing external artifacts (blockers, not waivers; no in-repo producer). The four remaining vendor bundles stay `UNSUPPORTED_BY_DECODER_CONTRACT` with their per-case contract units as the next bounded work (see the rebased "Current next action" card at the top of this file).

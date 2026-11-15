@@ -19,6 +19,11 @@ field, not guessed:
   (`make_regs`, 309-367; `_conv_params`/`pack_input`/`pack_weights`) and
   `/home/fedora/rk3588/examples/conv_simple.py` - the 52-QWORD CNA-only family
   (`conv-simple` captures).
+* `/home/fedora/rk3588/examples/conv_gemm.py` - the IC==1 NHWC oc-major
+  profile inside the 52-QWORD family (`_conv_input_pack_c2` 248-250,
+  `should_use_nhwc_pack` 240-241, `use_nhwc` 275-276, `_pack_default`
+  307-312, CONV_CON1 emission 486-490, CVT_CON0 emission 516-518), pinned by
+  the frozen `conv_1x1_c1_oc6_h4w4` device capture.
 
 The two families share the same register field grammar but differ in the
 canonical word sequence (RDMA prefix present/absent), in the weight BO packing
@@ -43,6 +48,7 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
+import re
 import struct
 import sys
 
@@ -334,7 +340,17 @@ def decode(words: list[int]) -> dict:
         # conv_simple.make_regs: cvt_con5 = (1<<in_c)-1 when the NHWC pack is
         # selected (input_pack_c2 == 2*in_c), else input_pack_c2-1. The C16
         # case selects the C1-plane pack with C2=8.
-        if cvt5 == (1 << ic) - 1 and 1 < ic <= 4:
+        # IC == 1 is a REAL device profile, not an edge case: conv_gemm.py
+        # `_conv_input_pack_c2` returns 2 for in_c == 1, `should_use_nhwc_pack
+        # (1, 2)` is true (c2 // channels == 2), so `use_nhwc` is set and
+        # CNA_CONV_CON1 is emitted (1<<30)|(1<<29)|((7+in_c)<<12)|0x120 =
+        # 0x6000_8120 - exactly the frozen conv_1x1_c1_oc6_h4w4 device
+        # capture, whose input BO is 2 bytes/pixel contiguous, so pack_c2
+        # must be IC (1), not an aligned 4/8. IC 2..4 keep the previously
+        # evidenced NHWC widths; IC > 4 is the vendor/C16 path, never NHWC.
+        # The CVT_CON0 check moves to the weight section, where the 52-word
+        # weight order (and thus the donor CVT_CON0 convention) is known.
+        if cvt5 == (1 << ic) - 1 and 1 <= ic <= 4:
             use_nhwc = True
             pack_c2 = ic
         elif cvt5 in (3, 7):
@@ -343,9 +359,6 @@ def decode(words: list[int]) -> dict:
         else:
             raise DecodeError(2, 'CNA CVT_CON5 does not select a captured pack mode')
         align_c = ic_align
-        spatial = (kh != 1 or kw != 1)
-        if cvt0 != (0x0b if spatial else 0x01):
-            raise DecodeError(2, 'CNA CVT_CON0 is not the captured spatial/1x1 mode')
     spatial = (kh != 1 or kw != 1)
     if _u(misc, 0, 0) != int(spatial):
         raise DecodeError(2, 'CORE spatial enable bit disagrees with kernel size')
@@ -406,8 +419,33 @@ def decode(words: list[int]) -> dict:
     # --- weight BO and layout ----------------------------------------------
     weight_bytes_field = reg('CNA_WEIGHT_SIZE0')
     per_kernel_field = reg('CNA_WEIGHT_SIZE1')
+    # The 52-word weight order is the one seam the register stream does not
+    # encode as a dedicated field: conv_simple `_pack_kh_major` (16-OC chunked)
+    # and conv_gemm `_pack_default` ([OC][kh][kw][aligned_in]) differ, but are
+    # byte-identical when taps == 1. The redundant WEIGHT_SIZE0/1 words are
+    # the only evidence of which order the BO holds, so they select it,
+    # restricted to taps == 1 and one output block (OC <= 8, no block stride).
+    oc_major = False
+    if family == 'conv_simple':
+        oc_major = (not depthwise and taps == 1 and out_c <= 8
+                    and weight_bytes_field == min(out_c, 8) * align_c * 2
+                    and per_kernel_field == taps * align_c * 2)
+        # The selected template also identifies the CVT_CON0 donor convention
+        # (conv_simple: kernel-keyed 0x0b/0x01; conv_gemm: NHWC-keyed), which
+        # differs for a NHWC 1x1 (0x01 vs 0x0b), so the expectation is derived
+        # from the order rather than widened to a bare {0x01, 0x0b} set.
+        cvt0_expected = ((0x0b if use_nhwc else 0x01) if oc_major
+                         else (0x0b if spatial else 0x01))
+        if cvt0 != cvt0_expected:
+            raise DecodeError(2, 'CNA CVT_CON0 is not the captured '
+                                 'packing-family mode')
     if family == 'conv_fp16':
         weight_mode = 'depthwise_spatial' if depthwise else 'kh_major'
+        chunk_lanes = 0
+    elif oc_major:
+        # conv_gemm `_pack_default` order; byte-identical to the kh-major walk
+        # at taps == 1, so the RTL reports the same weight mode (wmode 0).
+        weight_mode = 'oc_major'
         chunk_lanes = 0
     else:
         weight_mode = 'chunked'
@@ -418,6 +456,11 @@ def decode(words: list[int]) -> dict:
         weight_halfwords = taps * align_c
         weight_bytes = weight_halfwords * 2
     elif weight_mode == 'kh_major':
+        weight_lanes = kernels * align_c
+        frame_weight_halfwords = kernels * ic
+        weight_halfwords = taps * weight_lanes
+        weight_bytes = weight_halfwords * 2
+    elif weight_mode == 'oc_major':
         weight_lanes = kernels * align_c
         frame_weight_halfwords = kernels * ic
         weight_halfwords = taps * weight_lanes
@@ -606,6 +649,9 @@ CASES = {
     'conv_simple_fp16_1x1_c4_h8_w8_oc16': 'conv-simple',
     'conv_simple_fp16_1x1_c32_h8_w8_oc32': 'conv-simple',
     'conv_simple_fp16_3x3_c16_h18_w18_oc16': 'conv-simple',
+    # Frozen conv_gemm vendor capture (freezer-format manifest, BO-allocation
+    # operand files): the IC==1 NHWC oc-major profile of the contract above.
+    'conv_1x1_c1_oc6_h4w4': 'conv-simple',
 }
 CAPTURE_CASES = {
     'conv_simple_fp16_1x1_c32_h8_w8_oc32',
@@ -620,7 +666,6 @@ BUNDLE_CASES = ('conv_1x1_valid_c8_h5_w5_oc8',)
 # Membership is pinned by name; the expectation is recomputed from decode() at
 # run time, never hard-coded.
 VENDOR_NEGATIVE_BUNDLES = {
-    'conv_1x1_c1_oc6_h4w4',
     'conv_grouped_3x3_c4_oc4_g2_h5w5',
     'conv_legacy_3x3_c4_oc4_h9w9',
     'conv_depthwise_3x3_c3_oc3_h11w28_task0',
@@ -755,7 +800,54 @@ def check_case(loaded: dict) -> list[str]:
     """Validate the decoded config against the fixture's declared facts."""
     case, config, manifest = loaded['case'], loaded['config'], loaded['manifest']
     problems: list[str] = []
-    if loaded['family'] == 'conv-fp16':
+    # Freezer-format manifests (the frozen vendor-capture fixtures) declare
+    # `shape` as a canonical name string, keep the packing facts in the
+    # layout/packing sections, and store full BO allocations rather than the
+    # exact operand extents in the operand files.
+    freezer = isinstance(manifest.get('shape'), str)
+    expected = {}
+    declared_input_bytes = None
+    declared_weight_bytes = None
+    declared_output_bytes = None
+    declared_real_output_bytes = None
+    if freezer:
+        match = re.fullmatch(
+            r'b(\d+)_c(\d+)_h(\d+)_w(\d+)_oc(\d+)_wic(\d+)'
+            r'_k(\d+)x(\d+)_g(\d+)',
+            manifest['shape'])
+        layout = manifest.get('layout', {})
+        packing = manifest.get('packing', layout)
+        if match is None:
+            problems.append(f'{case}: unparseable freezer shape '
+                            f'{manifest["shape"]!r}')
+        else:
+            (batch, in_c, in_h, in_w, out_c, stride, kh, kw, groups) = (
+                int(part) for part in match.groups())
+            if batch != 1:
+                problems.append(f'{case}: batch {batch} is not modeled '
+                                f'(captures are single-batch)')
+            oh, ow = in_h - kh + 1, in_w - kw + 1
+            align_c_decl = packing.get('align_c')
+            declared_input_bytes = in_h * in_w * in_c * 2
+            declared_weight_bytes = (
+                None if align_c_decl is None else
+                out_c * kh * kw * align_c_decl * 2)
+            declared_real_output_bytes = oh * ow * out_c * 2
+            declared_output_bytes = layout.get('hardware_output_bytes')
+            expected = {
+                'input_height': in_h, 'input_width': in_w,
+                'output_height': oh, 'output_width': ow,
+                'kernel_h': kh, 'kernel_w': kw,
+                'input_channels': in_c, 'output_channels': out_c,
+                'stride': stride,
+                'depthwise': groups == in_c == out_c,
+                'align_c': align_c_decl,
+                'output_channel_align': packing.get('align_out_c'),
+                # NHWC pack: a single interleaved plane, pack_c2 == IC.
+                'pack_c2': in_c if packing.get('use_nhwc')
+                           else packing.get('c2_in'),
+            }
+    elif loaded['family'] == 'conv-fp16':
         shape = manifest.get('shape', {})
         execution = manifest.get('execution_geometry', shape)
         expected = {
@@ -804,18 +896,53 @@ def check_case(loaded: dict) -> list[str]:
     # The derived BO byte sizes must equal the actual fixture files. That ties
     # the geometry decode to the packed operand allocations independently of
     # the manifest prose.
-    if config['input_bytes'] != loaded['input_bytes']:
-        problems.append(f'{case}: derived input BO {config["input_bytes"]} != '
-                        f'file size {loaded["input_bytes"]}')
-    if config['weight_bytes'] != loaded['weight_bytes']:
-        problems.append(f'{case}: derived weight BO {config["weight_bytes"]} != '
-                        f'file size {loaded["weight_bytes"]}')
-    if config['output_bytes'] != loaded['output_bytes']:
-        problems.append(f'{case}: derived output BO {config["output_bytes"]} != '
-                        f'recorded BO size {loaded["output_bytes"]}')
-    if loaded['family'] == 'conv-simple' and config['output_bytes'] != \
-            len(loaded['expected']):
-        problems.append(f'{case}: derived output BO is not the no-padding BO')
+    if freezer:
+        # The frozen files are full BO allocations, so the exact file-size
+        # ties of the pinned fixtures become: decoded extents equal the
+        # manifest-declared real sizes, expected.bin is the real output
+        # extent, and nothing exceeds its allocation.
+        if declared_input_bytes is not None and \
+                config['input_bytes'] != declared_input_bytes:
+            problems.append(f'{case}: derived input extent '
+                            f'{config["input_bytes"]} != declared '
+                            f'{declared_input_bytes}')
+        if declared_weight_bytes is not None and \
+                config['weight_bytes'] != declared_weight_bytes:
+            problems.append(f'{case}: derived weight extent '
+                            f'{config["weight_bytes"]} != declared '
+                            f'{declared_weight_bytes}')
+        if declared_output_bytes is not None and \
+                config['output_bytes'] != declared_output_bytes:
+            problems.append(f'{case}: derived output extent '
+                            f'{config["output_bytes"]} != declared '
+                            f'{declared_output_bytes}')
+        if declared_real_output_bytes is not None and \
+                len(loaded['expected']) != declared_real_output_bytes:
+            problems.append(
+                f'{case}: expected.bin ({len(loaded["expected"])} B) is not '
+                f'the declared real output extent '
+                f'{declared_real_output_bytes} B')
+        if (config['input_bytes'] > loaded['input_bytes']
+                or config['weight_bytes'] > loaded['weight_bytes']
+                or config['output_bytes'] > loaded['output_bytes']):
+            problems.append(f'{case}: a decoded operand extent exceeds its '
+                            f'frozen BO allocation')
+    else:
+        if config['input_bytes'] != loaded['input_bytes']:
+            problems.append(f'{case}: derived input BO {config["input_bytes"]} '
+                            f'!= file size {loaded["input_bytes"]}')
+        if config['weight_bytes'] != loaded['weight_bytes']:
+            problems.append(f'{case}: derived weight BO '
+                            f'{config["weight_bytes"]} != '
+                            f'file size {loaded["weight_bytes"]}')
+        if config['output_bytes'] != loaded['output_bytes']:
+            problems.append(f'{case}: derived output BO '
+                            f'{config["output_bytes"]} != '
+                            f'recorded BO size {loaded["output_bytes"]}')
+        if loaded['family'] == 'conv-simple' and \
+                config['output_bytes'] != len(loaded['expected']):
+            problems.append(f'{case}: derived output BO is not the no-padding '
+                            f'BO')
     if config['output_fp16'] != (manifest.get('dtype', {}).get('output',
                                     'float16') == 'float16' if
                                  loaded['family'] == 'conv-fp16' else
