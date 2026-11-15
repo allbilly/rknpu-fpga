@@ -18,6 +18,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
+from tools.jobserver import jobserver_fds
 from tools.backend.layout import ABI, StaticGather, encode
 
 BASE, SIZE = 0x10000000, 65536
@@ -80,7 +81,7 @@ def main():
     output = (args.out or ROOT / 'build/backend-layout' / f'{args.simulator}-{time.time_ns()}').resolve()
     output.mkdir(parents=True, exist_ok=False)
     sources = [ROOT / 'rtl/layout/rk_layout_dma.sv', ROOT / 'tests/backend_layout/tb_layout_dma.sv']
-    inputs = sources + [ROOT / 'tools/backend/layout.py', ROOT / 'tests/backend_layout/fixtures.json', Path(__file__).resolve()]
+    inputs = sources + [ROOT / 'tools/backend/layout.py', ROOT / 'tests/backend_layout/fixtures.json', Path(__file__).resolve(), ROOT / 'tools/jobserver.py']
     before = {str(p.relative_to(ROOT)): sha(p) for p in inputs}
     report = dict(status='RUNNING', simulator=args.simulator, source_hashes_before=before, commands=[], cases=[],
                   seed='0x3588', hardware_accessed=False, vivado_executed=False,
@@ -100,7 +101,7 @@ def main():
         log = output / (name + '.log')
         started = time.monotonic()
         with log.open('xb') as stream:
-            process = subprocess.Popen(argv, cwd=ROOT, stdout=stream, stderr=subprocess.STDOUT, start_new_session=True)
+            process = subprocess.Popen(argv, cwd=ROOT, stdout=stream, stderr=subprocess.STDOUT, start_new_session=True, pass_fds=jobserver_fds())
             try:
                 rc = process.wait(timeout=timeout)
             except BaseException:

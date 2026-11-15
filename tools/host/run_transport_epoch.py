@@ -36,7 +36,7 @@ def main():
     out = (args.out if args.out else ROOT / 'build/frame-epoch-controls-v1' / stamp).resolve()
     out.mkdir(parents=True, exist_ok=False)
     owned_helper = ROOT / 'tools/owned_process.py'
-    sources = [RTL, BENCH, Path(__file__).resolve(), owned_helper]
+    sources = [RTL, BENCH, Path(__file__).resolve(), owned_helper, ROOT / 'tools/jobserver.py']
     before = {str(path.relative_to(ROOT)): sha(path) for path in sources}
     revision = subprocess.run(['git', 'rev-parse', 'HEAD'], cwd=ROOT, check=True,
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True).stdout.strip()

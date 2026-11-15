@@ -12,6 +12,7 @@ import signal
 import subprocess
 import threading
 import time
+from tools.jobserver import jobserver_fds
 
 
 @dataclass(frozen=True)
@@ -83,7 +84,7 @@ def run_owned(argv, *, timeout, cwd=None, stdout=None, stderr=subprocess.STDOUT,
         for s in watched:
             signal.signal(s,interrupted)
         child=subprocess.Popen(argv,cwd=cwd,stdin=stdin,stdout=stdout,stderr=stderr,
-            env=env,start_new_session=True,
+            env=env,start_new_session=True,pass_fds=jobserver_fds(),
             preexec_fn=lambda:signal.pthread_sigmask(signal.SIG_SETMASK,previous))
         interruptible=True
         signal.pthread_sigmask(signal.SIG_SETMASK,previous)

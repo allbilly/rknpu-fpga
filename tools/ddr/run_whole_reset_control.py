@@ -156,7 +156,7 @@ def main():
         args.out=ROOT/'build'/('ddr-whole-reset-control-native-'+stamp)
     output_dir=args.out.resolve()
     need(output_dir.is_relative_to(ROOT/'build') and not output_dir.exists(),'Fresh workspace build output directory required')
-    inputs=[RTL,BENCH,INVALID,RUNNER,OWNED]
+    inputs=[RTL,BENCH,INVALID,RUNNER,OWNED,ROOT/'tools/jobserver.py']
     for path in inputs:need(path.is_file(),'Missing source/input: '+str(path))
     source_before={str(path.resolve()):sha(path) for path in inputs}
     environment=resource_snapshot()
@@ -231,7 +231,7 @@ if __name__=='__main__':
             except BaseException:pass
     finally:
         if report_path is not None:
-            after={str(path.resolve()):sha(path) for path in (RTL,BENCH,INVALID,RUNNER,OWNED)}
+            after={str(path.resolve()):sha(path) for path in (RTL,BENCH,INVALID,RUNNER,OWNED,ROOT/'tools/jobserver.py')}
             result['source_hashes_after']=after
             result['sources_unchanged']=result.get('source_hashes_before')==after
             result['owned_groups_after_cleanup']={str(row['pid']):row.get('live_after_cleanup',[])

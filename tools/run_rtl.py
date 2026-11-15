@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import jobserver
 import json
 from pathlib import Path
 import platform
@@ -49,7 +50,8 @@ def execute(command: list[str], name: str, timeout: int = 180) -> str:
     try:
         with log.open('w') as stream:
             result = subprocess.run(command, cwd=ROOT, stdout=stream,
-                                    stderr=subprocess.STDOUT, timeout=timeout, check=False)
+                                    stderr=subprocess.STDOUT, timeout=timeout, check=False,
+                                    pass_fds=jobserver.jobserver_fds())
         record.update(returncode=result.returncode,
                       status='PASS' if result.returncode == 0 else 'FAIL')
     except subprocess.TimeoutExpired:

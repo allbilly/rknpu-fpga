@@ -64,7 +64,7 @@ def main():
     selected=['iverilog','verilator'] if args.simulator=='both' else [args.simulator]
     needed=['iverilog','vvp'] if selected==['iverilog'] else ['verilator'] if selected==['verilator'] else list(tools)
     owned_helper=ROOT/'tools/owned_process.py'
-    before={str(p.relative_to(ROOT)):sha(p) for p in dut_inputs+[bench,Path(__file__).resolve(),owned_helper]}
+    before={str(p.relative_to(ROOT)):sha(p) for p in dut_inputs+[bench,Path(__file__).resolve(),owned_helper,ROOT/'tools/jobserver.py']}
     report=dict(status='RUNNING',component=args.component,scope='Single-clock raw-frame component only; no PCIe IP, CDC, NPU, FPGA or RK qualification',
         source_hashes_before=before,commands=[],simulators={},hardware_accessed=False,vivado_executed=False,
         stimulus='Deterministic DWORD patterns and channel delays; Icarus includes four-state controls',ram_limits_imposed=False)
@@ -125,7 +125,7 @@ def main():
                 require(markers==[str(expected)],'Missing or changed complete component marker: '+simulator)
             report['simulators'][simulator].update(checks=expected,image=str(image),image_sha256=sha(image),
                 four_state_controls=simulator=='iverilog')
-        after={str(p.relative_to(ROOT)):sha(p) for p in dut_inputs+[bench,Path(__file__).resolve(),owned_helper]}
+        after={str(p.relative_to(ROOT)):sha(p) for p in dut_inputs+[bench,Path(__file__).resolve(),owned_helper,ROOT/'tools/jobserver.py']}
         require(before==after,'Mailbox test inputs changed during execution')
         statuses={'mailbox':'PASS_AXIL_RAW_FRAME_MAILBOX_COMPONENT_ONLY',
                   'owner':'PASS_RAW_FRAME_OWNER_COMPONENT_ONLY',

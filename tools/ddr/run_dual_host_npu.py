@@ -151,6 +151,7 @@ def main() -> int:
         ROOT / 'model/profile.py', ROOT / 'model/half.py',
         TEST / 'tb_dual_host_npu_replay.sv', TEST / 'rk_fast_parent_axi_model.sv',
         TEST / 'README.md', HEADER, ROOT / 'tools/owned_process.py',
+        ROOT / 'tools/jobserver.py',
     ]
     inputs = list(dict.fromkeys(sources + extra_inputs))
     require(all(path.is_file() and not path.is_symlink() for path in inputs), 'Missing/linked input path')

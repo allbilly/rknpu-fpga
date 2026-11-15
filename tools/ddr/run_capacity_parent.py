@@ -18,6 +18,8 @@ import sys
 import time
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from tools.jobserver import jobserver_fds
 PUBLISHED = (
     'rtl/ddr/capacity/rk_jtag_dual_ddr_async.sv',
     'rtl/ddr/capacity/rk_ddr_memory_fabric_snapshot_capacity.sv',
@@ -174,7 +176,7 @@ def run_command(output: Path, name: str, argv: list[str]) -> dict:
     started = utc()
     clock = time.monotonic()
     with stdout.open('xb') as out, stderr.open('xb') as err:
-        process = subprocess.Popen(argv, cwd=ROOT, stdout=out, stderr=err, start_new_session=True)
+        process = subprocess.Popen(argv, cwd=ROOT, stdout=out, stderr=err, start_new_session=True, pass_fds=jobserver_fds())
         try:
             returncode = process.wait(timeout=TIMEOUT)
         except subprocess.TimeoutExpired:

@@ -9,9 +9,12 @@ import os
 import shutil
 import signal
 import subprocess
+import sys
 import time
 
 ROOT=Path(__file__).resolve().parents[2]
+sys.path.insert(0,str(ROOT))
+from tools.jobserver import jobserver_fds
 
 
 def sha(path):
@@ -34,7 +37,7 @@ def main():
                                'tests/ddr/dual_csr/tb_dual_job_control.sv')]
     dispatch=[ROOT/name for name in ('rtl/ddr/rk_dual_async_dispatch.sv',
         'tests/ddr/dispatch/control_models.sv','tests/ddr/dispatch/tb_dual_dispatch.sv')]
-    inputs={str(p):sha(p) for p in [Path(__file__),*csr,*dispatch]}
+    inputs={str(p):sha(p) for p in [Path(__file__),ROOT/'tools/jobserver.py',*csr,*dispatch]}
     record=dict(status='RUNNING_DUAL_CONTROL_BENCHES',scope='Raw control only; dispatcher children are nonnumeric models',
         inputs=inputs,seed='deterministic-control-no-prng',commands=[],tool_versions={},
         control_models_selected=True,numerical_qualified=False,ddr_qualified=False,hardware_accessed=False)
@@ -61,7 +64,8 @@ def main():
             command=dict(name=name,argv=argv,timeout_seconds=limit,status='RUNNING')
             record['commands'].append(command);save();start=time.monotonic()
             with (out/(name+'.stdout.log')).open('x') as stdout,(out/(name+'.stderr.log')).open('x') as stderr:
-                child=subprocess.Popen(argv,cwd=ROOT,stdout=stdout,stderr=stderr,start_new_session=True)
+                child=subprocess.Popen(argv,cwd=ROOT,stdout=stdout,stderr=stderr,start_new_session=True,
+                                       pass_fds=jobserver_fds())
                 command['pid']=child.pid;save()
                 try:code=child.wait(timeout=limit)
                 finally:

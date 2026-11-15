@@ -31,6 +31,7 @@ CROSSWALK=TESTS/'source-crosswalk.json'
 README=TESTS/'README.md'
 RUNNER=Path(__file__).resolve()
 OWNED=ROOT/'tools/owned_process.py'
+JOBSERVER=ROOT/'tools/jobserver.py'
 
 CONFIGS=(('125MHz_50MHz',4000,10000),('250MHz_50MHz',2000,10000),
          ('125MHz_133MHz',4000,3750),('250MHz_133MHz',2000,3750))
@@ -184,7 +185,7 @@ def main():
     tools['python']=sys.executable
     need(all(tools.values()),'Required native tools unavailable on PATH')
     tools={k:(str(Path(v).absolute()) if k=='c++' else str(Path(v).resolve())) for k,v in tools.items()}
-    source_paths=[HEALTH,EPOCH_GUARD,DMA,HEALTH_TB,INVALID_TB,DMA_TB,CONTRACT,CROSSWALK,README,RUNNER,OWNED]
+    source_paths=[HEALTH,EPOCH_GUARD,DMA,HEALTH_TB,INVALID_TB,DMA_TB,CONTRACT,CROSSWALK,README,RUNNER,OWNED,JOBSERVER]
     for path in source_paths:
         need(path.is_file(),'Missing public component source: '+str(path))
     tool_paths=list(tools.values())

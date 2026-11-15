@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Run the registered-RAM transfer/reset contract in both native simulators."""
 from pathlib import Path
-import datetime,hashlib,json,os,re,signal,subprocess,time
+import datetime,hashlib,json,os,re,signal,subprocess,sys,time
+ROOT=Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:sys.path.insert(0,str(ROOT))
+from tools.jobserver import jobserver_fds
 
 def require(condition, message):
     if not condition:
@@ -13,12 +16,13 @@ def main():
     def sha(p):return hashlib.sha256(Path(p).read_bytes()).hexdigest()
     files=[R/'rtl/tinystories/rk_shared_bram_regport.sv',R/'tests/tinystories/tb_shared_bram_regport.sv'];inputs={str(p):sha(p) for p in files}
     inputs[str(Path(__file__).resolve())]=sha(__file__)
+    inputs[str(R/'tools/jobserver.py')]=sha(R/'tools/jobserver.py')
     r=dict(status='RUNNING',scope='Registered shared RAM source/native only; no FPGA, timing or whole application claim',inputs=inputs,commands=[],hardware_accessed=False)
     def save():(W/'report.json').write_text(json.dumps(r,indent=2)+'\n')
     def run(name,argv,limit=600):
         require(all(sha(p)==h for p,h in inputs.items()), 'Registered-memory source changed');start=time.monotonic()
         with (W/(name+'.log')).open('w') as log:
-            child=subprocess.Popen(argv,cwd=R,stdout=log,stderr=subprocess.STDOUT,start_new_session=True)
+            child=subprocess.Popen(argv,cwd=R,stdout=log,stderr=subprocess.STDOUT,start_new_session=True,pass_fds=jobserver_fds())
             try:rc=child.wait(timeout=limit)
             except BaseException:
                 os.killpg(child.pid,signal.SIGTERM)

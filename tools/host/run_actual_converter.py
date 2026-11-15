@@ -161,7 +161,7 @@ def main():
     include=roots[0][1]/'data/ip/xilinx/axi_infrastructure_v1_1/hdl';need(include.is_dir(),'AXI infrastructure include directory missing')
     source_paths=[]
     for _,root in roots:source_paths.extend((root/row['relative_path']).resolve() for row in contract['vendor_files'])
-    source_paths.extend((BENCH,RTL,Path(__file__).resolve(),CONTRACT,README,OWNED,XSIM_RUN_TCL))
+    source_paths.extend((BENCH,RTL,Path(__file__).resolve(),CONTRACT,README,OWNED,XSIM_RUN_TCL,ROOT/'tools/jobserver.py'))
     source_paths=list(dict.fromkeys(Path(p).resolve() for p in source_paths))
     before={}
     for p in source_paths:need(p.is_file(),'Required input missing: '+str(p));before[str(p)]=sha(p)

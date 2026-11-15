@@ -70,7 +70,7 @@ def main():
     leaf_copy.write_text(ref_leaf)
     wrapper_copy.write_text(ref_wrapper)
     owned_helper = ROOT / 'tools/owned_process.py'
-    originals = [LEAF, WRAPPER, VARIANT_LEAF, VARIANT_WRAPPER, BENCH, Path(__file__).resolve(), owned_helper]
+    originals = [LEAF, WRAPPER, VARIANT_LEAF, VARIANT_WRAPPER, BENCH, Path(__file__).resolve(), owned_helper, ROOT / 'tools/jobserver.py']
     copied = [leaf_copy, wrapper_copy]
     selected = ['iverilog', 'verilator'] if args.simulator == 'both' else [args.simulator]
     tools = {name: shutil.which(name) for name in ('iverilog', 'vvp', 'verilator')}

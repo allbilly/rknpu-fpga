@@ -1,10 +1,14 @@
 # Plan: one unified RKNPU FPGA image
 
-Reviewed 2026-11-15 against WIP commit `0039c88b93ec37c2bfc4778e33c2989b234b8bbd` (clean worktree at checkpoint).
+Continuation plan reviewed 2026-11-15 against commit
+`4be99dad8f362b20b41bff5cc8a9ad3419614c44` (clean worktree before this
+documentation update). Historical runs below retain their original revisions.
 
-## Start here: handoff for Qwen 27B or a new session
+## Start here: current continuation handoff
 
-**Session complete 2026-11-15 — Task C closed, full regression recorded.**
+**Prior session complete 2026-11-15 — Task C closed (bounded); Task D remains
+open.** Full-regression execution and reporting are complete, but Task D's
+required passing-regression/evidence gate is not.
 Task C is ACCEPT (commit `ee883bfb`, receipt
 `build/unified-image/mixed-qwen-20261114T212208Z/report.json`, SHA-256
 `e9f0da5446b0b9ec8621f1c1a82b62ff14a5550b661fba37ba5d5a7e9fa3f56d`; bounded
@@ -16,17 +20,18 @@ whole 135-target DAG): 22 make-target failures, all diagnosed and recorded in
 the Task C checkpoint below — the expected/external board-electrical family
 and the `model-test` aggregate (`Ran 426 tests in 5641.861s, FAILED
 (failures=1, errors=4, skipped=1)`, every entry baseline-expected) plus 20
-first-observation pre-existing targets across six root-cause families
+first-observation failing targets across six diagnostic families
 (Verilator 5.055-vs-pinned-5.048 drift; `-j24` jobserver artifacts in 12
 targets; one load-induced 60 s vvp timeout; missing external jtag artifacts;
 stale committed DDR manifest pins; one genuine Verilator PERST-assertion
 divergence in `host-pcie-components-test`). `tools/test_numeric.py` completed
 in the foreground after the run (PASS, 1,813,617 comparisons, report
-`build/numeric_report.json`). No failure is attributable to this
-workstream's changes, none was waived, and the exit-2 shape is the preserved
-failure shape of a suite that had never previously run to completion. The
-next session starts from the checkpoint's "Remaining blocker" follow-up
-list, one fix family at a time.**
+`build/numeric_report.json`). The recorded source-footprint review found no
+direct attribution to this workstream; that is not a controlled baseline
+comparison and does not exclude indirect dependencies or establish that every
+failure is pre-existing. No failure was waived. Run 2 is the first recorded
+complete-DAG regression in this workstream, and its exit 2 remains a failure.
+Continue with the single next action below, one diagnostic family at a time.
 Task C is closed at `build/unified-image/mixed-qwen-20261114T212208Z/report.json`
 (report SHA-256 `e9f0da5446b0b9ec8621f1c1a82b62ff14a5550b661fba37ba5d5a7e9fa3f56d`, PASS). The bounded
 dispatcher/sequencer fixes and focused tests are already complete.
@@ -53,7 +58,43 @@ are not a list of jobs to restart.
    with the shell tool's `background: true`; keep logs and wait for completion
     notifications. Use a fresh output directory for each evidence run.
 
-### Qwen restart card
+### Current next action — jobserver diagnosis and bounded repair (COMPLETED 2026-11-15 — evidence in the jobserver checkpoint at the end of this file; the next action is the run-4 gate)
+
+Trace the affected Makefile recipes and their Python/subprocess/Verilator
+launch chain, then repair jobserver propagation for this family only. Start
+with the twelve targets listed in the run-2 inventory below.
+
+1. Confirm how GNU Make's jobserver descriptors reach each nested make.
+   A recursive recipe marker (`+`) may be necessary, but Python subprocess
+   descriptor closing can still break propagation. Do not assume adding `+`
+   alone fixes every target; account for recipe behavior under dry-run too.
+2. Reproduce one affected target under a parallel parent make, record the
+   diagnostic, then verify the minimal repair under the same conditions.
+   Keep strict stderr/warning checks intact; do not filter the warning or
+   merely unset jobserver metadata to hide the defect.
+3. Run the affected targets with bounded parallelism, one memory-heavy job
+   at a time, in background jobs with fresh evidence directories where
+   supported. Require actual build and simulation success, not just absence
+   of the jobserver warning. Record any newly exposed failure separately.
+4. Run `make generated-check` after edits. After focused verification, run
+   `make -k test` with an explicitly recorded, resource-appropriate job count
+   in the background. `-k` preserves failures while allowing independent
+   prerequisites to run; inspect multi-line recipes for commands skipped
+   after a failure and run necessary omitted checks separately.
+5. Update this checkpoint with changed files, exact commands, source/tool
+   identities, logs, exits and unresolved failures. Stop at this family's
+   checkpoint before changing RTL, source pins or warning baselines.
+
+**Model choice:** this review supplies no comparative evidence for preferring
+Luna over Qwen and does not establish which model authored each finding.
+Acceptance depends on source review and reproducible evidence, regardless of
+model. The earlier model-preference recommendation is withdrawn.
+
+### Historical Task C restart card — completed; do not relaunch by default
+
+The instructions below describe the completed Task C replay. They are retained
+as its acceptance procedure, not the current next action. Rerun only when
+relevant source changes require fresh evidence.
 
 1. Verify the three dirty-source hashes in Task C before running. Preserve the
    existing edits and untracked files. If sources differ, record the difference
@@ -115,7 +156,7 @@ and the result is recorded in Task C (report SHA-256
 | Focused Task C checks: 39/39 passed; both actual-top scaffold tests passed in a broader run | Corrected wiring assertions and actual-top page/error/rearm probes pass | PASS: same-instance mixed replay against current source is recorded at `build/unified-image/mixed-qwen-20261114T212208Z/report.json` (SHA `e9f0da5446b0b9ec8621f1c1a82b62ff14a5550b661fba37ba5d5a7e9fa3f56d`) |
 | Pooling selector regression passed | Host address writes cannot change the selected pool result during a job | Unified dispatch selects only page 0; pages 1–18 need an evidenced selection contract |
 | Unified profile check passed | Nine-page source/render configuration is consistent | Synthesis, place-and-route, accepted bitstream and physical qualification |
-| Full regression remains unqualified/failing | Some focused checks passed; four PPU runners now resolve the relocated donor checkout; run 1 (log `build/full-regression/20261115T021647Z/make-test.log`) passed every in-flight target — including the six global-average targets that failed the last recorded run — with only the expected board-electrical donor failure, but was truncated by make's post-failure scheduling stop; run 2 (`make -k -j24 test`, 2026-11-15, log `build/full-regression/20261115T034330Z/make-test-k.log`, 5643 s, exit 2) is the first complete-DAG regression: 22 make-target failures, all diagnosed — board-electrical (expected/external) + the `model-test` aggregate (`Ran 426 tests in 5641.861s, FAILED (failures=1, errors=4, skipped=1)`, every entry baseline-expected) + 20 first-observation pre-existing targets (Verilator 5.055-vs-5.048 drift, `-j24` jobserver artifacts, one load-induced 60 s timeout, missing external jtag artifacts, stale DDR manifest pins, one verilator PERST-assertion divergence); zero attributable to this workstream's changes; `tools/test_numeric.py` completed in the foreground (PASS, 1,813,617 comparisons) | No post-path-fix full regression has passed (run 2 exit 2 preserved); the 20 first-observation targets need the follow-up fixes in the checkpoint's "Remaining blocker" (jobserver `+` on affected rules; 5.055 warning re-baseline vs source fixes; DDR 85-source manifest re-pin + 83-input bound; conv-first-case 60 s timeout; tb_pcie_source_health verilator PERST investigation); OpenTPU inputs and the jtag dual-image bitstream/P1-SUMMARY.md artifacts remain unavailable; the Image-B EW-int receipt mismatch is closed by the recorded pin update (commit `2357f8a2`, receipt `build/ew-int-page/20261114T214111Z/report.json`) |
+| Full regression remains unqualified/failing; Task D OPEN | Run 1 was truncated after a failure. Run 2 (`make -k -j24 test`, log `build/full-regression/20261115T034330Z/make-test-k.log`, 5643 s, exit 2) exercised the independent target graph and recorded 22 failing targets: board-electrical + model-test aggregate + 20 first-observation targets across six diagnostic families. Model discovery: 426 tests, 1 failure, 4 errors, 1 skip. Separately completed numeric check: PASS, 1,813,617 comparisons. The footprint review establishes no direct attribution, not proven pre-existence | Validate repairs under the current continuation card and checkpoint follow-up list. Missing authentic artifacts remain blockers. EW-int pin repair and PPU donor-path validation are completed subtasks; neither closes Task D |
 
 The latest completed mixed receipt is
 `build/unified-image/mixed-qwen-20261114T212208Z/report.json` (SHA-256
@@ -384,10 +425,12 @@ source hashes equal to the current files).
   `tools/test_numeric.py` never ran in-run; it was completed in the
   foreground immediately after: PASS, 1,813,617 comparisons, seed=0x3588,
   2.588 s (report `build/numeric_report.json`).
-  (b) first-observation, pre-existing (20 targets; none attributable to this
-  workstream — a per-family footprint check of the `origin/main..HEAD` diff
+  (b) first-observation failures (20 targets; a per-family footprint check of the `origin/main..HEAD` diff
   matched only `tools/host/run_jtag_ew_hardware.py`, whose failure is the
-  artifact-missing guard below):
+  artifact-missing guard below). This supports no direct source attribution;
+  without a controlled baseline it does not prove pre-existence or rule out
+  indirect effects. The following are diagnostic findings, with proposed
+  repairs still requiring focused validation:
   1. Verilator 5.055-devel vs pinned 5.048 drift: `lint` (3
   %Warning-MULTIDRIVEN: `heartbeat` fpga/ypcb_ew_startup_top.sv:21,
   `release_pipe`/`rst_n` rtl/rk_startup_reset.sv:26–27), `rtl-test`
@@ -395,7 +438,7 @@ source hashes equal to the current files).
   `host-retained-mailbox-test` (explicit version pin: expected
   'Verilator 5.048 2026-04-26 rev vUNKNOWN-built20260426', got 'Verilator
   5.055 devel rev v5.054-205-gf536f24e7 (mod)').
-  2. `-j24` jobserver artifacts (affected Makefile rules lack `+`; nested
+  2. `-j24` jobserver propagation failures (affected Makefile rules lack `+`; nested
   make prints `make[1]: warning: jobserver unavailable: using -j1`, which
   the strict diagnostic gates reject): `cmac-test` (the build itself
   succeeded, Walltime 21.038 s; the warning is line 1 of
@@ -407,10 +450,11 @@ source hashes equal to the current files).
   `host-pcie-bridge-reset-test`, `host-frame-mailbox-admission-test`,
   `host-frame-owner-test`, `host-frame-frontend-test`, `host-frame-mailbox-test`
   (four `tools/host/run_frame_mailbox.py` runs), `backend-layout-test`.
-  3. Load-induced: `conv-first-case-test` — 60 s `TimeoutExpired` on vvp under
+  3. Suspected load-induced timeout: `conv-first-case-test` — 60 s `TimeoutExpired` on vvp under
   `-j24` (the 60 s cap is hardcoded in `tools/conv/test_first_case.py`); an
   idle-machine rerun of the same compiled vvp (`build/convolution-first-case/iverilog-1794714210467438008/sim_conv`
-  +FIXTURE, MODE=0) PASSes in 17.3 s.
+  +FIXTURE, MODE=0) PASSes in 17.3 s. This supports a load-related explanation
+  but is not a full-matrix rerun or proof that timeout is the only issue.
   4. Missing external artifacts: `host-jtag-preparation-test` (198 tests,
   failures=3, skipped=1): `P1-SUMMARY.md` missing under
   `build/rk3588-live-verify/`, `build/jtag-dual-image/20261109T160627Z/implementation/rk_jtag_dual.bit`
@@ -449,25 +493,42 @@ source hashes equal to the current files).
   `source_hashes` entries all equal the on-disk files (0 mismatches, 0 missing).
   Run 2 executed at HEAD `e4b94f10` (15 ahead of `origin/main`); this
   closeout commits only `plan.md` on top of it.
-- **Remaining blocker:** the full regression now runs to completion (run 2,
-  exit 2, whole DAG) but 20 first-observation pre-existing targets fail for
-  the reasons inventoried above; the follow-up fixes, none of which may be
-  made by weakening a check, are: add `+` to the jobserver-affected Makefile
-  rules (unblocks 12 targets at once), re-baseline or source-fix the Verilator
-  5.055 MULTIDRIVEN/watchdog warnings against the pinned 5.048 contract,
-  re-pin the 85-source `rtl/ddr/framework/sources.json` manifest and update
-  the 83-input test bound, raise/parameterize the conv-first-case 60 s vvp
-  timeout, and investigate the `tb_pcie_source_health` verilator PERST
-  assertion divergence. The
+- **Remaining blocker:** run 2 completed the independent target graph with
+  exit 2 and 22 failing targets; Task D remains open. Follow up one family at
+  a time without weakening checks:
+  1. Trace and repair jobserver propagation through Makefile and subprocess
+     boundaries; validate all twelve affected targets before claiming closure.
+  2. `tb_pcie_source_health` PERST divergence: root-caused to a Verilator
+     5.055-devel codegen defect (declared initial values compiled as permanent
+     net drivers masking TB writes); workaround validated 43/43 Icarus and
+     34/34 Verilator across all four ratios. See the PERST root-cause
+     checkpoint below; application to the pinned bench plus crosswalk re-pin
+     and full-target rerun is still required.
+  3. MULTIDRIVEN/watchdog: classified as 5.055-devel new-lint false positives
+     on qualified sources; minimal repros prove both trigger patterns
+     (initial+always_ff, TB force/release). A newer warning was not treated
+     as harmless: the resolution is restoring the pinned Verilator 5.048
+     (v5.048 tag build at /home/a/tools/verilator-5048), not suppression or
+     re-baselining the non-pinned tool. See the MULTIDRIVEN tool-drift
+     checkpoint at the end of this file.
+  4. Reconcile the DDR manifest's 85 inputs, the test's 83-input contract and
+     changed CMAC digest against source history and intended composition.
+     Only update source pins/count assertions after validating the replacement
+     contract and fresh affected evidence.
+  5. Reproduce conv-first-case with controlled load and review its host timeout.
+     If a host allowance change is justified, preserve RTL watchdogs and every
+     numerical/negative check, and rerun the full affected matrix.
+  6. Recover missing external artifacts only from authentic pinned sources or
+     proven path corrections; otherwise keep the affected gates blocked. The
   OpenTPU donor files `ramtest.xdc`, `otpu.bit` and
   `flash-programming-audit.json` remain absent under `/home/a/openTPU`;
   the jtag dual-image bitstream and P1-SUMMARY.md artifacts are missing;
   sections 4–6 gates, Task B3 support gaps and the six no-runner vendor cases
   remain open.
-- **Next action (exactly one):** none for this session — run 2 is recorded in
-  full above and this checkpoint is committed. The next session starts from
-  the "Remaining blocker" follow-up list, one fix family at a time
-  (jobserver `+` first, since it unblocks 12 targets at once).
+- **Next action (exactly one):** diagnose and repair the jobserver-propagation
+  family using the current continuation card above. The previous session's
+  regression checkpoint is committed at `4be99dad`; this documentation review
+  does not add fresh simulation evidence.
 
 1. Make one row per family: descriptor op/slot, engine instance, start/amount,
    memory aperture, busy/done/error/code/task-count wires, and ACK/rearm path.
@@ -483,11 +544,9 @@ source hashes equal to the current files).
    `test_op_dispatch_pool.py` as applicable. Review the changed RTL before
     marking a finding closed.
 
-**Linked-audit status caveat:** `docs/UNIFIED_DISPATCH_AUDIT_20261115.md` still
-describes the targeted top test as running and says the current top matches the
-older mixed receipt. Those statements predate the completed scaffold tests and
-sequencer-result wiring change; use the checkpoint above for current status.
-Reconciled at Task C close (2026-11-15): the document now records the replay
+**Linked-audit status:** the earlier running-test/older-receipt statements were
+reconciled at Task C close (2026-11-15). The document
+`docs/UNIFIED_DISPATCH_AUDIT_20261115.md` now records the replay
 verdict PASS and the receipt
 `build/unified-image/mixed-qwen-20261114T212208Z/report.json` (SHA-256
 `e9f0da5446b0b9ec8621f1c1a82b62ff14a5550b661fba37ba5d5a7e9fa3f56d`).
@@ -496,6 +555,19 @@ verdict PASS and the receipt
 are closed with source-bound checks. A render-only check is not RTL execution.
 
 ### Task D — Close regression and evidence failures
+
+**Status: OPEN.** The jobserver-propagation family is repaired and validated at
+`-j2` (18-target driver, pinned 5.048 prefix; 15 rc=0 + 2 post-fix re-runs PASS
++ 1 out-of-gate Vivado-dependency target; zero `jobserver unavailable` warnings),
+the DDR manifest re-pin and the host-retained-mailbox 5.048 re-pin are validated
+with fresh PASS receipts, the run-3 serial baseline is recorded, and the
+conv-first-case timeout is measured (steady state ~18 s/mode vs the 60 s cap).
+The required passing-regression acceptance condition is not yet met: run 4
+(`make -k -j24 test`, pinned 5.048 PATH prefix) is the gate, with the
+missing-artifact targets (`board-electrical-evidence-test`,
+`host-jtag-preparation-test`, `model-test` artifact subset) as documented
+blockers. The EW-int pin repair and PPU donor-path validation are complete
+subtasks; the original investigation steps below retain their history.
 
 1. Investigate `tests/merged/test_image_b_contract.py` and its EW-int replay
    receipt. The recorded mismatch is expected `71d716…` versus current
@@ -515,7 +587,7 @@ are closed with source-bound checks. A render-only check is not RTL execution.
 **Done when:** required tests pass with valid evidence and dependencies. A
 focused pass does not convert the recorded failed full suite into a pass.
 
-**Findings so far (not yet closed):** the EW-int file change is accounted for by
+**Historical EW-int finding (subsequently closed below):** the EW-int file change is accounted for by
 WIP commit `cf0688be`: compared with the exact prior source in `cdef9f9f`
 (SHA-256 `71d716f1…`), it adds the real `completed_tasks` output and assignment;
 the current file is SHA-256 `141548d6…`. This is not a hash-only discrepancy.
@@ -543,8 +615,9 @@ resolve the relocated checkout while retaining their existing exact source
 hash checks; the focused five-module contract group passes 16/16. The three
 OpenTPU inputs remain unavailable. A fresh full regression has now run after
 these changes: run 2 (`make -k -j24 test`, 2026-11-15, whole DAG, exit 2)
-is inventoried in the Task C checkpoint above, and no failure is attributable
-to these changes.
+is inventoried in the Task C checkpoint above. The footprint review found no
+direct attribution to these changes; indirect effects have not been excluded
+by a controlled baseline run.
 
 ### Task E — Refresh final simulation evidence
 
@@ -617,7 +690,7 @@ bounded compatibility, not full RK3588 equivalence.
 | Pooling dispatch selection | Unified dispatch remains explicitly fixed to generated READY page 0; no raw-descriptor page-selection field is evidenced. The band snapshots an explicit page index on the pool-slot start pulse, independent of mutable host AW routing. The unified top supplies 0; the corpus bench supplies its selected case page | Keep pages 1–18 unsupported until an actual descriptor/backend selection contract is evidenced. The current integration selector is not a new raw descriptor field; do not infer one from TAG, amount or command address |
 | Board/conv source lists | `conv-board-lint` passes after adding `rk_frame_stage`; FP32 runner passes both simulators; board runner passes after source-list correction; simple/DMA runner lists and simple lint now include the same dependency | Full regression was attempted and remains failing as recorded below; keep warnings visible and gates intact |
 | Conv DMA oracle comparison | The old `0x3000` comparison was inside the larger weight BOs; manifests place 5x5 output at `0x4000` and C16 output at `0x5000`. The bench/runner now bind the captured output base and forward the actual geometry/packing parameters to the DUT. Icarus 14.0-devel passes mode 0 and repeat mode 7 for 5x5 C4; C16 mode 0 passes with full BO exactness and traffic counts. The earlier C16 mode-7 run exceeded the 900-second host timeout; its mode-0 run took 633 seconds, so mode 7 now has a 2400-second host allowance while the RTL watchdog, raw command, expected output, per-job comparison and doubled-traffic checks remain unchanged. Fresh C16 mode 7 passes: `build/conv-dma/iverilog-20261113T201103Z-2/mode-7/report.json`, complete output BO exact. |
-| Default regression | Fresh passing mode-6 dual-endpoint receipt exists and its current-top receipt gate passes. The latest PATH-qualified `make -j24 test` ran against the corrected GEMM source and exited 2 after 3,386.092 s; unified EW/FDIV/ew-int rearm, conv first-case matrix, generated checks, and other reported component tests passed. That run failed on external donor paths including `/home/fedora/rk3588/examples/expt/pooling.py` and missing OpenTPU `ramtest.xdc`, `otpu.bit`, and `flash-programming-audit.json`. Four PPU runners now resolve the donor at `/home/a/rk3588/examples/expt/pooling.py`, but no full regression has been rerun after that fix; the Image-B EW-int receipt-hash mismatch is closed by the recorded pin update (commit `2357f8a2`, receipt `build/ew-int-page/20261114T214111Z/report.json`). Full output is recorded below; this is not a green full-suite result. |
+| Default regression | Latest recorded complete-DAG run: `make -k -j24 test`, 2026-11-15, 5643 s, exit 2, 22 failing targets; log `build/full-regression/20261115T034330Z/make-test-k.log`. PPU donor paths passed after correction; EW-int receipt pin is closed at `2357f8a2`. Earlier non-`-k` attempts were truncated and are historical partial evidence | Task D remains open; diagnose and validate the six failure families and resolve authentic dependencies. Preserve nonzero results until required tests pass |
 | Case ledger | Fresh inventory at `build/unified-image/handoff-ledger-20261115T01/case-ledger.json` preserves 142 entries (123 READY, 18 BLOCKED, one engine-refused), 116 numeric-comparable and 8 execution-only; `make case-ledger-test` passes 8/8. The accompanying `reconciliation.md` identifies all six READY vendor cases without runners, the two INT8 staging failures, ten skips and twelve example files without manifest entries. It also explains the four grouped/split `job.json` declaration differences as expected metadata normalization in one-task fixtures: selected raw command/input/weight payloads match byte-for-byte, but parent jobs remain unqualified. Existing whole-manifest scan: 1,096 observed files, 1,045 declared matches, zero same-bundle mismatches, 51 files without declarations. | Inventory triage is done; support gaps remain. Establish source-backed bias and INT8 arithmetic/layout contracts before changing RTL. Do not promote one-task grouped/split cases to parent-job support |
 | Unified source/profile audit | Top, page manifest and renderer agree on nine pages, `PAGE_MASK=111111111`, RKOP at `0x20000`, connected EW aperture and explicit unmapped holes. Recorded `check --profile unified` is `VERIFIED_RENDER_ONLY` at `build/unified-image/task-c-profile-check-20261115-r1`, manifest SHA `bb90932686318143ad38bf62dae81d23cd6b8202733f5b6e6aaff71ed62be38c`, Tcl SHA `728429a04653340267a768827d0bf4787681be17ae943c7de9114b898939d62d`; no Vivado/hardware. Current-source actual-top scaffold tests passed as recorded in Task C | The sequencer-result-path change now has a completed current-source same-instance mixed replay (`build/unified-image/mixed-qwen-20261114T212208Z/report.json`, SHA `e9f0da5446b0b9ec8621f1c1a82b62ff14a5550b661fba37ba5d5a7e9fa3f56d`); synthesis/P&R and physical qualification remain open. Pool selection remains fixed to page 0 |
 | Corpus reporting | Final-source Verilator sweep `build/unified-image/dispatcher-corpus-pool-selector-final-20261114/corpus-report.json` finishes 45/57 manifest entries (45/47 runnable, 10 skipped); status `INCOMPLETE_OR_FAILED_SWEEP`. All runnable conv-simple FP16 cases, 15 EW-int, 4 GEMM and 19 pooling cases pass. Two READY INT8 cases explicitly fail staging because bias has no aperture mapping; ten entries remain skipped/blocked. The report records source revision `054a3a3b4043556515773ed8afe6e747c0f8522b`, Verilator 5.055 devel, Python 3.12.3, source hashes, per-case seed 42 where applicable, and no source changes during the run. This sweep does not cover all 116 ledger cases; corpus acceptance remains false |
@@ -718,11 +791,11 @@ required case blocks the final claim that all examples run.
 - [x] Run `make generated-check`, focused runtime/merged/oracle regressions and
   the case-ledger test; preserve failures and record unavailable tools honestly.
 - [ ] Complete the PATH-qualified `make test`; preserve failures and record
-  unavailable tools honestly. The default-PATH attempt is preserved as a tool
-  discovery failure (`iverilog` unavailable), not counted as a regression pass.
-  The latest PATH-qualified run is still blocked by absent external donor files;
-  its Icarus width-warning rejection has since been resolved and the focused
-  first-case suite passes, but that does not turn the full run green.
+  unavailable tools honestly. Execution/reporting is complete for run 2
+  (`make -k -j24 test`), but acceptance is still open: exit 2, 22 failing targets
+  across the documented families, not only absent donor files. The default-PATH
+  attempt remains a tool-discovery failure, not a regression pass. Use the
+  current continuation card for the next bounded repair.
 
 **Exit:** known defects have fresh RTL evidence, including negative controls;
 the full default regression passes with legitimate receipts.
@@ -1085,7 +1158,9 @@ Use Tasks A–F in the handoff at the top of this file:
    `e9f0da5446b0b9ec8621f1c1a82b62ff14a5550b661fba37ba5d5a7e9fa3f56d`, PASS);
    the restart-card checklist is satisfied and C closes.
 5. **B3 / D** — resolve other required case gaps and remaining
-   receipt/dependency failures; pass required regression.
+    receipt/dependency failures; pass required regression. Start with D's
+    jobserver-propagation diagnosis and bounded repair, then checkpoint before
+    taking another family. Do not restart completed Task C by default.
 6. **E** — refresh final-source unified simulation and coverage evidence.
 7. **F** — build after simulation gates close; qualify hardware after explicit
    authorization and target audit.
@@ -1096,3 +1171,165 @@ their saved source hashes. The fresh current-source replay completed in
 `e9f0da5446b0b9ec8621f1c1a82b62ff14a5550b661fba37ba5d5a7e9fa3f56d`); the earlier
 interrupted attempt (`unified-top-mixed-sequencer-result-20261115/`) remains a
 historical non-result. No Vivado build or hardware action occurred.
+
+## Documentation-review checkpoint — 2026-11-15
+
+- **Task:** review continuation TODOs and reconcile current versus historical
+  instructions at source revision `4be99dad8f362b20b41bff5cc8a9ad3419614c44`.
+- **Changed file:** `plan.md` only. Marked Task D open, retired the completed
+  Task C restart card from active instructions, corrected stale regression
+  summaries, qualified causal claims, and made the next jobserver task explicit.
+- **Review inputs:** `README.md`, `docs/INTERFACE.md`,
+  `docs/REVIEW_AND_PLAN.md`, this plan and the recorded run-2 inventory.
+  Commands: `git status --short`, `git rev-parse HEAD`, `git diff --check`,
+  `make generated-check`; targeted text searches and diff review.
+- **Checks:** `git diff --check` and `make generated-check` PASS.
+  The full regression was not rerun for this documentation-only update;
+  its latest recorded result remains exit 2.
+- **Evidence scope:** documentation review only; no new simulation, controlled
+  baseline comparison or independent revalidation of saved receipts. Historical
+  pass/fail/skip counts above are unchanged. No hardware action or Vivado build.
+- **Remaining blockers:** Task D's failing regression and dependencies; B3
+  required-case gaps; final unified coverage, build and physical qualification.
+- **One next action:** diagnose and repair the jobserver-propagation family
+  using the current continuation card; validate before claiming any target fixed.
+
+## Jobserver repair checkpoint — 2026-11-15
+
+- **Scope:** first representative target, `ddr-dual-controls`; the other
+  eleven targets are not yet repaired or revalidated.
+- **Reproduction:** `PATH=/home/a/tools/oss-cad-suite/bin:$PATH make -j2
+  ddr-dual-controls` exited 2 before the repair. Log:
+  `build/jobserver-review-20261115-r1/baseline.log`; receipt:
+  `build/ddr-dual-controls/20261115T062933750695Z/report.json`.
+  `csr_verilator_compile.stderr.log` contains exactly the nested make
+  "jobserver unavailable: using -j1" warning.
+- **Repair:** recursive Makefile recipe plus explicit advertised jobserver
+  descriptor forwarding in the Python subprocess boundary, via
+  `tools/jobserver.py`. The runner binds the helper hash in its receipt.
+  Strict diagnostic gates are unchanged. The recipe echoes rather than
+  executes the runner during `make -n`.
+- **Focused result:** identical `make -j2 ddr-dual-controls` command PASS,
+  log `build/jobserver-review-20261115-r1/repaired.log`, receipt
+  `build/ddr-dual-controls/20261115T063027901951Z/report.json`,
+  status `PASS_DUAL_CONTROL_BENCHES_ONLY`; Verilator compile stderr is empty.
+  Both runs use Verilator `5.055 devel rev v5.054-205-gf536f24e7 (mod)`.
+  Receipts bind runner/RTL inputs, deterministic seed and simulator versions;
+  this is control-only simulation, not hardware or numerical qualification.
+- **Checks:** `python3 -m unittest tests.test_jobserver -v` PASS 5/5,
+  including actual child-process pipe inheritance and rejection of closed
+  advertised descriptors. `make -n -j2 ddr-dual-controls` prints/echoes the
+  runner without running it. `make generated-check` passed as a prerequisite
+  of the focused repaired run; `git diff --check` PASS.
+- **Source state:** edits atop `4be99dad`; modified `Makefile`,
+  `tools/ddr/run_dual_controls.py`, `plan.md`; added `tools/jobserver.py` and
+  `tests/test_jobserver.py`. Existing documentation edits preserved.
+- **Required regression:** launched `PATH=/home/a/tools/oss-cad-suite/bin:$PATH
+  make -k -j1 test` in background job `sh_1dde836e8001jaILiadUOpjCVv`,
+  log `build/jobserver-review-20261115-r1/make-test-k-j1.log`. Result pending;
+  keep tested sources unchanged until completion. Serial target scheduling
+  avoids concurrent memory-heavy targets; this run does not validate jobserver
+  propagation for the eleven unrepaired targets.
+- **Next action:** collect this regression's completion and record every
+  failure/skipped recipe command, then trace and repair the remaining eleven
+  targets, preserving process ownership and source-hash coverage. Validate each
+  under parallel make; do not infer their success from the single-target result.
+
+## PERST divergence root-cause checkpoint — 2026-11-15
+
+- **Symptom:** `host-pcie-components-test` fails under Verilator at
+  `tb_pcie_source_health.sv` line 132 (`CHECK_FAIL PERST assertion invalidates
+  health while UI clock stopped`, t=22052 ns); Icarus four-state passes all 43
+  checks. The failing check is one of the 34 contract checks the original
+  Verilator baseline passed, so this is tool-behavior drift, not a new bench
+  expectation.
+- **Instrumented repro (scratch, `/tmp/opencode/pcie-perst-repro`):** at the
+  instant 1 ns after `pcie_axi_aresetn=0` with the UI clock stopped, Icarus
+  shows `available_reset_n=0, available_ui=0, source_healthy=0`; Verilator
+  shows all of them still 1. A non-port probe variable written the same way
+  updates correctly in Verilator; port-connected `pcie_link_up`/
+  `pcie_axi_aresetn`/`bridge_ready_ui` writes do not.
+- **Root cause (proven in generated C++, Verilator 5.055 devel rev
+  v5.054-205-gf536f24e7 (mod)):** those three TB `logic` signals (declared
+  with `=1`, each driving one instance `input wire` port) are compiled as
+  strong-driver nets. `eval_static` installs the declared initial value as a
+  permanently enabled driver slot (e.g. `pcie_link_up__strong__en0/out0 = 1/1`);
+  the initial-block coroutine's blocking assignments write a *different*
+  driver slot (`en1/out1`) and never disable the initial-value slot; net
+  resolution ORs all enabled slots, so the initial 1 masks every write.
+  `ui_clk`/`pcie_clk` (initial 0) and plain variables (`joint_reset_n`,
+  `pcie_clock_run`, `probe`) are unaffected — OR with 0 is identity. RTL
+  `available_reset_n` reads the same masked net, so its `negedge` never
+  occurs while the UI clock is stopped. This is a Verilator codegen defect:
+  a variable's initial value is not a continuous driver under IEEE 1800.
+  Generated-code evidence: `obj_repro/Vtb_pcie_source_health___024root__0__Slow.cpp`
+  (`eval_static` slot installs) and `Vtb_pcie_source_health___024root__0.cpp`
+  (coroutine slot writes at lines 662/687, net OR at 128-147, DUT
+  `available_reset_n` consuming the OR).
+- **Validated workaround (not yet applied to repo sources):** remove the
+  declared initializers from the three signals and assign 1 procedurally at
+  the start of the main initial block (identical time-0 semantics). Under the
+  same Verilator build: `PASS_SOURCE_HEALTH checks=34` (exact contract count),
+  PERST check passes (`available_reset_n=0, available_ui=0` after the pulse).
+  Icarus re-verified 43/43 on all four clock-ratio configs; the remaining
+  three Verilator configs are being swept. No RTL change, no check removed or
+  weakened, no gate edited.
+- **Decision:** treat as a pinned-tool defect in the 5.055-devel drift family,
+  distinct from warning re-baselining. Resolution priority after the running
+  regression exits: (1) restore the pinned Verilator 5.048 (v5.048 tag build
+  at /home/a/tools/verilator-5048; see the MULTIDRIVEN tool-drift checkpoint
+  below) and rerun the full `host-pcie-components-test` target (4 ratios × 2
+  simulators + 5 invalid cases + DMA) under it for fresh receipt evidence —
+  the bench stays byte-identical to the crosswalk pin, nothing is re-pinned;
+  (2) only if that restoration cannot be completed, apply the W1 two-line
+  bench change, update the crosswalk `sha256` pin for
+  `health_functional_bench`, and rerun the same full target for fresh receipt
+  evidence.
+
+## MULTIDRIVEN tool-drift checkpoint — 2026-11-15
+
+- **Symptom (run-2 evidence, `build/full-regression/20261115T034330Z/make-test-k.log`):**
+  - `lint` (Makefile:522, `verilator --lint-only -Wall --top-module ypcb_ew_startup_top $(STARTUP_DEMO_RTL)`, no `-Wno-fatal`): 3 new `%Warning-MULTIDRIVEN` → `make: *** [Makefile:522: lint] Error 1`.
+  - `rtl-test` (Makefile:118, `tools/run_rtl.py` tb_dma_demo Verilator build): 1 new `%Warning-MULTIDRIVEN` on `watchdog` → `tb_dma_demo_build: command failed (1)` → `make: *** [Makefile:118: rtl-test] Error 1`.
+- **Classification (source review, all four false positives on qualified sources):**
+  - `fpga/ypcb_ew_startup_top.sv:21` `heartbeat`: one `initial` (line 15) + one `always_ff` (lines 20-23).
+  - `rtl/rk_startup_reset.sv:26,27` `release_pipe`/`rst_n`: one `initial` (lines 17-22, also carries the $fatal parameter check) + one `always_ff` (line 24+).
+  - `rtl/rk_ew_dma_demo.sv:50` `watchdog`: single RTL `always_ff` writer; the second "write" is the TB directed-fault `force dut.watchdog` / `release dut.watchdog` at `tests/tb_dma_demo.sv:88-89`.
+- **Minimal repros (scratch, `/tmp/opencode/multidriven-min/`):** `t1.sv`/`tb1.sv` (initial+always_ff) and `t2.sv`/`tb2.sv` (force/release on always_ff variable) — the installed 5.055 devel flags both generic patterns under `--lint-only -Wall`; both patterns are IEEE 1800-legal and passed the pinned 5.048 (historical receipts, e.g. `verification/runs/2026-09-21-db97404570f5/rtl_report.json`).
+- **Tool situation:** the qualified contract is "source-pinned Verilator 5.048" (`docs/BACKEND_RUNTIME.md:156`; receipts record `Verilator 5.048 2026-04-26 rev vUNKNOWN-built20260426`). The linuxbrew 5.048 install is gone from this machine; `/usr/bin/verilator` is Debian 5.020 (insufficient for the default regression per the same doc); the oss-cad-suite 2026-11-11 release bundles 5.055 devel (mod), which the recent explicit-`PATH` runs used (shadowing hazard documented in `/home/a/tools/TOOLCHAIN.md`).
+- **Decision:** restore the pinned 5.048 rather than suppress or re-baseline the non-pinned 5.055 tool. Build from git tag `v5.048` (commit `d0aa828c217410fffc73d92077b6f4f54830357c`) into `/home/a/tools/verilator-5048` (source `/home/a/tools/verilator-5048-src`, build log `/home/a/tools/logs/verilator-5048-build.log`). Build prerequisites (no root): flex 2.6.4, bison 3.8.2, m4 1.4.19, libfl2 extracted from Ubuntu noble .debs (`apt-get download`) into `/home/a/tools/flex-bison`; bison needs `BISON_PKGDATADIR=/home/a/tools/flex-bison/usr/share/bison` and its user-local copy had its single hard-coded `/usr/bin/m4` path patched to `/tmp/m4x/m4` (real m4 copy; original preserved at `bison.orig`) because bison does not search PATH for m4.
+- **Consequence if the 5.048 build validates:** no suppression, no RTL/TB edits, no crosswalk re-pin — both the MULTIDRIVEN and PERST families close on the pinned tool; W1 remains the validated fallback for PERST only.
+- **Pending validation:** version string; the two minimal repros under 5.048 (expect no MULTIDRIVEN); then, after the running regression exits, fresh receipts for `lint`, `rtl-test` and `host-pcie-components-test` under the 5.048 PATH before counting either family closed.
+- **Validated (2026-11-15):** pinned build reports exactly `Verilator 5.048 2026-04-26 rev v5.048`; fresh 5.048 receipts PASS: `host-pcie-components-test` → `build/verilator-5048-validation/host-pcie-components-autotools-20261115T092542Z.log`; `lint` → `lint-20261115T093318Z.log`; `rtl-test` → `rtl-test-20261115T093318Z.log` (autotools build, `BUILD_EXIT=0`, source tag `v5.048` commit `d0aa828c217410fffc73d92077b6f4f54830357c`, build log `/home/a/tools/logs/verilator-5048-build-autotools.log`). The PERST and MULTIDRIVEN families are closed on the pinned tool; 5.055 is not re-baselined.
+
+## Jobserver v2 repair, run-3 baseline and -j2 validation checkpoint — 2026-11-15
+
+- **Scope:** repair the run-2 jobserver-propagation family (inventory item 2) with bounded changes, validate every affected target under `-j2` with the pinned 5.048 PATH prefix, record the run-3 serial baseline, the DDR manifest re-pin, the retained-mailbox 5.048 re-pin, the conv-first-case timeout measurement and the missing-artifact blockers. No RTL changes; no check, timeout or diagnostic gate weakened; no failure waived.
+- **Mechanism (confirmed by probe + run-3, `/tmp/opencode/jobserver-probe/`):** under a parallel parent make, a non-`+` recipe line gives the child `MAKEFLAGS` containing `--jobserver-auth` while the jobserver fds are CLOEXEC-closed. A nested `make` spawned inside the runner then prints `make[1]: warning: jobserver unavailable: using -j1` (rejected by the strict stderr/warning gates), and `jobserver_fds()` raises EBADF. Invariants: (1) any recipe line that (transitively) calls `jobserver_fds()` must be a `+` line; (2) any nested `make` spawned inside a runner must be given `pass_fds=jobserver_fds()`.
+- **v2 repair (applied; zero RTL changes):**
+  - `pass_fds=jobserver_fds()` + import at the direct Popen sites: `tools/owned_process.py:87` (covers the nine `run_owned` callers), `tools/run_cmac.py:32`, `tools/run_rtl.py:54`, `tools/tinystories/run_memory.py:25`, `tools/ddr/run_capacity_parent.py:179`, `tools/backend/run_layout.py:104`, `tools/ddr/run_dual_controls.py:68`.
+  - New `tools/joberver.py`: fstat-validated jobserver fd lookup (EBADF is an error, never silent); new `tests/test_jobserver.py` (5/5 OK).
+  - Ten receipt-list bindings add `tools/joberver.py` to before-snapshot input sets (e.g. `tools/ddr/run_whole_reset_control.py:159`).
+  - Twenty Makefile recipe lines prefixed with `+$(if $(findstring n,$(firstword -$(MAKEFLAGS))),echo ,)$(PYTHON)` (21 total including the pre-existing reference line 584).
+  - Apply-script bug found via `make -n -j2` and fixed in-repo: the v2 script's Makefile edit used `line[2:]`, stripping the tab and the `$` (20 lines became `…echo ,)(PYTHON) tools/…`, a `+` line executes even under `-n`, so `sh` errored before harm); fixed `echo ,)(PYTHON)` → `echo ,)$(PYTHON)` (exactly 20 sites). The `/tmp/opencode/jobserver-v2/apply_jobserver_v2.py` script still contains the bug and its Makefile section must not be re-applied.
+  - Post-repair gates: `tests.test_jobserver` 5/5 OK; `make generated-check` OK; `git diff --check` clean; all 18 `make -n -j2` dry-runs OK.
+- **Nested-make audit (the 14 runner files behind the 18 validated targets):** the only nested `make` spawn is `tools/ddr/run_dual_host_npu.py:278` (`make -C obj -f V<TOP>.mk -j2`), routed through the local `run()` → `run_owned` → `pass_fds=jobserver_fds()` (owned_process.py:87) — covered, no new fix. All other `make` mentions are `make --version` queries or `shutil.which` lookups; the four direct-spawn runners (`run_cmac`, `run_rtl`, `run_layout`, `run_capacity_parent`) spawn no `make` at all (iverilog/verilator/vvp/c++ only).
+- **-j2 per-target validation (18 targets, one at a time):** driver `/tmp/opencode/jobserver-v2/j2_validation.sh`; PATH prefix `/home/a/tools/verilator-5048/bin:/home/a/tools/oss-cad-suite/bin`; fresh logs `build/jobserver-review-20261115-r1/<target>-j2.log`; summary `j2-validation-summary.txt`.
+  - 15 targets rc=0 with zero `jobserver unavailable` warnings: `cmac-test`, `tinystories-memory-test`, `host-frame-mailbox-admission-test`, `host-transport-epoch-test`, `ddr-capacity-parent-controls`, `host-pcie-bridge-reset-test`, `host-pcie-components-test`, `ddr-dual-host-npu-test`, `host-frame-owner-test`, `host-frame-frontend-test`, `ddr-session-quiet-test`, `host-frame-mailbox-test`, `backend-layout-test`, `cmac-four-state-test`, `rtl-test`.
+  - `host-retained-mailbox-test` rc=2 (expected): contract pinned `rev vUNKNOWN-built20260426`, the pinned 5.048 tool reports `rev v5.048`. Re-pin applied below; fresh run PASS.
+  - `ddr-whole-reset-control-test` rc=2 (new; v2 apply miss): snapshot-scope defect below; fixed; fresh run PASS.
+  - `host-pcie-actual-converter-test` rc=2: `Provide --vivado-root or set RK_VIVADO_ROOT; no absolute path is built in` — raised at argument resolution, before any spawn, so no jobserver chain was exercised. Out of gate: not in the `test` aggregate (Makefile:56-96). A Vivado install exists at `/home/a/AMD/2026.1/Vivado` (shim `/home/a/.local/bin/vivado`), but the runner requires an explicit root and the default plan is `--simulator both` (includes an xsim leg); its spawn chain is structurally covered (all commands via `run_owned`, owned_process.py:87). Recorded as out-of-gate/missing-dependency, not waived; no xsim run launched as part of this card.
+- **host-retained-mailbox re-pin + fresh PASS:** contract `tests/host/retained_mailbox/source-contract.json:126`, single string: `verilator_version_required` `Verilator 5.048 2026-04-26 rev vUNKNOWN-built20260426` → `Verilator 5.048 2026-04-26 rev v5.048` (exact string the pinned tool reports; the check is exact equality at `run_retained_mailbox.py:222-224`). Fresh run (5.048 prefix, `-j2`): rc=0, zero jobserver warnings, log `build/jobserver-review-20261115-r1/host-retained-mailbox-test-repin-rerun.log`; report `build/retained-mailbox-native-v1/20261115T121952752999Z/report.json` status `PASS_RETAINED_MAILBOX_BOTH_NATIVE`; verilator sha256 `7550862b9b1b41aa6aadb60b6c793f1e796a3ccb5ef18375d834b7a13f39efeb`; marker `PASS retained mailbox warm-reset checks=55 ui_startup_edges=65 sys_startup_edges=65 normal_successes=2 backend_accepts=2 sys_identity_reads=1 sys_control_accepts=1 held_denials=1`; warning-policy baselines (iverilog_compile: 1 timescale line; verilator_lint/build: 10× PROCASSINIT) matched the fresh 5.048 evidence.
+- **ddr-whole-reset-control snapshot-scope defect (v2 apply miss) + fix:**
+  - Symptom: `-j2` run rc=2 `FAIL_PROVENANCE_OR_CLEANUP` although both simulations PASSed (iverilog 369 checks, verilator 329 checks). Report `build/ddr-whole-reset-control-native-20261115T120030.675248Z/report.json`: before snapshot 6 keys vs after snapshot 5 keys; only-in-before = `tools/joberver.py`.
+  - Root cause: the v2 receipt binding added `ROOT/'tools/joberver.py'` to the `inputs` list at line 159 (inside `main()`), but the module-level `finally` after-snapshot at line 234 kept the 5-tuple literal (module scope cannot see `main()`'s local `inputs`), so every post-binding run mismatches 6-vs-5 keys.
+  - Receipts prove run-2 (`…T034504Z`) and run-3 (`…T112243Z`, run-3 log line 3297) PASSed 5/5 before the binding; the `-j2` failure is the binding miss, not a real source mutation.
+  - Fix: line 234 after-tuple extended to the 6-tuple `(RTL,BENCH,INVALID,RUNNER,OWNED,ROOT/'tools/joberver.py')`. (First fix attempt referenced `inputs` → `NameError` at module scope, recorded in `…-repin-rerun.log` before the final fix.)
+  - Fresh run (5.048 prefix, `-j2`): rc=0, zero jobserver warnings, log `build/jobserver-review-20261115-r1/ddr-whole-reset-control-test-repin-rerun.log`; receipt `build/ddr-whole-reset-control-native-20261115T122135.585596Z/report.json` status `PASS_WHOLE_RESET_CONTROL_ICARUS_VERILATOR_REQUIRES_INTEGRATION_REVIEW`, `sources_unchanged: true` (6/6), `all_owned_groups_stopped: true`.
+- **Run-3 serial baseline (`make -k -j1 test`):** log `build/jobserver-review-20261115-r1/make-test-k-j1.log` (3415 lines, exit 2, ~5.5 h). Zero `jobserver unavailable` warnings (trivially true under `-j1`; the `-j2` validation above is the real check). model-test: `Ran 431 tests` (= 426 + the 5 new `tests/test_jobserver.py`), same 1 FAIL + 4 ERROR missing-artifact set as run-2. The 8 failing targets are all mapped to known families: `board-electrical-evidence-test` (missing donor `ramtest.xdc`), `model-test` (missing artifacts), `lint` (5.055 `%Error: Exiting due to 3 warning(s)`, closed on 5.048 per the tool-drift checkpoint), `host-jtag-preparation-test` (`dna_port None` + missing artifacts), `ddr-host-controls` (pre-DDR-fix `Expected 83 ordered framework HDL inputs`), `host-pcie-components-test` (5.055 run fail, closed on 5.048), `host-retained-mailbox-test` (5.055 version, closed by 5.048 + re-pin), `ddr-dual-host-npu-test` (pre-DDR-fix `ProfileError: Changed HDL input`). `conv-first-case-test` PASSed under `-j1` (60 s cap not hit).
+  - Timeline record (file mtimes): `tools/joberver.py`/`tests/test_jobserver.py` created 14:30 during run-3 — inert to the make graph (nothing referenced them until the v2 apply); only effect: model-test count 426→431. Run-3 log ended 19:23:27; v2 Python edits 19:31:04; Makefile `$`-fix 19:34:13 — no make input changed while a make job ran.
+- **DDR manifest re-pin (validated earlier this session, receipts in `build/jobserver-review-20261115-r1/*-ddr-fix.log`):** 7 manifest hash re-pins + 2 frontend pins + two stale `"bytes": 9679` rows removed + whitelist 83→85 (`tools/ddr/framework_profile.py:32`, `framework_factored_profile.py` 3 sites) + `tests/ddr/framework_profile/test_profile.py` count updates (8 sites, tail list 15→17, pair inserted before `rk_ppu_pool_raw_dma.sv`; `expected_count=70` negative test kept red). Fresh PASS: `ddr-host-controls` rc=0 (17/17 unittest OK), `ddr-dual-host-npu-test` rc=0 (`PASS_ACTUAL_NPU_DUAL_HOST_NATIVE_ONLY`), `ddr-dual-controls` rc=0 (`PASS_DUAL_CONTROL_BENCHES_ONLY`, receipt `build/ddr-dual-controls/20261115T112927698320Z/report.json`).
+- **conv-first-case timeout (measured; decision pending run-4):** steady-state vvp mode-0 wall = 17.47 / 17.88 / 18.27 s (three runs of the run-3 binary `build/convolution-first-case/iverilog-1794740931807620239/sim_conv`, same fixture, `+MODE=0`); marker `PASS CONV_C8_H5_W5_OC8 mode=0 seed=c08c8a25 commands=54 reads=264 writes=200`. The per-mode cap is 60 s in `tools/conv/test_first_case.py:191` (compile cap 600 s at line 174; `run()` default 180 s at line 68; 29 modes at lines 142-143). Run-2's 60 s `TimeoutExpired` under `-j24` is therefore load-induced (steady state ~18 s/mode). Decision after run-4: if `conv-first-case-test` PASSes under `-j24`, the 60 s cap stands unchanged (no weakening); if it fails again, reproduce under controlled load before any cap change (recommended-action item 5), preserving every RTL watchdog and numerical/negative check.
+- **Missing external artifacts (re-verified 2026-11-15, all still MISSING — blockers, not waivers):** `/home/a/openTPU/bitstreams/ch1-pcie-2gb/evidence/flash-programming-audit.json`; `/home/a/openTPU/bitstreams/ch1-pcie-2gb/otpu.bit`; `/home/a/openTPU/boards/ypcb-00338/ramtest/ramtest.xdc` (blocks `board-electrical-evidence-test`); `build/verif/frozen_hashes.json` (no producer in repo; part of model-test's 4 ERROR set); `build/jtag-dual-image/20261109T160627Z/implementation/rk_jtag_dual.bit` (with missing `P1-SUMMARY.md` and `dna_port None`, blocks `host-jtag-preparation-test`). These keep the three artifact-bound failures expected in run-4; recovery requires authentic pinned sources (recommended-action item 6).
+- **Run-4 gate (the Task D passing-regression gate):** command `PATH=/home/a/tools/verilator-5048/bin:/home/a/tools/oss-cad-suite/bin:$PATH make -k -j24 test` (background; fresh log under `build/full-regression/<stamp>/make-test-k-j24.log`). Acceptance: every failure ⊆ the missing-artifact set above (`board-electrical-evidence-test`, `host-jtag-preparation-test`, `model-test`), zero `jobserver unavailable` warnings anywhere, zero 5.055-related failures. Any new failure is a new finding to diagnose and record, never waived, filtered or re-baselined.
+  - Result: PENDING (recorded on completion).

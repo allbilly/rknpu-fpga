@@ -65,7 +65,7 @@ def main():
     stamp=datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')
     out=(args.out if args.out else ROOT/'build/pcie-bridge-reset-v1'/stamp).resolve()
     out.mkdir(parents=True,exist_ok=False)
-    sources=(RTL,BENCH,README,Path(__file__).resolve(),OWNED)
+    sources=(RTL,BENCH,README,Path(__file__).resolve(),OWNED,ROOT/'tools/jobserver.py')
     before={str(path.relative_to(ROOT)):sha(path) for path in sources}
     revision=subprocess.run(['git','rev-parse','HEAD'],cwd=ROOT,check=True,capture_output=True,text=True).stdout.strip()
     dirty=bool(subprocess.run(['git','status','--porcelain','--untracked-files=normal'],cwd=ROOT,

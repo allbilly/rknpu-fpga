@@ -115,16 +115,16 @@ vectors:
 	$(PYTHON) tools/gen_vectors.py
 	$(PYTHON) tools/dma_fixtures.py
 rtl-test: generated-check vectors
-	$(PYTHON) tools/run_rtl.py
+	+$(if $(findstring n,$(firstword -$(MAKEFLAGS))),echo ,)$(PYTHON) tools/run_rtl.py
 four-state-test: generated-check vectors
-	$(PYTHON) tools/run_rtl.py --simulator iverilog
+	+$(if $(findstring n,$(firstword -$(MAKEFLAGS))),echo ,)$(PYTHON) tools/run_rtl.py --simulator iverilog
 cmac-vectors:
 	$(PYTHON) tools/gen_cmac_vectors.py
 	$(PYTHON) tools/gen_fp16_product_vectors.py
 cmac-test: generated-check cmac-vectors
-	$(PYTHON) tools/run_cmac.py --simulator verilator
+	+$(if $(findstring n,$(firstword -$(MAKEFLAGS))),echo ,)$(PYTHON) tools/run_cmac.py --simulator verilator
 cmac-four-state-test: generated-check cmac-vectors
-	$(PYTHON) tools/run_cmac.py --simulator iverilog
+	+$(if $(findstring n,$(firstword -$(MAKEFLAGS))),echo ,)$(PYTHON) tools/run_cmac.py --simulator iverilog
 conv-first-case-test:
 	$(PYTHON) tools/conv/test_first_case.py --simulator all
 conv-3x3-valid-c4-test: generated-check
@@ -553,7 +553,7 @@ tinystories-preparation-test: generated-check
 tinystories-unity-check: generated-check
 	$(PYTHON) tools/tinystories/check_unity.py
 tinystories-memory-test: generated-check
-	$(PYTHON) tools/tinystories/run_memory.py
+	+$(if $(findstring n,$(firstword -$(MAKEFLAGS))),echo ,)$(PYTHON) tools/tinystories/run_memory.py
 
 .PHONY: ddr-endpoint-controls ddr-host-controls ddr-frame-transport-controls ddr-channel-frozen-controls ddr-dual-controls
 ddr-endpoint-controls: generated-check
@@ -581,7 +581,7 @@ ddr-channel-frozen-controls:
 	$(PYTHON) -c "import json; r=json.load(open('build/ypcb-ddr-shell/ch1-source-v1/report.json')); assert r['selected_physical_channel']==1 and len(r['real_hdl_sources'])==122 and len(set(r['real_hdl_sources']))==122 and r['stub_selected_for_real_design'] is False"
 	$(PYTHON) -m unittest discover -s tests/ddr/channel_profile_frozen -v
 ddr-dual-controls: generated-check
-	$(PYTHON) tools/ddr/run_dual_controls.py
+	+$(if $(findstring n,$(firstword -$(MAKEFLAGS))),echo ,)$(PYTHON) tools/ddr/run_dual_controls.py
 .PHONY: ddr-capacity-controls ddr-capacity-parent-controls ddr-session-quiet-test
 ddr-capacity-controls: generated-check
 	$(PYTHON) -m unittest discover -s tests/ddr/capacity -p 'test*.py' -v
@@ -589,16 +589,16 @@ ddr-capacity-controls: generated-check
 	$(PYTHON) tools/ddr/run_capacity.py --simulator verilator
 # Published parent-profile service/router/client controls only; no hardware claim.
 ddr-capacity-parent-controls: generated-check
-	$(PYTHON) tools/ddr/run_capacity_parent.py
+	+$(if $(findstring n,$(firstword -$(MAKEFLAGS))),echo ,)$(PYTHON) tools/ddr/run_capacity_parent.py
 # Dual-host session quiescence comparison; native candidate/reference test only.
 ddr-session-quiet-test: generated-check
-	$(PYTHON) tools/ddr/run_session_quiet.py --simulator both
+	+$(if $(findstring n,$(firstword -$(MAKEFLAGS))),echo ,)$(PYTHON) tools/ddr/run_session_quiet.py --simulator both
 
 # Standalone SYS-clock maintenance reset-control protocol; no board integration claim.
 .PHONY: ddr-whole-reset-control-test
 DDR_WHOLE_RESET_CONTROL_OUT ?=
 ddr-whole-reset-control-test: generated-check
-	$(PYTHON) tools/ddr/run_whole_reset_control.py $(if $(strip $(DDR_WHOLE_RESET_CONTROL_OUT)),--out "$(DDR_WHOLE_RESET_CONTROL_OUT)",)
+	+$(if $(findstring n,$(firstword -$(MAKEFLAGS))),echo ,)$(PYTHON) tools/ddr/run_whole_reset_control.py $(if $(strip $(DDR_WHOLE_RESET_CONTROL_OUT)),--out "$(DDR_WHOLE_RESET_CONTROL_OUT)",)
 
 # Callback-only RKFI management client controls; fake registers, no RTL or hardware.
 .PHONY: ddr-fi-client-controls
@@ -627,8 +627,8 @@ backend-full-controls: generated-check
 .PHONY: backend-layout-test
 backend-layout-test: generated-check
 	$(PYTHON) -m unittest discover -s tests/backend_layout -v
-	$(PYTHON) tools/backend/run_layout.py --simulator iverilog
-	$(PYTHON) tools/backend/run_layout.py --simulator verilator
+	+$(if $(findstring n,$(firstword -$(MAKEFLAGS))),echo ,)$(PYTHON) tools/backend/run_layout.py --simulator iverilog
+	+$(if $(findstring n,$(firstword -$(MAKEFLAGS))),echo ,)$(PYTHON) tools/backend/run_layout.py --simulator verilator
 
 .PHONY: debug-control-test
 debug-control-test: generated-check
@@ -638,43 +638,43 @@ debug-control-test: generated-check
 .PHONY: host-frame-mailbox-test
 host-frame-mailbox-test: generated-check
 	$(PYTHON) -m unittest discover -s tests/host/frame_mailbox -v
-	$(PYTHON) tools/host/run_frame_mailbox.py
+	+$(if $(findstring n,$(firstword -$(MAKEFLAGS))),echo ,)$(PYTHON) tools/host/run_frame_mailbox.py
 
 .PHONY: host-frame-mailbox-admission-test
 host-frame-mailbox-admission-test: generated-check
-	$(PYTHON) tools/host/run_frame_mailbox.py --component admission
+	+$(if $(findstring n,$(firstword -$(MAKEFLAGS))),echo ,)$(PYTHON) tools/host/run_frame_mailbox.py --component admission
 
 .PHONY: host-frame-owner-test
 host-frame-owner-test: generated-check
 	$(PYTHON) -m unittest discover -s tests/host/frame_owner -v
 	$(PYTHON) -O -m unittest discover -s tests/host/frame_owner -v
-	$(PYTHON) tools/host/run_frame_mailbox.py --component owner
+	+$(if $(findstring n,$(firstword -$(MAKEFLAGS))),echo ,)$(PYTHON) tools/host/run_frame_mailbox.py --component owner
 
 .PHONY: host-frame-frontend-test
 host-frame-frontend-test: generated-check
-	$(PYTHON) tools/host/run_frame_mailbox.py --component frontend
+	+$(if $(findstring n,$(firstword -$(MAKEFLAGS))),echo ,)$(PYTHON) tools/host/run_frame_mailbox.py --component frontend
 
 .PHONY: host-transport-epoch-test
 host-transport-epoch-test: generated-check
-	$(PYTHON) tools/host/run_transport_epoch.py
+	+$(if $(findstring n,$(firstword -$(MAKEFLAGS))),echo ,)$(PYTHON) tools/host/run_transport_epoch.py
 
 # Standalone PCIe bridge reset startup-history component; no converter/IP or hardware.
 .PHONY: host-pcie-bridge-reset-test
 host-pcie-bridge-reset-test: generated-check
-	$(PYTHON) tools/host/run_bridge_reset.py
+	+$(if $(findstring n,$(firstword -$(MAKEFLAGS))),echo ,)$(PYTHON) tools/host/run_bridge_reset.py
 
 # Public source-health and unsupported XDMA M_AXI DECERR components; native only.
 .PHONY: host-pcie-components-test
 PCIE_COMPONENTS_OUT ?=
 PCIE_COMPONENTS_SIMULATOR ?= both
 host-pcie-components-test: generated-check
-	$(PYTHON) tools/host/run_pcie_components.py --simulator "$(PCIE_COMPONENTS_SIMULATOR)" $(if $(strip $(PCIE_COMPONENTS_OUT)),--out "$(PCIE_COMPONENTS_OUT)",)
+	+$(if $(findstring n,$(firstword -$(MAKEFLAGS))),echo ,)$(PYTHON) tools/host/run_pcie_components.py --simulator "$(PCIE_COMPONENTS_SIMULATOR)" $(if $(strip $(PCIE_COMPONENTS_OUT)),--out "$(PCIE_COMPONENTS_OUT)",)
 
 # Retained USER2/UI and USER3/SYS mailbox native component only; no BSCANE2 or board.
 .PHONY: host-retained-mailbox-test
 RETAINED_MAILBOX_OUT ?=
 host-retained-mailbox-test: generated-check
-	$(PYTHON) tools/host/run_retained_mailbox.py $(if $(strip $(RETAINED_MAILBOX_OUT)),--out "$(RETAINED_MAILBOX_OUT)",)
+	+$(if $(findstring n,$(firstword -$(MAKEFLAGS))),echo ,)$(PYTHON) tools/host/run_retained_mailbox.py $(if $(strip $(RETAINED_MAILBOX_OUT)),--out "$(RETAINED_MAILBOX_OUT)",)
 
 # Optional commercial-vendor-source functional controls for the actual AMD
 # AXI4-Lite async converter. This is intentionally not a dependency of `test`.
@@ -685,7 +685,7 @@ PCIE_ACTUAL_CONVERTER_VIVADO_ROOT ?= $(RK_VIVADO_ROOT)
 PCIE_ACTUAL_CONVERTER_OUT ?= build/pcie-actual-converter-public-v1
 PCIE_ACTUAL_CONVERTER_SIMULATOR ?= both
 host-pcie-actual-converter-test: generated-check
-	$(PYTHON) tools/host/run_actual_converter.py --out "$(PCIE_ACTUAL_CONVERTER_OUT)" --simulator "$(PCIE_ACTUAL_CONVERTER_SIMULATOR)" $(if $(strip $(PCIE_ACTUAL_CONVERTER_VIVADO_ROOT)),--vivado-root "$(PCIE_ACTUAL_CONVERTER_VIVADO_ROOT)",)
+	+$(if $(findstring n,$(firstword -$(MAKEFLAGS))),echo ,)$(PYTHON) tools/host/run_actual_converter.py --out "$(PCIE_ACTUAL_CONVERTER_OUT)" --simulator "$(PCIE_ACTUAL_CONVERTER_SIMULATOR)" $(if $(strip $(PCIE_ACTUAL_CONVERTER_VIVADO_ROOT)),--vivado-root "$(PCIE_ACTUAL_CONVERTER_VIVADO_ROOT)",)
 
 .PHONY: full512-startup-control-test
 full512-startup-control-test: generated-check
@@ -702,7 +702,7 @@ clean:
 # Full numerical NPU plus same-clock JTAG/PCIe packet handoff; native only.
 .PHONY: ddr-dual-host-npu-test
 ddr-dual-host-npu-test: generated-check
-	$(PYTHON) tools/ddr/run_dual_host_npu.py --execute-reviewed-run
+	+$(if $(findstring n,$(firstword -$(MAKEFLAGS))),echo ,)$(PYTHON) tools/ddr/run_dual_host_npu.py --execute-reviewed-run
 
 # OS-backed command/session cleanup and interruption controls; no hardware.
 .PHONY: process-controls

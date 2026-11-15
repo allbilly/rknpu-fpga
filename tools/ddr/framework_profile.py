@@ -29,7 +29,7 @@ def source_paths(root=ROOT, *, manifest=None, expected_count):
             manifest['top']=='rk_jtag_dual_ddr_async' and manifest['precision']=='FP16' and
             manifest['atomic_c']==32 and manifest['atomic_k']==16 and
             manifest['defines']==['DESIGNWARE_NOEXIST','ASSERT_ON'],'Unsupported framework compute profile')
-    require(type(expected_count) is int and expected_count in (68,71,73,75,77,79,81,83),
+    require(type(expected_count) is int and expected_count in (68,71,73,75,77,79,81,83,85),
             'Unsupported framework source count')
     rows=manifest['sources']
     require(type(rows) is list and len(rows)==expected_count,

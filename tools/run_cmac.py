@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Verify raw-command operand/product paths; not accumulated GEMM or hardware."""
 import argparse
+import jobserver
 import json
 import platform
 import re
@@ -28,7 +29,7 @@ def run(argv, name, timeout=1200):
     start = time.monotonic()
     try:
         with log.open('w') as stream:
-            result = subprocess.run(argv, cwd=ROOT, stdout=stream, stderr=subprocess.STDOUT, timeout=timeout)
+            result = subprocess.run(argv, cwd=ROOT, stdout=stream, stderr=subprocess.STDOUT, timeout=timeout, pass_fds=jobserver.jobserver_fds())
         output = log.read_text()
         warnings = [s for s in output.splitlines() if 'warning' in s.lower() or 'sorry:' in s.lower()]
         record.update(returncode=result.returncode, warnings=warnings,
