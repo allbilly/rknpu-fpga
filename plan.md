@@ -4,12 +4,22 @@ Reviewed 2026-11-15 against WIP commit `0039c88b93ec37c2bfc4778e33c2989b234b8bbd
 
 ## Start here: handoff for Qwen 27B or a new session
 
-**Next action for Qwen: collect the full regression
-`PATH=/home/a/tools/oss-cad-suite/bin:$PATH make -j24 test` — it was launched
-in the background at the Task C closeout (job reference and log path recorded
-in the Task C checkpoint below); wait for its completion notification, record
-its exit, pass/fail/skip counts and every failure/skip in the checkpoint and in
-the Task D/E rows, then end the session with the checkpoint update.**
+**Next action for Qwen: collect full-regression run 2
+`PATH=/home/a/tools/oss-cad-suite/bin:$PATH make -k -j24 test` (job reference
+and log path in the Task C checkpoint below). Run 1
+(`make -j24 test`, log `build/full-regression/20261115T021647Z/make-test.log`)
+is truncated, not a full regression: GNU make stops scheduling new jobs after
+a job failure under `-j` (verified empirically), and the known external
+`board-electrical-evidence-test` failure (absent OpenTPU donor files) fired
+seconds in, so most of the 135 prerequisites — including `model-test` (full
+`unittest discover -s tests` + `tools/test_numeric.py`), `lint`, `rtl-test`,
+`four-state-test` — never started; do not treat run 1 as suite-wide evidence.
+Run 2 adds `-k` so the whole dependency set runs while the same failure is
+still reported and the exit stays nonzero. On run 2's completion notification,
+record its exit, the aggregate tally and every failure/skip in the checkpoint
+and in the Task D/E rows (expected-failure baseline:
+`/tmp/opencode/regression_baseline_20261115.md`), then end the session with
+the checkpoint update.**
 Task C is closed at `build/unified-image/mixed-qwen-20261114T212208Z/report.json`
 (report SHA-256 `e9f0da5446b0b9ec8621f1c1a82b62ff14a5550b661fba37ba5d5a7e9fa3f56d`, PASS). The bounded
 dispatcher/sequencer fixes and focused tests are already complete.
@@ -98,7 +108,7 @@ and the result is recorded in Task C (report SHA-256
 | Focused Task C checks: 39/39 passed; both actual-top scaffold tests passed in a broader run | Corrected wiring assertions and actual-top page/error/rearm probes pass | PASS: same-instance mixed replay against current source is recorded at `build/unified-image/mixed-qwen-20261114T212208Z/report.json` (SHA `e9f0da5446b0b9ec8621f1c1a82b62ff14a5550b661fba37ba5d5a7e9fa3f56d`) |
 | Pooling selector regression passed | Host address writes cannot change the selected pool result during a job | Unified dispatch selects only page 0; pages 1–18 need an evidenced selection contract |
 | Unified profile check passed | Nine-page source/render configuration is consistent | Synthesis, place-and-route, accepted bitstream and physical qualification |
-| Full regression remains unqualified/failing | Some focused checks passed; four PPU runners now resolve the relocated donor checkout | No post-path-fix full regression has passed; OpenTPU inputs remain unavailable; the Image-B EW-int receipt mismatch is closed by the recorded pin update (commit `2357f8a2`, receipt `build/ew-int-page/20261114T214111Z/report.json`) |
+| Full regression remains unqualified/failing | Some focused checks passed; four PPU runners now resolve the relocated donor checkout; fresh run 1 (2026-11-15, log `build/full-regression/20261115T021647Z/make-test.log`) passed every in-flight target — including the six global-average targets that failed the last recorded run — with only the expected board-electrical donor failure, but was truncated by make's post-failure scheduling stop and is not a full result | No post-path-fix full regression has passed; run 2 with `-k` (whole DAG, same failure preserved, nonzero exit) is in flight (checkpoint below); OpenTPU inputs remain unavailable; the Image-B EW-int receipt mismatch is closed by the recorded pin update (commit `2357f8a2`, receipt `build/ew-int-page/20261114T214111Z/report.json`) |
 
 The latest completed mixed receipt is
 `build/unified-image/mixed-qwen-20261114T212208Z/report.json` (SHA-256
@@ -322,11 +332,33 @@ source hashes equal to the current files).
   families; 0 failures; run_seconds 17231.574506502977, compile_seconds
   2.1561565719894134; tools Icarus/vvp 14.0-devel
   (`s20260301-964-g3c970ad81-dirty`), Python 3.12.3; `seeds: null`;
-  `hardware_accessed: false`. Full regression `make -j24 test`: launched in the
-  background at closeout (job `sh_1dcfe4554001gljtg7MKj4jTKR`, PID 342693,
-  started 2026-11-15 02:16 UTC), log
-  `build/full-regression/20261115T021647Z/make-test.log`; its exit and
-  pass/fail/skip counts are pending the completion notification (expected-failure
+  `hardware_accessed: false`. Full-regression run 1 `make -j24 test`: launched in the background at closeout
+  (job `sh_1dcfe4554001gljtg7MKj4jTKR`, PID 342693, started 2026-11-15 02:16 UTC,
+  log `build/full-regression/20261115T021647Z/make-test.log`), finished 03:33 UTC
+  after ~4572 s, exit 2. Run 1 result: the only make-target failure was
+  `board-electrical-evidence-test` (1 FAIL + 3 ERROR — the absent OpenTPU donor
+  files `ramtest.xdc`/`otpu.bit`/`flash-programming-audit.json`; expected/
+  external, matches the baseline); every in-flight target passed, including the
+  six global-average targets that failed the last recorded run (relocated donor
+  now resolves, exact source-hash checks retained), all 19 contract modules
+  (196 unittest cases, 0 failures, 0 errors, 0 skips among them),
+  conv-first-case, conv-board, conv-simple-dma (3 cases x 8 modes),
+  conv-simple-fp32 (both sims), the five iverilog bridge/tb benches, all PPU
+  pooling runners in both sims, and the scaffold bench (2/2 in 4564.871 s).
+  BUT run 1 is truncated, not a full regression: GNU make stops scheduling new
+  jobs after a job failure under `-j` (verified empirically with a minimal
+  Makefile), and board-electrical failed seconds in, so the remaining
+  prerequisites never started — including `model-test` (full
+  `unittest discover -s tests` + `tools/test_numeric.py`), `lint`, `rtl-test`,
+  `four-state-test`, `cmac-test`/`cmac-four-state-test`, the seven conv-3x3
+  targets, the ppu-max/min/avg/index families, and the
+  ddr/host-frame/tinystories/backend/process-controls families; the expected
+  `test_image_b_contract` flip and `test_ew_int` ERROR/SKIP were therefore
+  never observed in run 1. Run 2 `make -k -j24 test` (whole DAG, same failure
+  preserved, nonzero exit) was launched in the background (job
+  `sh_1dd4d9066001BVevN2As0nhx8x`, PID 352376, started 2026-11-15 03:43 UTC),
+  log `build/full-regression/20261115T034330Z/make-test-k.log`; its exit and
+  aggregate tally are pending the completion notification (expected-failure
   baseline: `/tmp/opencode/regression_baseline_20261115.md`).
 - **Source revision and hashes:** HEAD at checkpoint
   `0039c88b93ec37c2bfc4778e33c2989b234b8bbd` (13 ahead of `origin/main`);
@@ -334,7 +366,8 @@ source hashes equal to the current files).
   trio re-verified at closeout — unified top `2becf018…6b7d`, dispatcher
   `ffa6bee9…803`, actual-top bench `17cad9e1…7f6c0`; the receipt's 95
   `source_hashes` entries all equal the on-disk files (0 mismatches, 0 missing).
-- **Remaining blocker:** the full regression is running (counts pending); the
+- **Remaining blocker:** the full-regression run 2 (`-k`) is running
+  (aggregate tally pending; run 1 was truncated, see above); the
   OpenTPU donor files `ramtest.xdc`, `otpu.bit` and
   `flash-programming-audit.json` remain absent under `/home/a/openTPU`;
   sections 4–6 gates, Task B3 support gaps and the six no-runner vendor cases
