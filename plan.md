@@ -1,11 +1,18 @@
 # Plan: one unified RKNPU FPGA image
 
-Reviewed 2026-11-15 against WIP commit `06b755f9a0c256a17eb028776f7ece17c7118db7` (clean worktree at checkpoint).
+Reviewed 2026-11-15 against WIP commit `0039c88b93ec37c2bfc4778e33c2989b234b8bbd` (clean worktree at checkpoint).
 
 ## Start here: handoff for Qwen 27B or a new session
 
-**Next action for Qwen: refresh Task C's current-source same-instance mixed replay.**
-The bounded dispatcher/sequencer fixes and focused tests are already complete.
+**Next action for Qwen: collect the full regression
+`PATH=/home/a/tools/oss-cad-suite/bin:$PATH make -j24 test` — it was launched
+in the background at the Task C closeout (job reference and log path recorded
+in the Task C checkpoint below); wait for its completion notification, record
+its exit, pass/fail/skip counts and every failure/skip in the checkpoint and in
+the Task D/E rows, then end the session with the checkpoint update.**
+Task C is closed at `build/unified-image/mixed-qwen-20261114T212208Z/report.json`
+(report SHA-256 `e9f0da5446b0b9ec8621f1c1a82b62ff14a5550b661fba37ba5d5a7e9fa3f56d`, PASS). The bounded
+dispatcher/sequencer fixes and focused tests are already complete.
 Tasks A and B2 are
 complete as inventory/source reviews only; neither completion means every case
 is supported. Finish one task or one named case per session. The detailed
@@ -71,34 +78,38 @@ committed as WIP commit `06b755f9a0c256a17eb028776f7ece17c7118db7` (worktree
 clean). The three Task C hashes were re-verified immediately before launch and
 match: unified top `2becf018…6b7d`, dispatcher `ffa6bee9…803` (full values in
 Task C below), actual-top bench `17cad9e1…7f6c0`. The fresh current-source
-replay is running in background shell `sh_1dbf07c5d001hX8KDQU8FrKCL2`
-(PID 311099), started 2026-11-14 21:22 UTC, output directory
+replay was launched in background shell `sh_1dbf07c5d001hX8KDQU8FrKCL2`
+(PID 311099), started 2026-11-14 21:22 UTC, completed 2026-11-15 02:09 UTC, output directory
 `build/unified-image/mixed-qwen-20261114T212208Z/`, command
 `PATH=/home/a/tools/oss-cad-suite/bin:$PATH python3 tools/merged/run_unified_top_mixed.py --out build/unified-image/mixed-qwen-20261114T212208Z`.
-Historical runtime is about 4.6 hours. On completion, apply the restart-card
-acceptance checklist (exit 0, `PASS_BOUNDED_SIX_FAMILY_MIXED_TOP`, no missing
-pass markers, passing conv/pooling_page0/gemm/gemm_repeat comparisons, recorded
-source hashes equal to the current files). Keep sources unchanged until it
-finishes; do not treat its partial artifacts as a result before `report.json`
-exists.
+Historical runtime is about 4.6 hours. The replay completed 2026-11-15 02:09
+UTC (exit 0, 17,231.575 s); the restart-card acceptance checklist passed — all
+seven pass markers present, `conv`/`pooling_page0`/`gemm`/`gemm_repeat`
+comparisons passed, all 95 recorded source hashes equal to the current files —
+and the result is recorded in Task C (report SHA-256
+`e9f0da5446b0b9ec8621f1c1a82b62ff14a5550b661fba37ba5d5a7e9fa3f56d`).
 
 ### Current state in plain language
 
 | Result | What it proves | What is still missing |
 |---|---|---|
-| Selector-bound mixed-top simulation passed earlier: 7 jobs, 6 families | One actual unified top ran the selected jobs and repeated GEMM on its recorded source | A fresh replay against the current sequencer/dispatcher changes; the current attempt was interrupted and is not a result |
+| Selector-bound mixed-top simulation passed earlier: 7 jobs, 6 families | One actual unified top ran the selected jobs and repeated GEMM on its recorded source; the fresh current-source replay also passed (`build/unified-image/mixed-qwen-20261114T212208Z/report.json`, SHA `e9f0da5446b0b9ec8621f1c1a82b62ff14a5550b661fba37ba5d5a7e9fa3f56d`) | All-case coverage and section 4 remain open |
 | Dispatcher corpus: 45/57 passed | 45 cases passed the configured dispatcher benches | 2 staging failures and 10 skips; this is not all 142 ledger entries or full unified-top coverage |
-| Focused Task C checks: 39/39 passed; both actual-top scaffold tests passed in a broader run | Corrected wiring assertions and actual-top page/error/rearm probes pass | Same-instance mixed replay against current source |
+| Focused Task C checks: 39/39 passed; both actual-top scaffold tests passed in a broader run | Corrected wiring assertions and actual-top page/error/rearm probes pass | PASS: same-instance mixed replay against current source is recorded at `build/unified-image/mixed-qwen-20261114T212208Z/report.json` (SHA `e9f0da5446b0b9ec8621f1c1a82b62ff14a5550b661fba37ba5d5a7e9fa3f56d`) |
 | Pooling selector regression passed | Host address writes cannot change the selected pool result during a job | Unified dispatch selects only page 0; pages 1–18 need an evidenced selection contract |
 | Unified profile check passed | Nine-page source/render configuration is consistent | Synthesis, place-and-route, accepted bitstream and physical qualification |
-| Full regression remains unqualified/failing | Some focused checks passed; four PPU runners now resolve the relocated donor checkout | No post-path-fix full regression was run; OpenTPU inputs remain unavailable and the Image-B EW-int receipt mismatch remains unresolved |
+| Full regression remains unqualified/failing | Some focused checks passed; four PPU runners now resolve the relocated donor checkout | No post-path-fix full regression has passed; OpenTPU inputs remain unavailable; the Image-B EW-int receipt mismatch is closed by the recorded pin update (commit `2357f8a2`, receipt `build/ew-int-page/20261114T214111Z/report.json`) |
 
 The latest completed mixed receipt is
-`build/unified-image/unified-top-mixed-pool-selector-final-20261114/report.json`.
-The current-source attempt was interrupted at the user's handoff request; its
-partial compile/staging artifacts are in
+`build/unified-image/mixed-qwen-20261114T212208Z/report.json` (SHA-256
+`e9f0da5446b0b9ec8621f1c1a82b62ff14a5550b661fba37ba5d5a7e9fa3f56d`), the
+current-source replay. The selector-bound receipt
+`build/unified-image/unified-top-mixed-pool-selector-final-20261114/report.json`
+remains valid for its recorded source hashes. An earlier current-source attempt
+was interrupted at the user's handoff request; its partial compile/staging
+artifacts are in
 `build/unified-image/unified-top-mixed-sequencer-result-20261115/` and contain no
-passing report or output comparison.
+passing report or output comparison (historical non-result).
 The latest partial corpus receipt is
 `build/unified-image/dispatcher-corpus-pool-selector-final-20261114/corpus-report.json`.
 The profile-check directory is
@@ -195,15 +206,29 @@ open for delivery. Hardware captures require separate specific authorization.
 `fpga/unified/unified_sources.json`, `rtl/rk_op_dispatch.sv`, and
 `tools/merged/vivado_merged_image.py`.
 
-**Status: IN PROGRESS; bounded RTL changes and focused checks are complete, but
-current-source mixed replay is not.** Source tracing found that `have_addr_q`
-was tracked but omitted from the submit completeness check; the dispatcher now
-rejects an omitted `CMD_ADDR` as incomplete descriptor code `0x01`, and its
-negative test asserts that no engine starts. The sequencer path now gates stale
-page status until launch sequencing completes and reports selected-slot
-sequencer failures through RKOP code `0x07`, forwarding the sequencer result in
-`ENG_CODE`. The source-bound matrix is
+**Status: DONE (bounded); the current-source same-instance mixed replay passed
+the restart-card acceptance checklist.** Source tracing found that
+`have_addr_q` was tracked but omitted from the submit completeness check; the
+dispatcher now rejects an omitted `CMD_ADDR` as incomplete descriptor code
+`0x01`, and its negative test asserts that no engine starts. The sequencer path
+now gates stale page status until launch sequencing completes and reports
+selected-slot sequencer failures through RKOP code `0x07`, forwarding the
+sequencer result in `ENG_CODE`. The source-bound matrix is
 `docs/UNIFIED_DISPATCH_AUDIT_20261115.md`.
+Receipt: `build/unified-image/mixed-qwen-20261114T212208Z/report.json`
+(report SHA-256 `e9f0da5446b0b9ec8621f1c1a82b62ff14a5550b661fba37ba5d5a7e9fa3f56d`).
+Acceptance checklist: exit 0 — pass; status
+`PASS_BOUNDED_SIX_FAMILY_MIXED_TOP` — pass; missing pass markers: none
+(7/7 present) — pass; `conv`, `pooling_page0`, `gemm`, `gemm_repeat`
+comparisons all passed — pass; every recorded source hash (95 files) equals the
+current file on disk — pass. Run 17,231.575 seconds; tools: Icarus/vvp
+14.0-devel (`s20260301-964-g3c970ad81-dirty`), Python 3.12.3; source revision
+`0039c88b93ec37c2bfc4778e33c2989b234b8bbd`; `seeds: null`;
+`hardware_accessed: false`. Scope is bounded as recorded in the restart card:
+seven dispatches across six families, complete BO comparisons for
+conv/pool/GEMM/repeat-GEMM, bounded EW/FDIV/EW-int checks, EW-int 16 asserted
+masked bytes. This closes the pending replay finding, not all-case coverage or
+section 4.
 
 The 25-test command
 `PATH=/home/a/tools/oss-cad-suite/bin:$PATH python3 -m unittest tests.merged.test_unified_dispatch_lanes tests.merged.test_result_tasks_count tests.merged.test_unified_top_mixed_contract tests.merged.test_unified_scaffold_bench -v`
@@ -237,21 +262,87 @@ but deliberately interrupted at the handoff request (exit 130/SIGINT) while
 in the output directory; there is no final report, pass marker or complete-BO
 comparison. No simulator process remained after interruption. Do not treat this
 as a mixed replay result. The follow-up should use a fresh output directory and
-unchanged sources.
+unchanged sources (done: the follow-up replay passed and is recorded at
+`build/unified-image/mixed-qwen-20261114T212208Z/report.json`, SHA-256
+`e9f0da5446b0b9ec8621f1c1a82b62ff14a5550b661fba37ba5d5a7e9fa3f56d`).
 
 At checkpoint, HEAD is WIP commit
-`06b755f9a0c256a17eb028776f7ece17c7118db7` (`main`, ahead of `origin/main` by
-10) and the worktree is clean; all prior dirty sources, the Task B PPU runner
-edits and the INT8/audit/test files are committed in it. Key source hashes are
+`0039c88b93ec37c2bfc4778e33c2989b234b8bbd` (`main`, ahead of `origin/main` by
+13; the two commits after `06b755f9` are the EW-int pin update `2357f8a2` and
+its plan record `0039c88b`) and the worktree is clean; all prior dirty sources,
+the Task B PPU runner edits and the INT8/audit/test files are committed in
+`06b755f9`, and the EW-int pin update in `2357f8a2`. Key source hashes are
 unified top `2becf01851f97573ce5ba0deaf6b7a59e643ea91779a97a66e9f7b55334a6b7d`,
 dispatcher `ffa6bee959bcb66c1f50a7647fa743bd7bc67dec7f3a3c56be7d5f0a88198803`,
 and actual-top bench `17cad9e190cda539faefbb1ac54d29cdebd80db7ad47122fa7995db9e767f6c0`;
 these were re-verified against the committed files immediately before the fresh
-replay launched. The fresh same-instance replay is now running in background
-shell `sh_1dbf07c5d001hX8KDQU8FrKCL2` into
-`build/unified-image/mixed-qwen-20261114T212208Z/`; keep sources unchanged until
-it completes and apply the restart-card acceptance checklist to its
-`report.json`.
+replay launched and again at closeout. The fresh same-instance replay
+completed 2026-11-15 02:09 UTC in background shell
+`sh_1dbf07c5d001hX8KDQU8FrKCL2` into
+`build/unified-image/mixed-qwen-20261114T212208Z/`; the restart-card acceptance
+checklist passed (exit 0, 17,231.575 s, report SHA-256
+`e9f0da5446b0b9ec8621f1c1a82b62ff14a5550b661fba37ba5d5a7e9fa3f56d`, Icarus/vvp
+14.0-devel (`s20260301-964-g3c970ad81-dirty`), Python 3.12.3, all 95 recorded
+source hashes equal to the current files).
+
+**Session checkpoint, 2026-11-15 UTC (Task C closeout):**
+
+- **Task/case worked on:** Task C — audit the real unified path. The fresh
+  current-source same-instance mixed replay in
+  `build/unified-image/mixed-qwen-20261114T212208Z/` (background shell
+  `sh_1dbf07c5d001hX8KDQU8FrKCL2`, PID 311099, started 2026-11-14 21:22 UTC,
+  completed 2026-11-15 02:09 UTC) passed the restart-card acceptance
+  checklist. No RTL, runner, fixture or generator source was changed in this
+  session.
+- **Changed files:** `plan.md` (Task C status, handoff next action,
+  stale-status reconciliation, this checkpoint) and
+  `docs/UNIFIED_DISPATCH_AUDIT_20261115.md` (status line, finding status,
+  test-boundary paragraph, closing line, dispatcher-change annotation).
+- **Exact commands:** replay command
+  `PATH=/home/a/tools/oss-cad-suite/bin:$PATH python3 tools/merged/run_unified_top_mixed.py --out build/unified-image/mixed-qwen-20261114T212208Z`
+  (launched in a prior session, not relaunched); closeout inspection:
+  `python3 /tmp/opencode/task_c_acceptance.py build/unified-image/mixed-qwen-20261114T212208Z/report.json`
+  (verdict ACCEPT) plus `sha256sum` of the report and of all 95 files named in
+  its `source_hashes` against the current worktree.
+- **Receipt/log paths:** replay receipt
+  `build/unified-image/mixed-qwen-20261114T212208Z/report.json` (SHA-256
+  `e9f0da5446b0b9ec8621f1c1a82b62ff14a5550b661fba37ba5d5a7e9fa3f56d`), with
+  `compile.log`, `sim.vvp`, `stage/` and `stage-*.log` in the same directory;
+  reference (pre-dispatcher-change) receipt
+  `build/unified-image/unified-top-mixed-pool-selector-final-20261114/report.json`
+  (SHA-256 `13b73eda54c9eecc67432c671f94691428c02647f24661ef5c0b4bdb50356cef`);
+  focused-batch log
+  `/home/a/.local/share/opencode/shell/c66387cd29a6151bac334a5aac13a09fb1d509f2/sh_1db9195be001Gy6cl7fdpJoLZb.out`
+  (no longer on disk at closeout; the batch result is recorded in Task C above
+  and is not re-verified).
+- **Pass/fail/skip counts:** replay PASS — exit 0; 7/7 pass markers present;
+  4/4 comparisons passed (`conv` 4096 bytes/0 failures, `pooling_page0`
+  4096 bytes/0 failures, `gemm` 256-byte device surface, `gemm_repeat`
+  256-byte device surface); 0 missing markers; 7 dispatched jobs across 6
+  families; 0 failures; run_seconds 17231.574506502977, compile_seconds
+  2.1561565719894134; tools Icarus/vvp 14.0-devel
+  (`s20260301-964-g3c970ad81-dirty`), Python 3.12.3; `seeds: null`;
+  `hardware_accessed: false`. Full regression `make -j24 test`: launched in the
+  background at closeout (job `sh_1dcfe4554001gljtg7MKj4jTKR`, PID 342693,
+  started 2026-11-15 02:16 UTC), log
+  `build/full-regression/20261115T021647Z/make-test.log`; its exit and
+  pass/fail/skip counts are pending the completion notification (expected-failure
+  baseline: `/tmp/opencode/regression_baseline_20261115.md`).
+- **Source revision and hashes:** HEAD at checkpoint
+  `0039c88b93ec37c2bfc4778e33c2989b234b8bbd` (13 ahead of `origin/main`);
+  worktree clean apart from the plan/audit edits in this checkpoint; the Task C
+  trio re-verified at closeout — unified top `2becf018…6b7d`, dispatcher
+  `ffa6bee9…803`, actual-top bench `17cad9e1…7f6c0`; the receipt's 95
+  `source_hashes` entries all equal the on-disk files (0 mismatches, 0 missing).
+- **Remaining blocker:** the full regression is running (counts pending); the
+  OpenTPU donor files `ramtest.xdc`, `otpu.bit` and
+  `flash-programming-audit.json` remain absent under `/home/a/openTPU`;
+  sections 4–6 gates, Task B3 support gaps and the six no-runner vendor cases
+  remain open.
+- **Next action (exactly one):** wait for the full-regression completion
+  notification, record its exit, pass/fail/skip counts and every failure/skip
+  (compared against the baseline) in this checkpoint and in the Task D/E rows,
+  then commit the checkpoint update.
 
 1. Make one row per family: descriptor op/slot, engine instance, start/amount,
    memory aperture, busy/done/error/code/task-count wires, and ACK/rearm path.
@@ -271,7 +362,10 @@ it completes and apply the restart-card acceptance checklist to its
 describes the targeted top test as running and says the current top matches the
 older mixed receipt. Those statements predate the completed scaffold tests and
 sequencer-result wiring change; use the checkpoint above for current status.
-Reconcile that document with the fresh replay receipt when Task C closes.
+Reconciled at Task C close (2026-11-15): the document now records the replay
+verdict PASS and the receipt
+`build/unified-image/mixed-qwen-20261114T212208Z/report.json` (SHA-256
+`e9f0da5446b0b9ec8621f1c1a82b62ff14a5550b661fba37ba5d5a7e9fa3f56d`).
 
 **Done when:** every enabled family has a traced path and required audit findings
 are closed with source-bound checks. A render-only check is not RTL execution.
@@ -396,9 +490,9 @@ bounded compatibility, not full RK3588 equivalence.
 | Pooling dispatch selection | Unified dispatch remains explicitly fixed to generated READY page 0; no raw-descriptor page-selection field is evidenced. The band snapshots an explicit page index on the pool-slot start pulse, independent of mutable host AW routing. The unified top supplies 0; the corpus bench supplies its selected case page | Keep pages 1–18 unsupported until an actual descriptor/backend selection contract is evidenced. The current integration selector is not a new raw descriptor field; do not infer one from TAG, amount or command address |
 | Board/conv source lists | `conv-board-lint` passes after adding `rk_frame_stage`; FP32 runner passes both simulators; board runner passes after source-list correction; simple/DMA runner lists and simple lint now include the same dependency | Full regression was attempted and remains failing as recorded below; keep warnings visible and gates intact |
 | Conv DMA oracle comparison | The old `0x3000` comparison was inside the larger weight BOs; manifests place 5x5 output at `0x4000` and C16 output at `0x5000`. The bench/runner now bind the captured output base and forward the actual geometry/packing parameters to the DUT. Icarus 14.0-devel passes mode 0 and repeat mode 7 for 5x5 C4; C16 mode 0 passes with full BO exactness and traffic counts. The earlier C16 mode-7 run exceeded the 900-second host timeout; its mode-0 run took 633 seconds, so mode 7 now has a 2400-second host allowance while the RTL watchdog, raw command, expected output, per-job comparison and doubled-traffic checks remain unchanged. Fresh C16 mode 7 passes: `build/conv-dma/iverilog-20261113T201103Z-2/mode-7/report.json`, complete output BO exact. |
-| Default regression | Fresh passing mode-6 dual-endpoint receipt exists and its current-top receipt gate passes. The latest PATH-qualified `make -j24 test` ran against the corrected GEMM source and exited 2 after 3,386.092 s; unified EW/FDIV/ew-int rearm, conv first-case matrix, generated checks, and other reported component tests passed. That run failed on external donor paths including `/home/fedora/rk3588/examples/expt/pooling.py` and missing OpenTPU `ramtest.xdc`, `otpu.bit`, and `flash-programming-audit.json`. Four PPU runners now resolve the donor at `/home/a/rk3588/examples/expt/pooling.py`, but no full regression has been rerun after that fix; the Image-B EW-int receipt-hash mismatch also remains. Full output is recorded below; this is not a green full-suite result. |
+| Default regression | Fresh passing mode-6 dual-endpoint receipt exists and its current-top receipt gate passes. The latest PATH-qualified `make -j24 test` ran against the corrected GEMM source and exited 2 after 3,386.092 s; unified EW/FDIV/ew-int rearm, conv first-case matrix, generated checks, and other reported component tests passed. That run failed on external donor paths including `/home/fedora/rk3588/examples/expt/pooling.py` and missing OpenTPU `ramtest.xdc`, `otpu.bit`, and `flash-programming-audit.json`. Four PPU runners now resolve the donor at `/home/a/rk3588/examples/expt/pooling.py`, but no full regression has been rerun after that fix; the Image-B EW-int receipt-hash mismatch is closed by the recorded pin update (commit `2357f8a2`, receipt `build/ew-int-page/20261114T214111Z/report.json`). Full output is recorded below; this is not a green full-suite result. |
 | Case ledger | Fresh inventory at `build/unified-image/handoff-ledger-20261115T01/case-ledger.json` preserves 142 entries (123 READY, 18 BLOCKED, one engine-refused), 116 numeric-comparable and 8 execution-only; `make case-ledger-test` passes 8/8. The accompanying `reconciliation.md` identifies all six READY vendor cases without runners, the two INT8 staging failures, ten skips and twelve example files without manifest entries. It also explains the four grouped/split `job.json` declaration differences as expected metadata normalization in one-task fixtures: selected raw command/input/weight payloads match byte-for-byte, but parent jobs remain unqualified. Existing whole-manifest scan: 1,096 observed files, 1,045 declared matches, zero same-bundle mismatches, 51 files without declarations. | Inventory triage is done; support gaps remain. Establish source-backed bias and INT8 arithmetic/layout contracts before changing RTL. Do not promote one-task grouped/split cases to parent-job support |
-| Unified source/profile audit | Top, page manifest and renderer agree on nine pages, `PAGE_MASK=111111111`, RKOP at `0x20000`, connected EW aperture and explicit unmapped holes. Recorded `check --profile unified` is `VERIFIED_RENDER_ONLY` at `build/unified-image/task-c-profile-check-20261115-r1`, manifest SHA `bb90932686318143ad38bf62dae81d23cd6b8202733f5b6e6aaff71ed62be38c`, Tcl SHA `728429a04653340267a768827d0bf4787681be17ae943c7de9114b898939d62d`; no Vivado/hardware. Current-source actual-top scaffold tests passed as recorded in Task C | The sequencer-result-path change still needs a completed current-source same-instance mixed replay. Synthesis/P&R and physical qualification remain open. Pool selection remains fixed to page 0 |
+| Unified source/profile audit | Top, page manifest and renderer agree on nine pages, `PAGE_MASK=111111111`, RKOP at `0x20000`, connected EW aperture and explicit unmapped holes. Recorded `check --profile unified` is `VERIFIED_RENDER_ONLY` at `build/unified-image/task-c-profile-check-20261115-r1`, manifest SHA `bb90932686318143ad38bf62dae81d23cd6b8202733f5b6e6aaff71ed62be38c`, Tcl SHA `728429a04653340267a768827d0bf4787681be17ae943c7de9114b898939d62d`; no Vivado/hardware. Current-source actual-top scaffold tests passed as recorded in Task C | The sequencer-result-path change now has a completed current-source same-instance mixed replay (`build/unified-image/mixed-qwen-20261114T212208Z/report.json`, SHA `e9f0da5446b0b9ec8621f1c1a82b62ff14a5550b661fba37ba5d5a7e9fa3f56d`); synthesis/P&R and physical qualification remain open. Pool selection remains fixed to page 0 |
 | Corpus reporting | Final-source Verilator sweep `build/unified-image/dispatcher-corpus-pool-selector-final-20261114/corpus-report.json` finishes 45/57 manifest entries (45/47 runnable, 10 skipped); status `INCOMPLETE_OR_FAILED_SWEEP`. All runnable conv-simple FP16 cases, 15 EW-int, 4 GEMM and 19 pooling cases pass. Two READY INT8 cases explicitly fail staging because bias has no aperture mapping; ten entries remain skipped/blocked. The report records source revision `054a3a3b4043556515773ed8afe6e747c0f8522b`, Verilator 5.055 devel, Python 3.12.3, source hashes, per-case seed 42 where applicable, and no source changes during the run. This sweep does not cover all 116 ledger cases; corpus acceptance remains false |
 | Unified bitstream | Prior disp9 package exists but predates current fixes | Fresh build and timing/DRC/route evidence for final sources |
 | FPGA execution | No final-image corpus qualification | Authorized volatile load and complete corpus run on the same image |
@@ -857,12 +951,12 @@ Use Tasks A–F in the handoff at the top of this file:
    no raw-descriptor selector is evidenced.
 3. **Done: B2 source review only** — INT8 remains unsupported pending missing
    device/arithmetic/layout evidence; do not add an arbitrary bias aperture.
-4. **C in progress** — the sequencer-error reporting gap and actual-top negative
-   coverage are implemented and focused checks pass; the same-instance mixed
-   replay on the current source is running in background
-   `sh_1dbf07c5d001hX8KDQU8FrKCL2` into
-   `build/unified-image/mixed-qwen-20261114T212208Z/`. Close C only after its
-   `report.json` passes the restart-card checklist.
+4. **Done (bounded): C** — the sequencer-error reporting gap and actual-top
+   negative coverage are implemented, focused checks pass, and the
+   same-instance mixed replay on the current source is recorded at
+   `build/unified-image/mixed-qwen-20261114T212208Z/report.json` (SHA-256
+   `e9f0da5446b0b9ec8621f1c1a82b62ff14a5550b661fba37ba5d5a7e9fa3f56d`, PASS);
+   the restart-card checklist is satisfied and C closes.
 5. **B3 / D** — resolve other required case gaps and remaining
    receipt/dependency failures; pass required regression.
 6. **E** — refresh final-source unified simulation and coverage evidence.
@@ -870,6 +964,8 @@ Use Tasks A–F in the handoff at the top of this file:
    authorization and target audit.
 
 The selector-bound mixed replay and partial corpus review remain valid only for
-their saved source hashes. The current-source replay attempt was interrupted and
-is not a result. Resume with a fresh output directory after handoff; do not reuse
-or relabel the partial artifacts. No Vivado build or hardware action occurred.
+their saved source hashes. The fresh current-source replay completed in
+`build/unified-image/mixed-qwen-20261114T212208Z/` (PASS, report SHA-256
+`e9f0da5446b0b9ec8621f1c1a82b62ff14a5550b661fba37ba5d5a7e9fa3f56d`); the earlier
+interrupted attempt (`unified-top-mixed-sequencer-result-20261115/`) remains a
+historical non-result. No Vivado build or hardware action occurred.

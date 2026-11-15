@@ -1,6 +1,6 @@
 # Unified dispatch-path audit
 
-Status: **source audit in progress**. This is a source/test audit of the
+Status: **source audit complete (bounded by the replay receipt below)**. This is a source/test audit of the
 unified simulation image; it is not a synthesis, bitstream, FPGA or RK3588
 qualification.
 
@@ -10,7 +10,9 @@ The audit started from WIP commit
 `8076c7aa849ebf4448cd8567c7fa3a0edc1b7a83`. During this audit,
 `rtl/rk_op_dispatch.sv` was changed to reject descriptors missing `CMD_ADDR`;
 the recorded passing mixed-top replay predates that one-line source change and
-is not fresh evidence for the exact current dispatcher source.
+is not fresh evidence for the exact current dispatcher source. A fresh
+current-source replay now binds the current dispatcher source (see the test
+boundary section below).
 
 Current SHA-256:
 
@@ -111,7 +113,18 @@ EW and EW-INT use their separate apertures, not this low-window arbiter.
   second descriptor causes the sequencer's ACK refusal followed by a real
   START_ADDRESS refusal (`0x11`). The bench requires RKOP code `0x07`, engine
   code `0x11`, the second tag, slot 2 and zero tasks. The targeted top simulation
-  is running; do not mark this finding closed until it passes.
+  passed in the recorded focused batch (both actual-top scaffold tests passed,
+  including the sequencer-refusal marker; recorded at plan.md Task C — the batch
+  log `sh_1db9195be001Gy6cl7fdpJoLZb.out` is no longer on disk, so the committed
+  plan record is the evidence of reference). The fresh current-source
+  same-instance replay also passed the restart-card acceptance checklist at
+  `build/unified-image/mixed-qwen-20261114T212208Z/report.json` (report SHA-256
+  `e9f0da5446b0b9ec8621f1c1a82b62ff14a5550b661fba37ba5d5a7e9fa3f56d`; exit 0,
+  `PASS_BOUNDED_SIX_FAMILY_MIXED_TOP`, no missing pass markers,
+  `conv`/`pooling_page0`/`gemm`/`gemm_repeat` passed, all 95 recorded source
+  hashes equal to the current files, 17,231.575 s, Icarus/vvp 14.0-devel
+  (`s20260301-964-g3c970ad81-dirty`), Python 3.12.3, source revision
+  `0039c88b93ec37c2bfc4778e33c2989b234b8bbd`). This finding is closed.
 * A concrete descriptor validation defect was fixed: submit checked
   `have_op_q` and `have_amount_q` but not `have_addr_q`. Since address zero is
   valid for command BOs, an omitted address could be mistaken for an explicit
@@ -126,9 +139,24 @@ It passed six operation families across seven jobs (EW ADD, FDIV, EW-INT, CONV,
 fixed pool page 0, GEMM, repeated GEMM), with full output BO reads for conv,
 pool, and GEMM. It used Icarus Verilog 14.0 devel, Python 3.12.3 and source
 revision `054a3a3b4043556515773ed8afe6e747c0f8522b`, with no hardware or Vivado.
-The current top, sequencer and source manifest hashes match that receipt, but
-`rtl/rk_op_dispatch.sv` does not; rerun the actual-top replay after the short
-regression gates and before claiming current-source integration.
+The earlier receipt's recorded hashes no longer bind the current source for
+`fpga/ypcb_unified_top.sv` (`2f9cff04…` recorded vs `2becf018…` on disk) or
+`rtl/rk_op_dispatch.sv` (`15aee4b6…` vs `ffa6bee9…`); the sequencer
+(`998d3c62…`), source manifest (`e1921bdb…`) and renderer (`58e8f6d5…`) still
+match it. The short regression gates were run first (the focused suites and
+`make generated-check` listed below passed), and the fresh current-source
+actual-top replay then completed at
+`build/unified-image/mixed-qwen-20261114T212208Z/report.json` (report SHA-256
+`e9f0da5446b0b9ec8621f1c1a82b62ff14a5550b661fba37ba5d5a7e9fa3f56d`): exit 0,
+`PASS_BOUNDED_SIX_FAMILY_MIXED_TOP`, no missing pass markers,
+`conv`/`pooling_page0`/`gemm`/`gemm_repeat` comparisons all passed, and every
+one of the 95 recorded source hashes equals the current file on disk;
+17,231.575 s, Icarus/vvp 14.0-devel (`s20260301-964-g3c970ad81-dirty`),
+Python 3.12.3, source revision `0039c88b93ec37c2bfc4778e33c2989b234b8bbd`,
+`seeds: null`, `hardware_accessed: false`. Current-source integration is
+established by that receipt, within the same bounded scope as the earlier one:
+bounded EW/FDIV/EW-int checks, `pool_selector_claim=none`, and no synthesis,
+bitstream, FPGA or RK3588 qualification.
 
 For the current change:
 
@@ -139,4 +167,7 @@ For the current change:
 * Icarus version: `14.0 (devel) (s20260301-964-g3c970ad81-dirty)`; Verilator: `5.020 2024-01-01 rev (Debian 5.020-1)`; Python: `3.12.3`.
 
 No synthesis, bitstream emission, FPGA access, RK3588 access or hardware action
-was performed. The launch-error reporting gap above remains open for Task C.
+was performed. The launch-error reporting gap above is closed: the focused
+actual-top scaffold tests and the fresh current-source mixed replay
+(`build/unified-image/mixed-qwen-20261114T212208Z/report.json`, SHA-256
+`e9f0da5446b0b9ec8621f1c1a82b62ff14a5550b661fba37ba5d5a7e9fa3f56d`) cover it.
