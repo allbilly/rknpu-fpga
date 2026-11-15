@@ -58,7 +58,42 @@ are not a list of jobs to restart.
    with the shell tool's `background: true`; keep logs and wait for completion
     notifications. Use a fresh output directory for each evidence run.
 
-### Current next action — Task E final-simulation-evidence refresh (IN PROGRESS 2026-11-15/16 — corpus + profile-check legs complete at rev `32561686`; mixed-top replay running in background; vendor-conv no-runner disposition recorded AND revised (unfrozen device captures present for the three bundle-only cases); vendor-conv RTL negative replays complete: 4 PASS / 1 divergence FAIL (conv_1x1 model-stale finding) / 1 SKIPPED_BENCH_CAPACITY; prior chain: jobserver family COMPLETED — run-5 gate **PASS**; remaining: mixed-top leg, then documented missing-artifact blockers only)
+### Current next action — conv_1x1 model/RTL divergence resolution (Task E COMPLETE 2026-11-15/16 — all three legs closed at rev `32561686`: corpus 45/57 PASS-state re-confirmed on pinned 5.048, profile check `VERIFIED_RENDER_ONLY`, mixed-top `PASS_BOUNDED_SIX_FAMILY_MIXED_TOP` with 95/51 hashes re-verified against the current tree; vendor-conv no-runner disposition recorded AND revised (unfrozen device captures present for the three bundle-only cases); vendor-conv RTL negative replays complete: 4 PASS / 1 divergence FAIL (conv_1x1 model-stale finding) / 1 SKIPPED_BENCH_CAPACITY; prior chain: jobserver family COMPLETED — run-5 gate **PASS**; remaining after the conv_1x1 unit: documented missing-artifact blockers only)
+
+The divergence was recorded in the Task E checkpoint (vendor-conv RTL
+negative replays): `conv_1x1_c1_oc6_h4w4` decodes OK in the RTL (IC==1 NHWC
+oc-major path, which carries the `conv_gemm.py` source citations) while the
+golden model rejects it (code 2, `CVT_CON5 does not select a captured pack
+mode`) — the Python model is the stale side. Bounded unit, one decision with
+evidence:
+
+1. Read the frozen fixture's manifest and load path first:
+   `tests/conv/fixtures/conv_1x1_c1_oc6_h4w4/` uses `input.bin`/`weight.bin`
+   naming (freezer format), which the model's `load_case` conv-fp16 path does
+   not load as-is. Establish what the fixture pins (`capture.json`,
+   `job.json`, `expected.bin`, `device_out.bin`, `oracle_recomputed.bin`)
+   before touching the model.
+2. Gather the source evidence for the IC==1/oc-major contract from
+   `conv_gemm.py` (as cited in `rk_conv_runtime_decode.sv`:
+   `_conv_input_pack_c2` :248-250, `should_use_nhwc_pack` :240-241,
+   `use_nhwc` :275-276, CONV_CON1 emission :486-490) plus the frozen device
+   capture, and write the numeric/shape contract (ic=1, oc-major packing,
+   in/w/out 32/96/512 B, real_mask=1) as documented checks.
+3. Decide with that evidence: sync the Python model to the RTL's documented
+   contract, or narrow the RTL if the evidence says the RTL is wrong — not by
+   preference. The bundle flips from the negative set to a positive
+   expectation only with its own verification loop against the 15/15-verified
+   baseline.
+4. Re-run the `run_decode_unit.py` positive set (the 15/15 baseline must stay
+   green), the vendor-negative set, and `make generated-check`; record the new
+   report SHAs in the checkpoint. Do not change error expectations to force a
+   green run.
+
+### Historical jobserver card — completed; do not relaunch by default
+
+The jobserver-propagation family is CLOSED (run-5 gate at -j8 PASS; see the
+Jobserver repair / v2 / run-3 / run-4 / run-5 checkpoints below). The
+original card is retained for audit only:
 
 Trace the affected Makefile recipes and their Python/subprocess/Verilator
 launch chain, then repair jobserver propagation for this family only. Start
@@ -151,7 +186,7 @@ and the result is recorded in Task C (report SHA-256
 
 | Result | What it proves | What is still missing |
 |---|---|---|
-| Selector-bound mixed-top simulation passed earlier: 7 jobs, 6 families | One actual unified top ran the selected jobs and repeated GEMM on its recorded source; the fresh current-source replay also passed (`build/unified-image/mixed-qwen-20261114T212208Z/report.json`, SHA `e9f0da5446b0b9ec8621f1c1a82b62ff14a5550b661fba37ba5d5a7e9fa3f56d`) | All-case coverage and section 4 remain open |
+| Selector-bound mixed-top simulation passed earlier: 7 jobs, 6 families | One actual unified top ran the selected jobs and repeated GEMM on its recorded source; the fresh current-source replay also passed at the current revision (`build/unified-image/mixed-20261115T172946Z/report.json`, SHA `469941ad881782de1d3c1b989178ad348d9c8bec81b1c9d4c755dddcc213dfd3`; prior receipt `mixed-qwen-20261114T212208Z` superseded as the latest: SHA `e9f0da5446b0b9ec8621f1c1a82b62ff14a5550b661fba37ba5d5a7e9fa3f56d`) | All-case coverage and section 4 remain open |
 | Dispatcher corpus: 45/57 passed | 45 cases passed the configured dispatcher benches | 2 staging failures and 10 skips; this is not all 142 ledger entries or full unified-top coverage |
 | Focused Task C checks: 39/39 passed; both actual-top scaffold tests passed in a broader run | Corrected wiring assertions and actual-top page/error/rearm probes pass | PASS: same-instance mixed replay against current source is recorded at `build/unified-image/mixed-qwen-20261114T212208Z/report.json` (SHA `e9f0da5446b0b9ec8621f1c1a82b62ff14a5550b661fba37ba5d5a7e9fa3f56d`) |
 | Pooling selector regression passed | Host address writes cannot change the selected pool result during a job | Unified dispatch selects only page 0; pages 1–18 need an evidenced selection contract |
@@ -159,9 +194,15 @@ and the result is recorded in Task C (report SHA-256
 | Full regression remains unqualified/failing; Task D OPEN | Run 1 was truncated after a failure. Run 2 (`make -k -j24 test`, log `build/full-regression/20261115T034330Z/make-test-k.log`, 5643 s, exit 2) exercised the independent target graph and recorded 22 failing targets: board-electrical + model-test aggregate + 20 first-observation targets across six diagnostic families. Model discovery: 426 tests, 1 failure, 4 errors, 1 skip. Separately completed numeric check: PASS, 1,813,617 comparisons. The footprint review establishes no direct attribution, not proven pre-existence | Validate repairs under the current continuation card and checkpoint follow-up list. Missing authentic artifacts remain blockers. EW-int pin repair and PPU donor-path validation are completed subtasks; neither closes Task D |
 
 The latest completed mixed receipt is
+`build/unified-image/mixed-20261115T172946Z/report.json` (SHA-256
+`469941ad881782de1d3c1b989178ad348d9c8bec81b1c9d4c755dddcc213dfd3`), the
+Task E current-source replay (status `PASS_BOUNDED_SIX_FAMILY_MIXED_TOP`,
+completed 2026-11-15T22:11Z; all 95 source and 51 fixture hashes re-verified
+against the current tree after completion — see the Task E checkpoint).
+The prior current-source replay
 `build/unified-image/mixed-qwen-20261114T212208Z/report.json` (SHA-256
-`e9f0da5446b0b9ec8621f1c1a82b62ff14a5550b661fba37ba5d5a7e9fa3f56d`), the
-current-source replay. The selector-bound receipt
+`e9f0da5446b0b9ec8621f1c1a82b62ff14a5550b661fba37ba5d5a7e9fa3f56d`) is
+superseded as the latest. The selector-bound receipt
 `build/unified-image/unified-top-mixed-pool-selector-final-20261114/report.json`
 remains valid for its recorded source hashes. An earlier current-source attempt
 was interrupted at the user's handoff request; its partial compile/staging
@@ -1158,10 +1199,16 @@ Use Tasks A–F in the handoff at the top of this file:
    `e9f0da5446b0b9ec8621f1c1a82b62ff14a5550b661fba37ba5d5a7e9fa3f56d`, PASS);
    the restart-card checklist is satisfied and C closes.
 5. **B3 / D** — resolve other required case gaps and remaining
-    receipt/dependency failures; pass required regression. Start with D's
-    jobserver-propagation diagnosis and bounded repair, then checkpoint before
-    taking another family. Do not restart completed Task C by default.
-6. **E** — refresh final-source unified simulation and coverage evidence.
+    receipt/dependency failures; pass required regression. D's
+    jobserver-propagation family is CLOSED (run-5 gate at -j8 PASS); Task D
+    remains open solely on documented missing external artifacts (blockers,
+    not waivers). Do not restart completed Task C by default.
+6. **Done: E** — final-source unified simulation and coverage evidence
+   refreshed at rev `32561686`: mixed-top `PASS_BOUNDED_SIX_FAMILY_MIXED_TOP`
+   (`build/unified-image/mixed-20261115T172946Z/report.json`, SHA-256
+   `469941ad881782de1d3c1b989178ad348d9c8bec81b1c9d4c755dddcc213dfd3`),
+   corpus 45/57 PASS-state re-confirmed on pinned 5.048, profile check
+   `VERIFIED_RENDER_ONLY`; see the Task E launch checkpoint.
 7. **F** — build after simulation gates close; qualify hardware after explicit
    authorization and target audit.
 
@@ -1404,9 +1451,10 @@ evidence after source changes). Pre-launch `make generated-check` PASS
 
 **Completion records (2026-11-15/16):**
 
+- **Mixed-top replay — COMPLETE (2026-11-15T22:11Z, ~4.7 h):** status `PASS_BOUNDED_SIX_FAMILY_MIXED_TOP`, exit 0 (`run_exit 0`, `compile_exit 0`), 7/7 pass markers present (`missing_pass_markers: []`), six families across seven dispatches (EW ADD → FDIV → ew-int → conv → fixed pool page 0 → GEMM → repeated GEMM). Comparisons: **conv** 1024 FP32 elements vs the frozen device capture `device_out.bin`, 961 bit-exact, worst |delta| = 4.768e-07 ≤ tol 0.001, failures = 0, untouched-tail byte mismatches = 0; **pooling_page0** 8 lanes, worst |delta| = 0 ≤ tol 0.0625, failures = 0, tail byte-exact; **gemm** and **gemm_repeat** 256 B declared output surface each, 64 FP32 values bit-exact (worst 0.0), 3840 B tail canary `0xa5c35a3c` preserved (0 mismatches) — the repeated GEMM dump is byte-identical to the first (sha `be7a591d…`), as expected for the same captured command re-submitted with a distinct tag. Report `build/unified-image/mixed-20261115T172946Z/report.json` (SHA-256 `469941ad881782de1d3c1b989178ad348d9c8bec81b1c9d4c755dddcc213dfd3`): `tools.iverilog/vvp = "Icarus Verilog 14.0 (devel) (s20260301-964-g3c970ad81-dirty)"` (pinned oss-cad-suite), python 3.12.3, `run_seconds 16875.2`, `compile_seconds 2.27`, `hardware_accessed: false`, `vivado_executed: false`, `bitstream_emitted: false`, `worktree_dirty: false` at report time. **Source-binding verification (done after completion):** all 95 recorded `source_hashes` and all 51 `fixture_hashes` re-verified byte-identical against the current tree (0 mismatches). Honest caveats, recorded exactly: (a) the tree changed twice during the run — `72aa030a` (2026-11-15T17:45:50Z) and `2ca703b1` (2026-11-15T21:19:25Z) — touching only `plan.md`, `tests/conv/runtime/conv_runtime_model.py`, `tests/conv/runtime/run_decode_unit.py`; NONE of those files is in the runner's hashed source set (verified), so no compiled-simulation input changed; (b) the report's `source_revision: 2ca703b1…` is the HEAD at report-write time (end of run), not at launch — the run launched at `32561686` on a clean tree, and the recorded hash set (verified equal to the current tree) is the binding evidence; (c) the runner records source hashes once at launch and performs no before/after comparison, so the post-hoc re-verification above is what establishes the binding.
 - **Dispatcher corpus sweep — COMPLETE, exit 1, `45/57` PASS (45/47 runnable, 10 BLOCKED skips):** identical to the previously recorded state ("Dispatcher corpus: 45/57 passed … 2 staging failures and 10 skips"), so **no new failure**: the two runnable FAILs are the same two known INT8 staging gaps, `simple_conv_int8_5x5_c8_h8_w8_oc32` and `simple_conv_int8_depthwise_3x3_c64_h8_w8_oc64_g64`, both failing with the explicit fail-closed `buffer 'bias' has no aperture bank mapping; refusing to place it somewhere arbitrary`. Report `build/unified-image/corpus-20261115T172946Z/corpus-report.json` (SHA-256 `2934f3941079f3fe161639e9b78271eb1e475b16f3816ab0db21e6149c2a304b`): `tools.verilator = "Verilator 5.048 2026-04-26 rev v5.048"` (pinned tool recorded inside the report), `source_revision 32561686…`, `source_hashes_before == source_hashes_after`, `changed_sources_during_run: []`, `missing_source_inputs: []`. Caveat recorded honestly: `worktree_dirty: true` — the only tracked file modified during the run was `plan.md` (this document); no source input changed.
 - **Vendor-conv no-runner disposition (Task A item 2 / section 1 item 3) — COMPLETE:** all six READY `conv-gemm-vendor` cases with `coverage_status=no-runner-mapped` were run through the strict golden decode contract `tests/conv/runtime/conv_runtime_model.py decode()` (model verified 15/15 against the RTL decoder via `run_decode_unit.py`, report `build/runtime-conv-lab/decode-unit/iverilog-20261113T165649Z/report.json`): **0/6 decode, 6/6 fail-closed rejections with specific field-level contract gaps** — `conv_1x1_c1_oc6_h4w4` (C1 NHWC pack `CVT_CON5=0x1` outside the accepted set for ic=1; second unreported violation: 1x1 `CVT_CON0=0xb` vs pointwise marker `0x01`), `conv_grouped_3x3_c4_oc4_g2_h5w5` (grouped-spatial `CVT_CON0=0x1` vs spatial marker `0x0b`; no group field in the 52-word contract), `conv_legacy_3x3_c4_oc4_h9w9` (weight layout: per-kernel `WEIGHT_SIZE1=0x120` matches the model formula, but device total `WEIGHT_SIZE0=0x240`=576 B vs 4608 B from the model's 16-lane chunked layout, align_c=16), `conv_depthwise_…_task0/task1` (byte-identical 52-QWORD regcmd; depthwise-spatial `CVT_CON0=0x1`; unfrozen 2026-11-05 device capture present), `conv_py_3x3_c32_oc128_h14w14_fullsetup` (112-QWORD full-setup family, first QWORD tag `0x0201:0x1040` in neither canonical sequence; unfrozen 2026-11-05 device capture present). No runner was inferred from name similarity; none of the six is mapped in `run_runtime_equiv.py`'s registry. Disposition: `UNSUPPORTED_BY_DECODER_CONTRACT` — explicit, not a waiver. Evidence: `build/unified-image/vendor-conv-disposition-20261115T173500Z/disposition.json` (revised 2026-11-15T21:14Z to correct the device-capture claims and append the RTL negative-replay evidence; SHA-256 `03586d3dc256c6d9578805d718797377313fb23d1f41ebbb2ca9af5117f54027`). Per-case next actions: source-backed contract evidence first, then decoder extension + positive/negative tests; the three bundle-only cases additionally require an oracle-verified fixture freeze of their existing captures (re-capture with explicit RK3588 authorization only if the freeze fails).
 - **RTL negative replays of the six no-runner vendor streams (recorded follow-up) — COMPLETE (2026-11-15T21:11Z):** new harness only, zero RTL changes — `VENDOR_NEGATIVE_BUNDLES` + `load_vendor_negative()` in `conv_runtime_model.py` (relocation via the frozen capture's addresses + the job's documented value32 patches; expectation = the model's own `DecodeError`, recomputed at run time; model acceptance would be a recorded test defect), and `--vendor-negative [NAME|all]` in `run_decode_unit.py` (MAX_WORDS parsed from the tb source; `DECODE_ERROR code == model code` → PASS; `DECODE_OK` → divergence FAIL with the RTL config line recorded; `qwords > 54` → `SKIPPED_BENCH_CAPACITY`). Run with `BENCH_MIN_BATTERY=30 BENCH_CPUS=0-1 BENCH_CPU_QUOTA=60`, iverilog 14.0 (devel) — same toolchain as the 15/15 baseline, and the RTL/tb hashes in the report are byte-identical to that baseline. **Result: 4/6 PASS, 1 divergence FAIL, 1 SKIP (exit 1, honest).** PASS: `conv_grouped_3x3_c4_oc4_g2_h5w5`, `conv_legacy_3x3_c4_oc4_h9w9`, `conv_depthwise_…_task0/task1` — all `DECODE_ERROR code=2` at `word_index=51` (CHECK-state field rejection) == model code 2. **DIVERGENCE (FAIL, recorded not filtered): `conv_1x1_c1_oc6_h4w4`** — RTL `DECODE_OK` with the IC==1 NHWC oc-major decode (ic=1, pack=1, oc=6, kernels=6, wmode=0, align=8, in/w/out bytes 32/96/512, real_mask=1) while the model rejects with code 2 (`CVT_CON5 does not select a captured pack mode`); the RTL decoder intentionally models this encoding (its IC==1/oc-major path carries the `conv_gemm.py` source citations), so the Python model is the stale side. SKIP: `conv_py_3x3_c32_oc128_h14w14_fullsetup` — 112 QWORDs > bench `MAX_WORDS=54` (extending the `cmd_last` protocol is a separate bounded change). Report `build/runtime-conv-lab/decode-unit/vendor-negative-20261115T211140Z/report.json` (SHA-256 `814cd6f8f1d1dd4d4a10ec425e62e042603ca0cfeb25642b6b2951117518226c`), per-case logs in the same directory. **Bounded next action for the divergence:** sync the Python model to the RTL's documented IC==1/oc-major contract (source evidence: `conv_gemm.py` `_conv_input_pack_c2` :248-250, `should_use_nhwc_pack` :240-241, `use_nhwc` :275-276, CONV_CON1 emission :486-490) or narrow the RTL — decided with a numeric/shape contract plus positive/negative tests; expectations are not changed to force a green run.
 - **Profile check — COMPLETE** (see launch bullet): `VERIFIED_RENDER_ONLY`, 9 pages, `PAGE_MASK=111111111`, no Vivado, no hardware.
 
-**Still running (next actions):** mixed-top replay `sh_1e0424aad001A640QRyGkBNzWg` (~4.6 h) → on completion inspect `build/unified-image/mixed-20261115T172946Z/report.json`: exit 0, `PASS_BOUNDED_SIX_FAMILY_MIXED_TOP`, 7/7 markers, conv/pooling_page0/gemm/gemm_repeat comparisons, recorded source hashes == current files; then re-bind the "Current state in plain language" mixed-top row to the new receipt.
+**Remaining after this checkpoint:** all three Task E legs are complete and verified at the current source revision (corpus 45/57 PASS-state re-confirmed on pinned 5.048; profile check `VERIFIED_RENDER_ONLY`; mixed-top `PASS_BOUNDED_SIX_FAMILY_MIXED_TOP` with all comparisons and hash bindings recorded above) — Task E's in-repo evidence is closed. The next bounded work unit is the **conv_1x1 model-sync decision** (recorded in the negative-replay bullet above and in the disposition's `open_finding`): sync the Python golden model to the RTL's documented IC==1/oc-major contract (source evidence `conv_gemm.py` :240-250, :275-276, :486-490 as cited in the RTL) or narrow the RTL — decided with a numeric/shape contract plus positive/negative tests; the frozen fixture `tests/conv/fixtures/conv_1x1_c1_oc6_h4w4/` uses `input.bin`/`weight.bin` naming (freezer manifest format), which the model's `load_case` conv-fp16 path does not load as-is, so the unit must investigate the fixture manifest/load path first. Expectations must not be changed to force a green run. Task D remains open solely on the documented missing external artifacts (no in-repo producer; blockers, not waivers).
