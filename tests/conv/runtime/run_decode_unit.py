@@ -12,6 +12,13 @@ Launch through the host guard (required):
     BENCH_MIN_BATTERY=30 BENCH_CPUS=0-1 BENCH_CPU_QUOTA=60 \
       build/verif/host_guard/safe_run.sh \
       python3 tests/conv/runtime/run_decode_unit.py
+
+`--vendor-negative [BUNDLE|all]` replaces the positive set with the
+no-runner vendor-conv bundles. Each stream is fed to the RTL decoder with
+the golden model's rejection as the expectation: DECODE_ERROR with the same
+code is PASS, DECODE_OK is a recorded model/RTL divergence (FAIL), and a
+stream longer than the bench's MAX_WORDS is SKIPPED_BENCH_CAPACITY (the
+bench protocol is not extended here).
 """
 from __future__ import annotations
 
@@ -117,11 +124,34 @@ def guarded(command: list[str]) -> list[str]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--case', action='append', default=None)
+    parser.add_argument('--vendor-negative', nargs='?', const='all',
+                        default=None, metavar='BUNDLE',
+                        help='replay the no-runner vendor-conv bundles as '
+                             'negative decodes: "all" or one bundle name')
     args = parser.parse_args(argv)
-    cases = args.case or (list(model.CASES) + list(model.BUNDLE_CASES))
+    if args.vendor_negative is None:
+        mode = 'positive'
+        cases = args.case or (list(model.CASES) + list(model.BUNDLE_CASES))
+    elif args.vendor_negative == 'all':
+        mode = 'vendor-negative'
+        cases = sorted(model.VENDOR_NEGATIVE_BUNDLES)
+    elif args.vendor_negative in model.VENDOR_NEGATIVE_BUNDLES:
+        mode = 'vendor-negative'
+        cases = [args.vendor_negative]
+    else:
+        raise SystemExit(f'{args.vendor_negative}: not a registered '
+                         f'vendor-negative bundle')
     stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
-    outdir = OUT_ROOT / f'iverilog-{stamp}'
+    outdir = (OUT_ROOT / f'vendor-negative-{stamp}' if mode == 'vendor-negative'
+              else OUT_ROOT / f'iverilog-{stamp}')
     outdir.mkdir(parents=True, exist_ok=True)
+    # Bench command capacity, parsed from the testbench itself so the driver
+    # can never silently feed a stream the bench cannot hold.
+    max_words = None
+    if mode == 'vendor-negative':
+        match = re.search(r'localparam int unsigned MAX_WORDS = (\d+);',
+                          TB.read_text())
+        max_words = int(match.group(1)) if match else None
     donor = [str(DONOR_RTL / name) for name in DONOR_SOURCES]
     rtl = [str(ROOT / name) for name in SOURCES]
     build = outdir / 'dec_unit.vvp'
@@ -146,46 +176,113 @@ def main(argv: list[str] | None = None) -> int:
         failures = len(cases)
     else:
         vvp = shutil.which('vvp')
-        for case in cases:
-            loaded = (model.load_bundle(case) if case in model.BUNDLE_CASES
-                      else model.load_case(case))
-            fdir = outdir / 'fixtures' / case
-            num_cmd = fixture_hex(fdir, loaded)
-            run = subprocess.run(guarded([
-                vvp, str(build), f'+FIXTURE={fdir}',
-                f'+NUM_CMD={num_cmd}']),
-                cwd=ROOT, text=True, capture_output=True, check=False,
-                timeout=600)
-            text = run.stdout + run.stderr
-            (outdir / f'{case}.log').write_text(text)
-            ok_match = re.search(r'^DECODE_OK (.*)$', text, re.M)
-            err_match = re.search(r'^DECODE_ERROR (.*)$', text, re.M)
-            entry = {'status': 'FAIL', 'log': f'{case}.log'}
-            if err_match:
-                entry['failure'] = err_match.group(1)
-            elif not ok_match:
-                entry['failure'] = 'no DECODE line'
-            else:
-                got = {part.split('=')[0]: int(part.split('=')[1])
-                       for part in ok_match.group(1).split()}
-                want = golden(loaded)
-                bad = []
-                for key, model_key in FIELDS.items():
-                    expected = int(want[model_key])
-                    if got.get(key) != expected:
-                        bad.append(f'{key}: rtl={got.get(key)} model={expected}')
-                if bad:
-                    entry['failure'] = '; '.join(bad)
+        if mode == 'vendor-negative':
+            for case in cases:
+                loaded = model.load_vendor_negative(case)
+                entry = {'status': 'FAIL', 'log': f'{case}.log',
+                         'qwords': loaded['qwords'],
+                         'expected_code': loaded['expected_code'],
+                         'expected_message': loaded['expected_message']}
+                if loaded['test_defect'] is not None:
+                    entry['failure'] = loaded['test_defect']
+                elif max_words is None:
+                    entry['failure'] = 'could not parse MAX_WORDS from ' \
+                                       'tb_runtime_decode_unit.sv'
+                elif loaded['qwords'] > max_words:
+                    entry['status'] = 'SKIP'
+                    entry['failure'] = (f'SKIPPED_BENCH_CAPACITY: stream has '
+                                        f'{loaded["qwords"]} QWORDs, bench '
+                                        f'capacity is {max_words}; extending '
+                                        f'the cmd_last protocol is a separate '
+                                        f'change')
                 else:
-                    entry['status'] = 'PASS'
-            report['cases'][case] = entry
-            if entry['status'] != 'PASS':
-                failures += 1
-                print(f'FAIL {case}: {entry.get("failure", "")}', file=sys.stderr)
-            else:
-                print(f'PASS {case}: decoder config equals the golden model')
+                    fdir = outdir / 'fixtures' / case
+                    num_cmd = fixture_hex(fdir, loaded)
+                    run = subprocess.run(guarded([
+                        vvp, str(build), f'+FIXTURE={fdir}',
+                        f'+NUM_CMD={num_cmd}']),
+                        cwd=ROOT, text=True, capture_output=True, check=False,
+                        timeout=600)
+                    text = run.stdout + run.stderr
+                    (outdir / f'{case}.log').write_text(text)
+                    ok_match = re.search(r'^DECODE_OK (.*)$', text, re.M)
+                    err_match = re.search(r'^DECODE_ERROR (.*)$', text, re.M)
+                    if err_match:
+                        code = re.search(r'code=(\d+)', err_match.group(1))
+                        rtl_code = int(code.group(1)) if code else None
+                        entry['rtl_code'] = rtl_code
+                        if rtl_code == loaded['expected_code']:
+                            entry['status'] = 'PASS'
+                            entry['note'] = (
+                                'RTL rejected with the golden model code')
+                        else:
+                            entry['failure'] = (
+                                f'code mismatch: rtl={rtl_code} '
+                                f'model={loaded["expected_code"]} '
+                                f'({loaded["expected_message"]})')
+                    elif ok_match:
+                        entry['failure'] = (
+                            f'DECODE_OK divergence: model rejects with code '
+                            f'{loaded["expected_code"]} '
+                            f'({loaded["expected_message"]}) but the RTL '
+                            f'decoder accepted: {ok_match.group(1)}')
+                    else:
+                        entry['failure'] = 'no DECODE line'
+                report['cases'][case] = entry
+                if entry['status'] == 'PASS':
+                    print(f'PASS {case}: RTL rejection code {entry["rtl_code"]}'
+                          f' equals the golden model code')
+                elif entry['status'] == 'SKIP':
+                    print(f'SKIP {case}: {entry["failure"]}')
+                else:
+                    failures += 1
+                    print(f'FAIL {case}: {entry.get("failure", "")}',
+                          file=sys.stderr)
+        else:
+            for case in cases:
+                loaded = (model.load_bundle(case) if case in model.BUNDLE_CASES
+                          else model.load_case(case))
+                fdir = outdir / 'fixtures' / case
+                num_cmd = fixture_hex(fdir, loaded)
+                run = subprocess.run(guarded([
+                    vvp, str(build), f'+FIXTURE={fdir}',
+                    f'+NUM_CMD={num_cmd}']),
+                    cwd=ROOT, text=True, capture_output=True, check=False,
+                    timeout=600)
+                text = run.stdout + run.stderr
+                (outdir / f'{case}.log').write_text(text)
+                ok_match = re.search(r'^DECODE_OK (.*)$', text, re.M)
+                err_match = re.search(r'^DECODE_ERROR (.*)$', text, re.M)
+                entry = {'status': 'FAIL', 'log': f'{case}.log'}
+                if err_match:
+                    entry['failure'] = err_match.group(1)
+                elif not ok_match:
+                    entry['failure'] = 'no DECODE line'
+                else:
+                    got = {part.split('=')[0]: int(part.split('=')[1])
+                           for part in ok_match.group(1).split()}
+                    want = golden(loaded)
+                    bad = []
+                    for key, model_key in FIELDS.items():
+                        expected = int(want[model_key])
+                        if got.get(key) != expected:
+                            bad.append(f'{key}: rtl={got.get(key)} model={expected}')
+                    if bad:
+                        entry['failure'] = '; '.join(bad)
+                    else:
+                        entry['status'] = 'PASS'
+                report['cases'][case] = entry
+                if entry['status'] != 'PASS':
+                    failures += 1
+                    print(f'FAIL {case}: {entry.get("failure", "")}', file=sys.stderr)
+                else:
+                    print(f'PASS {case}: decoder config equals the golden model')
     report['status'] = 'PASS' if failures == 0 else 'FAIL'
     report['source_hashes'] = {name: sha(ROOT / name) for name in SOURCES}
+    if mode == 'vendor-negative':
+        report['mode'] = mode
+        report['model_hash'] = sha(MODEL)
+        report['bench_capacity_words'] = max_words
     report['finished_utc'] = datetime.now(timezone.utc).isoformat()
     (outdir / 'report.json').write_text(
         json.dumps(report, indent=2, sort_keys=True) + '\n')
@@ -194,9 +291,16 @@ def main(argv: list[str] | None = None) -> int:
             target = outdir / name
             if target.exists():
                 target.unlink()
-    print(f'{"PASS" if failures == 0 else "FAIL"} decoder unit: '
-          f'{len(cases) - failures}/{len(cases)} cases -> '
-          f'{outdir / "report.json"}')
+    if mode == 'vendor-negative':
+        skips = sum(1 for entry in report['cases'].values()
+                    if entry['status'] == 'SKIP')
+        print(f'{"PASS" if failures == 0 else "FAIL"} vendor-negative '
+              f'decoder unit: {len(cases) - failures - skips}/{len(cases)} '
+              f'matched, {skips} skipped -> {outdir / "report.json"}')
+    else:
+        print(f'{"PASS" if failures == 0 else "FAIL"} decoder unit: '
+              f'{len(cases) - failures}/{len(cases)} cases -> '
+              f'{outdir / "report.json"}')
     return 0 if failures == 0 else 1
 
 

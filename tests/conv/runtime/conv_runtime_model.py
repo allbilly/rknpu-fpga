@@ -613,6 +613,21 @@ CAPTURE_CASES = {
 }
 BUNDLE_CASES = ('conv_1x1_valid_c8_h5_w5_oc8',)
 
+# No-runner vendor-convolution bundles (coverage_status=no-runner-mapped in the
+# conv-gemm-vendor manifest). These are the negative replay set for the strict
+# decoder contract: each bundle is OUTSIDE the 52/54-word contract, so decode()
+# must reject it and the RTL decoder must reject it with the same error code.
+# Membership is pinned by name; the expectation is recomputed from decode() at
+# run time, never hard-coded.
+VENDOR_NEGATIVE_BUNDLES = {
+    'conv_1x1_c1_oc6_h4w4',
+    'conv_grouped_3x3_c4_oc4_g2_h5w5',
+    'conv_legacy_3x3_c4_oc4_h9w9',
+    'conv_depthwise_3x3_c3_oc3_h11w28_task0',
+    'conv_depthwise_3x3_c3_oc3_h11w28_task1',
+    'conv_py_3x3_c32_oc128_h14w14_fullsetup',
+}
+
 
 def input_file(family: str) -> str:
     return 'a.bin' if family == 'conv-fp16' else 'input.bin'
@@ -684,6 +699,56 @@ def load_bundle(case: str) -> dict:
             'output_bytes': provenance['tasks'][0]['output_bytes'],
             'expected': (fixture / 'expected.bin').read_bytes(),
             'device': (fixture / 'expected.bin').read_bytes()}
+
+
+def vendor_device_dir(case: str) -> Path:
+    roots = sorted((BUNDLES / 'results').glob('conv-gemm-vendor-*'))
+    matches = [root / 'conv-gemm-vendor' / case for root in roots
+               if (root / 'conv-gemm-vendor' / case / 'capture.json').is_file()]
+    if len(matches) != 1:
+        raise DecodeError(3, f'{case}: expected exactly one vendor device '
+                             f'capture directory, found {len(matches)}')
+    return matches[0]
+
+
+def load_vendor_negative(case: str) -> dict:
+    """Load one no-runner vendor bundle through the strict decode contract.
+
+    The bundle is expected to be rejected: `decode()` must raise DecodeError
+    and that (code, message) is returned as the expectation for the RTL
+    negative replay. If the model accepts the stream, `test_defect` is set:
+    the negative expectation is then a test defect to be fixed, never a
+    waiver. DMA addresses are taken from the frozen device capture, patches
+    from the job's documented value32 relocation list.
+    """
+    if case not in VENDOR_NEGATIVE_BUNDLES:
+        raise DecodeError(3, f'{case}: not a registered vendor-negative bundle')
+    bundle = BUNDLES / 'conv-gemm-vendor' / 'cases' / case
+    device = vendor_device_dir(case)
+    capture = json.loads((device / 'capture.json').read_text())
+    if capture.get('status') != 'OK' or capture.get('submit_ret') != 0:
+        raise DecodeError(3, f'{case}: device capture is not status OK / '
+                             f'submit_ret 0')
+    addresses = capture['addresses']['buffers']
+    job = json.loads((bundle / 'job.json').read_text())
+    raw = (bundle / 'regcmd.bin').read_bytes()
+    patched = relocate(raw, addresses, job['patches'])
+    words = unpack_words(patched)
+    defect = None
+    config = None
+    try:
+        config = decode(words)
+    except DecodeError as err:
+        expected_code, expected_message = err.code, err.message
+    else:
+        expected_code, expected_message = None, None
+        defect = ('model accepted a bundle that the decoder contract must '
+                  'reject; the negative expectation is a test defect')
+    return {'case': case, 'bundle': bundle, 'device': device,
+            'capture': capture, 'commands': patched, 'qwords': len(words),
+            'expected_code': expected_code,
+            'expected_message': expected_message, 'config': config,
+            'test_defect': defect}
 
 
 def check_case(loaded: dict) -> list[str]:
