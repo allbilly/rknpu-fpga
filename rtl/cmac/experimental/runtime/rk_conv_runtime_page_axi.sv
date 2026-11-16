@@ -3,7 +3,7 @@
 // Image-A S1 page: AXI4-Lite control page + raw-QWORD capture + runtime engine.
 //
 // ADDITIVE experimental file (task-13/S1). Instantiates the unchanged
-// rk_conv_runtime_core (parameterised C16 construction). Execution boundary:
+// rk_conv_runtime_core (parameterised core). Execution boundary:
 // the page fetches exactly START_AMOUNT little-endian QWORDs from the shared
 // window through its memory master and drives them unchanged into
 // cmd_valid/cmd_data/cmd_last; no field rewriting and no CPU fix-ups.
@@ -102,9 +102,13 @@ module rk_conv_runtime_page_axi (
     logic [7:0]  d_taps;
     logic        d_fp16;
 
-    // The unified conv page keeps the selected C32/K16 compute group: the
-    // 16-channel output atom is a K dimension, not the input reduction width.
-    rk_conv_runtime_core #(.ATOMIC_C(32), .ATOMIC_K(16)) core (
+    // The unified conv page keeps the C32 input-reduction width (the READY C32
+    // corpus case needs IC=32) with the K dimension right-sized to 8: d_kernels
+    // maxes at 8 for OC<=32 (4 c1-blocks x 8), both output stages consume
+    // exactly 8 CACC values per frame (cacc_values[255:0]), and the frozen donor
+    // (rk_cmac_array_datapath.sv:39) legalises only K in {8,16}. K16 carried 8
+    // permanently-masked lanes (~145K LUTs) that made the page miss K480.
+    rk_conv_runtime_core #(.ATOMIC_C(32), .ATOMIC_K(8)) core (
         .clk, .rst_n(eng_rst_n),
         .cmd_valid, .cmd_ready, .cmd_data, .cmd_last,
         .busy(core_busy), .acknowledged(core_ack),

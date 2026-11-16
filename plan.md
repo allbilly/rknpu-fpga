@@ -58,7 +58,7 @@ are not a list of jobs to restart.
    with the shell tool's `background: true`; keep logs and wait for completion
     notifications. Use a fresh output directory for each evidence run.
 
-### Current next action — no blocking in-repo work remains (2026-11-16: Task E COMPLETE; conv_1x1 model/RTL divergence RESOLVED — model synced to the RTL's documented IC==1/oc-major contract, 16/16 positive + 4/5 negative verified, zero RTL changes; jobserver family COMPLETED — run-5 gate **PASS**; PERST/MULTIDRIVEN closed on pinned 5.048; conv 60 s/300 s caps stand)
+### Current next action — section 5 unified build: C32/K16 attempt MEASURED FAIL (UTLZ-1, 408,705 > 298,600 LUTs) → geometry fix C32/K8 committed; SHA-bound sim gates + fresh build in flight (2026-11-16)
 
 The conv_1x1 unit is closed; full record in the "conv_1x1 model-sync unit —
 COMPLETE" checkpoint at the end of this file (decision, evidence chain,
@@ -68,6 +68,23 @@ evidence recorded there.
 
 **Remaining items (honest state, in priority order):**
 
+0. **Section 5 unified build — first attempt MEASURED FAIL** (launched
+   2026-11-16 at source revision `2e8e5902`; package
+   `build/merged-image/synth-20261115T233011Z/`; DRC **UTLZ-1** at
+   `place_design`: 408,705 LUT-as-logic required vs 298,600 available;
+   post-synth 411,522 = 137.82%; root cause: the C32/**K16** page geometry —
+   276,098-LUT cmac array; full receipt in the "Section 5 unified build —
+   LAUNCHED … MEASURED FAIL" checkpoint at the end of this file). **Fix
+   committed:** page right-sized to C32/**K8** (lossless — both output stages
+   consume exactly 8 CACC groups, K-lanes independent, donor legalises
+   K∈{8,16}; keeps the IC=32 corpus case; see "Section 5 geometry fix"
+   checkpoint). **Now:** re-run the SHA-bound sim gates on the new source
+   (dispatcher corpus `--all` + six-family mixed-top replay), then a fresh
+   `render` + `synth --execute` (background, same env gates as that
+   LAUNCHED checkpoint). On completion: inspect `inputs.json` (status, timing,
+   DRC, `source_match`, `bitstream_sha256`), record, commit. A fresh accepted
+   bitstream is the section-5 exit; section 6 (card load) additionally requires
+   explicit authorization + target audit.
 1. **Task D — OPEN solely on the documented missing external artifacts**
    (blockers, not waivers; re-verified 2026-11-15, all still MISSING; no
    in-repo producer):
@@ -1519,3 +1536,37 @@ evidence after source changes). Pre-launch `make generated-check` PASS
   - `make generated-check` (pinned-5.048 PATH prefix): all generators current (regfile, demo, pool corpus, conv 3x3 profiles, conv-simple profiles, conv demo, pool demo).
 - **Honest notes:** the decode unit is a decoder-only comparison (no output-byte comparison — by design; the frozen fixture's numeric comparison belongs to a later runner-backed unit). Simulation does not validate the FPGA or RK3588 silicon. The numerical special-value policy remains candidate behavior until hardware differential tests establish it. No cap, check, timing, DRC or electrical constraint was touched; the conv 60 s/300 s caps stand.
 - **Remaining:** Task D remains open solely on the documented missing external artifacts (blockers, not waivers; no in-repo producer). The four remaining vendor bundles stay `UNSUPPORTED_BY_DECODER_CONTRACT` with their per-case contract units as the next bounded work (see the rebased "Current next action" card at the top of this file).
+
+## Section 5 unified build — LAUNCHED 2026-11-16 (source revision `2e8e5902`, clean tree) → MEASURED FAIL at place_design (DRC UTLZ-1); root-caused; geometry fixed to C32/K8 (next checkpoint)
+
+- **Why now:** the conv_1x1 unit closed the last in-repo divergence; section 5 is the sole remaining step to "ready to run on FPGA" (a fresh accepted unified bitstream). Task E evidence (`VERIFIED_RENDER_ONLY`, corpus 45/57 PASS-state) covers simulation only; no bitstream exists until this build.
+- **Tool (actual, recorded from this host):** Vivado **v2026.1 (64-bit), SW Build 6511674, Tue Jun 16 11:01:26 MDT 2026**, invoked as `/home/a/.local/bin/vivado` (resolved by the tool via `shutil.which('vivado')`). Host: 24 CPUs, ~21 GiB free RAM, ~934 GiB free disk at launch; no battery sysfs; `build/verif/host_guard/safe_run.sh` **does not exist on this host** (the tool docstring references it) — actual execution is recorded here instead of invented guard evidence, per section 5's own wording.
+- **Fresh render (foreground, this unit):** `python3 tools/merged/vivado_merged_image.py render --profile unified --out build/merged-image/render-20261115T232935Z` → package `build/merged-image/render-20261115T232935Z/`, **`source_manifest_sha256 00be253e77bd1519a259c76edf3b5be7aadc072acb721309a1bbd3119ed9cc19`** (= Task E's `00be253e…` baseline; no source change between Task E and this launch), `build_tcl_sha256 fa62e8f3823394160b985fe57690c9009416e1a78a4f619a26e6fc843a175503`. Rendered Tcl binds `set source_sha 00be253e…`, 9-bit PAGE_MASK gates, `synth_design -top ypcb_unified_top -part xc7k480tffg1156-2 -generic PAGE_MASK=9'b111111111`, `BITSTREAM.CONFIG.USR_ACCESS 0x00be253e`, `write_bitstream -force [file join $out host-merged.bit]`.
+- **Full invocation (background, single memory-heavy job):**
+  ```sh
+  RK_CONFIRM_BOARD=YPCB_00338_1P1 RK_CONFIG_VOLTAGE=1.8 RK_CFGBVS=GND \
+  RK_LED_ACTIVE_LOW=0 RK_EMIT_BITSTREAM=1 \
+  RK_MERGED_SOURCE_SHA=00be253e77bd1519a259c76edf3b5be7aadc072acb721309a1bbd3119ed9cc19 \
+  python3 tools/merged/vivado_merged_image.py synth --profile unified --execute \
+    --out build/merged-image/synth-20261115T233011Z
+  ```
+  (the tool re-renders into the fresh package dir, re-hashes all 85 sources before/after, then runs `vivado -mode batch -source <pkg>/build.tcl -log vivado.log -journal vivado.jou` with a 7200 s subprocess cap.)
+- **Acceptance gates (the tool is fail-closed on all of these):** vivado rc=0; `implementation/{timing,drc,utilization}.rpt` + `routed.dcp` present; WNS ≥ 0 and WHS ≥ 0; no DRC `Error` rows; `implementation/host-merged.bit` present (receipt records `bitstream_sha256`); post-build source hashes identical (`source_match: true`); final `inputs.json` status `PASS`. A 7200 s `TimeoutExpired` would leave `inputs.json` at `status=RUNNING` — an honest finding, not a pass, to be diagnosed from `vivado.log`.
+- **Result (measured FAIL, recorded 2026-11-16):** `inputs.json` status **FAIL**, `source_match: true`, **no bitstream**. Vivado synthesis completed; the pre-place DRC at `place_design` (vivado.log:3056–3074) raised **ERROR [DRC UTLZ-1]: "This design requires 408705 of such cell types [LUT as Logic] but only 298600 compatible sites are available"** → `place_design failed`, no route, no bitstream. Post-synth `utilization_synth.rpt`: **411,522 Slice LUTs (137.82% of 298,600)**, 104,022 FFs, 33 DSPs, 57 RAMB36. Root cause (hierarchical `report_utilization -hierarchical` on `post_synth.dcp`): conv page `rk_conv_runtime_page_axi` = 336,155 LUTs (82% of the design) → core 334,553 → `rk_runtime_cacc_fp16_array` 283,800 → `rk_runtime_fp16_array` **276,098** (vendor `NV_NVDLA_CMAC_CORE_MAC_mul` HLS lanes) — commit `4c9059e7` had set the page to C32/**K16** = 512 products, doubling the array vs the C16/K16 (256-product) geometry. Fitting baseline: the 2026-11-12 C16 build (`build/unified-image/unified-disp6-20261112T135030Z`, manifest `c989c3fe…`, 8 pages) **routed at 238,309 LUTs (79.81%)** and emitted a bitstream. K480 is the largest Kintex-7 on YPCB_00338; C32/K16 (411.5K) cannot fit it. Fix: the "Section 5 geometry fix" checkpoint below. No hardware was touched: the tool's Tcl contains no `open_hw`/`program_hw`/`write_cfgmem`/`reset_hw` (FORBIDDEN_TCL gate); section 6 (volatile load) still requires explicit authorization + target audit.
+
+## Section 5 geometry fix — unified conv page C32/K16 → C32/K8 (2026-11-16; the measured UTLZ-1 fix)
+
+**Decision:** right-size the unified page's runtime geometry to `#(.ATOMIC_C(32), .ATOMIC_K(8))` — keep the C32 input-reduction width (the READY, oracle-adopted IC=32 corpus case stays executable in the FPGA image) and cut the K dimension from 16 to 8. Not a revert to C16: on a C16 page the IC=32 frame silently truncates (the frame bus is `ATOMIC_C*16` bits with one frame per (output atom, kernel tap) and no IC sub-tiling in the front's EMIT path, while the decode accepts IC up to 32) — i.e. a C16 build would drop a required, oracle-adopted corpus case from FPGA execution, which section 5 forbids ("without … dropping required engines").
+
+**Why K8 is numerically lossless (source evidence):**
+- The cmac array cost scales with C×K products: C32/K16 = 512 products = 276,098 LUTs (measured on `post_synth.dcp`); C32/K8 = 256 products — the **same product count as the C16/K16 geometry that routed at 238,309 LUTs (79.81%)**. Per-product vendor HLS cost is constant (~539 LUTs/product); K-lanes are independent genvars (`rk_cmac_fp16_array` kernels loop; CACC bank per-lane `lane_ready/lane_valid/lane_busy/lane_error`), so K8 computes exactly K16's lanes 0–7.
+- Both output stages consume exactly 8 CACC groups per frame: `rk_conv_runtime_core.sv:249` (FP16 atom: `.ATOMIC_K(8)`, `.in_values(cacc_values[255:0])`) and `:268` (FP32: `.in_values(cacc_values[255:0])`). K16's lanes 8–15 were computed then discarded (~145K LUTs of dead compute).
+- `d_kernels` maxes at 8 (`rk_conv_runtime_decode.sv:363`), so no corpus command can use lanes 8–15.
+- K ∈ {8,16} is the only K the frozen donor legalises (`rk_cmac_array_datapath.sv:39`); K8 is the donor-native small geometry.
+- IC=32 fits the C-bus exactly (`frame_data_q` is `ATOMIC_C*16` = 512 bits; the front's highest placement index is 31×16+15 = 495), and the decode rejects IC > 32 (`MAX_CHANNELS = 32`) — on this geometry every legal command is executable and every illegal one is an explicit failure.
+
+**Changed:** `rtl/cmac/experimental/runtime/rk_conv_runtime_page_axi.sv` (core parameter C32/K16→C32/K8 + comments) and `tests/conv/test_conv_runtime_width_contract.py` (geometry pin re-pinned c32_k16→c32_k8 with this rationale). Zero other RTL changes: core/front/stage/cacc/fp16_array are unchanged (all parameterised), the equiv bench is unchanged (it instantiates the core at its own chosen geometry), and generated sources are untouched (`make generated-check` clean).
+
+**Expected fit (estimate, to be confirmed by the fresh build):** cmac ≈138K (256 products) + CACC K8 (smaller than K16) + rest ≈90–100K → **≈230–250K post-synth** vs 298,600 available — the same envelope as the routed C16 baseline (238,309).
+
+**Verification on the new source (SHA-bound, in flight):** the Task E evidence (corpus 45/57, mixed-top `PASS_BOUNDED_SIX_FAMILY_MIXED_TOP` SHA `469941ad…`) is hash-bound to the C32/K16 tree and is stale by construction; the dispatcher corpus `--all` and the six-family mixed-top replay are re-run on the committed C32/K8 revision, then a fresh `render` + `synth --execute` follows with the same env gates as the LAUNCHED checkpoint above.
