@@ -58,7 +58,7 @@ are not a list of jobs to restart.
    with the shell tool's `background: true`; keep logs and wait for completion
     notifications. Use a fresh output directory for each evidence run.
 
-### Current next action — section 5 unified build: C32/K16 attempt MEASURED FAIL (UTLZ-1, 408,705 > 298,600 LUTs) → geometry fix C32/K8 committed; SHA-bound sim gates + fresh build in flight (2026-11-16)
+### Current next action — section 5 COMPLETE 2026-11-16: fresh accepted source-bound unified bitstream (C32/K8); section 6 (volatile card load) awaits explicit authorization + target audit
 
 The conv_1x1 unit is closed; full record in the "conv_1x1 model-sync unit —
 COMPLETE" checkpoint at the end of this file (decision, evidence chain,
@@ -68,23 +68,27 @@ evidence recorded there.
 
 **Remaining items (honest state, in priority order):**
 
-0. **Section 5 unified build — first attempt MEASURED FAIL** (launched
-   2026-11-16 at source revision `2e8e5902`; package
-   `build/merged-image/synth-20261115T233011Z/`; DRC **UTLZ-1** at
+0. **Section 5 unified build — COMPLETE (section-5 exit achieved).** The first
+   attempt (C32/**K16**, revision `2e8e5902`) MEASURED FAILed (UTLZ-1 at
    `place_design`: 408,705 LUT-as-logic required vs 298,600 available;
-   post-synth 411,522 = 137.82%; root cause: the C32/**K16** page geometry —
-   276,098-LUT cmac array; full receipt in the "Section 5 unified build —
-   LAUNCHED … MEASURED FAIL" checkpoint at the end of this file). **Fix
-   committed:** page right-sized to C32/**K8** (lossless — both output stages
-   consume exactly 8 CACC groups, K-lanes independent, donor legalises
-   K∈{8,16}; keeps the IC=32 corpus case; see "Section 5 geometry fix"
-   checkpoint). **Now:** re-run the SHA-bound sim gates on the new source
-   (dispatcher corpus `--all` + six-family mixed-top replay), then a fresh
-   `render` + `synth --execute` (background, same env gates as that
-   LAUNCHED checkpoint). On completion: inspect `inputs.json` (status, timing,
-   DRC, `source_match`, `bitstream_sha256`), record, commit. A fresh accepted
-   bitstream is the section-5 exit; section 6 (card load) additionally requires
-   explicit authorization + target audit.
+   post-synth 411,522 = 137.82%; receipt
+   `build/merged-image/synth-20261115T233011Z/`). The geometry fix to
+   C32/**K8** (commit `e01d9e9d`) is numerically lossless (both output stages
+   consume exactly 8 CACC groups; K-lanes independent; `d_kernels ≤ 8`; donor
+   legalises K∈{8,16}) and keeps the IC=32 corpus case executable (a C16 page
+   would silently truncate it). Both SHA-bound sim gates PASSed on the
+   committed tree (corpus 45/57, per-case identical to the Task E baseline;
+   mixed-top `PASS_BOUNDED_SIX_FAMILY_MIXED_TOP`). The fresh build
+   `build/merged-image/synth-20261116T033122Z/` (source manifest `38eb3f75…`)
+   is **status PASS**: WNS +0.602 ns / WHS +0.045 ns, 0 DRC Error rows, fully
+   routed (339,580/339,580), **255,864 Slice LUTs (85.69%)**,
+   `source_match: true`, bitstream `host-merged.bit` SHA-256
+   `616df4bb7852bddcfe53f824d0d83c8cb73a8c673a1ff6bff695fb6eab3ce23d`
+   (18,735,213 bytes, on-disk SHA verified), `hardware_accessed: false`.
+   **This is the section-5 exit: a fresh accepted unified bitstream, "ready to
+   run on FPGA."** A bitstream alone does not establish FPGA execution — that
+   is section 6, which additionally requires explicit authorization + target
+   audit.
 1. **Task D — OPEN solely on the documented missing external artifacts**
    (blockers, not waivers; re-verified 2026-11-15, all still MISSING; no
    in-repo producer):
@@ -1201,20 +1205,20 @@ this gate.
 
 ## 5. Build and qualify the single deliverable bitstream
 
-- [ ] Freeze final RTL/IP/constraints and render/check a fresh package with
+- [x] Freeze final RTL/IP/constraints and render/check a fresh package with
   `tools/merged/vivado_merged_image.py --profile unified`.
-- [ ] Run its `synth --profile unified --execute --out <fresh-package>` flow,
+- [x] Run its `synth --profile unified --execute --out <fresh-package>` flow,
   using `RK_CONFIRM_BOARD=YPCB_00338_1P1`, `RK_CONFIG_VOLTAGE=1.8`,
   `RK_CFGBVS=GND`, `RK_LED_ACTIVE_LOW=0`, `RK_EMIT_BITSTREAM=1`, and the fresh
   `inputs.json` value for `RK_MERGED_SOURCE_SHA`.
-- [ ] Record actual Vivado version and full invocation. The prior environment
+- [x] Record actual Vivado version and full invocation. The prior environment
   had Vivado 2026.1 and no `build/verif/host_guard/safe_run.sh`; reconcile stale
   workflow documentation and record actual execution, never invented guard
   evidence. Run long jobs in the background, one memory-heavy job at a time.
-- [ ] Require resource fit, required-page retention, fully routed design and
+- [x] Require resource fit, required-page retention, fully routed design and
   passing setup/hold/pulse, CDC/reset, DRC and electrical gates. Fix measured
   failures without weakening constraints or dropping required engines.
-- [ ] Verify source hashes before/after, checkpoint lineage, bitstream SHA-256,
+- [x] Verify source hashes before/after, checkpoint lineage, bitstream SHA-256,
   USR_ACCESS and build report. Publish one source-bound release package with
   the unified simulation report and remaining limitations.
 
@@ -1571,7 +1575,7 @@ evidence after source changes). Pre-launch `make generated-check` PASS
 
 **Verification on the new source (SHA-bound, COMPLETE 2026-11-16):** the Task E evidence (corpus 45/57, mixed-top `PASS_BOUNDED_SIX_FAMILY_MIXED_TOP` SHA `469941ad…`) was hash-bound to the C32/K16 tree and stale by construction, so both gates were re-run on the committed C32/K8 revision `e01d9e9d` (clean tree): dispatcher corpus `build/unified-image/dispatcher-20261116T005502Z/` → **45/57, per-case identical to the Task E baseline** (C32 case PASS vs device capture); six-family mixed-top `build/unified-image/mixed-20261116T005502Z/` → **PASS_BOUNDED_SIX_FAMILY_MIXED_TOP** (all markers, iverilog/vvp 14.0 devel, no hardware). Then the fresh `render` + `synth --execute` below.
 
-## Section 5 unified build — LAUNCHED 2026-11-16 (source revision `e01d9e9d`, clean tree; C32/K8 geometry; result pending)
+## Section 5 unified build — LAUNCHED 2026-11-16 (source revision `e01d9e9d`, clean tree; C32/K8 geometry) → **ACCEPTED (PASS, measured; section-5 exit achieved)**
 
 - **Why now:** the C32/K16 attempt above MEASURED FAILed (UTLZ-1: 408,705 LUT-as-logic required vs 298,600 available). The C32/K8 fix (commit `e01d9e9d`) is SHA-bound verified on the committed tree by both simulation gates:
   - Dispatcher corpus `build/unified-image/dispatcher-20261116T005502Z/` (Verilator 5.048 pinned): **45/57**, per-case `(ok, result_code, expected_result_code)` **identical to the Task E baseline** (`corpus-20261115T172946Z`); the 12 not-ok cases are the documented no-runnable-capture/decoder-contract set; `conv_simple_fp16_1x1_c32_h8_w8_oc32` **PASS** vs the device capture (2048 fp32 elements, 1914 bit-exact, worst |delta|=1.907e-06 ≤ 0.001, result_code 00 = expected, untouched tail byte-exact).
@@ -1590,4 +1594,4 @@ evidence after source changes). Pre-launch `make generated-check` PASS
   (the tool re-renders into the fresh package dir, re-hashes all 85 sources before/after, then runs `vivado -mode batch -source <pkg>/build.tcl -log vivado.log -journal vivado.jou` with a 7200 s subprocess cap.)
 - **Expected fit (from the geometry-fix checkpoint):** ≈230–250K post-synth LUTs vs 298,600 — the same envelope as the C16/K16 baseline that routed at 238,309 (79.81%). If place still fails on LUTs, that is a measured finding to record and diagnose from the fresh `post_synth.dcp` — not a reason to weaken constraints or drop engines.
 - **Acceptance gates (the tool is fail-closed on all of these):** vivado rc=0; `implementation/{timing,drc,utilization}.rpt` + `routed.dcp` present; WNS ≥ 0 and WHS ≥ 0; no DRC `Error` rows; `implementation/host-merged.bit` present (receipt records `bitstream_sha256`); post-build source hashes identical (`source_match: true`); final `inputs.json` status `PASS`. A 7200 s `TimeoutExpired` would leave `inputs.json` at `status=RUNNING` — an honest finding to diagnose from `vivado.log`, not a pass.
-- **Result:** pending build completion. No hardware was touched: the Tcl contains no `open_hw`/`program_hw`/`write_cfgmem`/`reset_hw` (FORBIDDEN_TCL gate); section 6 (volatile load) still requires explicit authorization + target audit.
+- **Result (measured PASS, recorded 2026-11-16):** `inputs.json` status **PASS**, `source_match: true`, `vivado_executed: true`, `hardware_accessed: false`, `bitstream_emitted: true`, top `ypcb_unified_top`, part `xc7k480tffg1156-2`, page masks 9'b111111111 / required 9'b111111111 (all nine pages retained), TCK 166.666 ns, rendered 03:32:58Z → finished 03:54:54Z (~22 min wall). **Timing** (`implementation/timing.rpt`, read from the report, not just the tool summary): WNS **+0.602 ns** (TNS 0.000, 0 failing of 239,766 endpoints), WHS **+0.045 ns** (THS 0.000, 0 of 238,626), WPWS +9.232 ns — setup/hold/pulse all clean. **DRC** (`implementation/drc.rpt`): **0 Error rows**; the 7 Warning classes (CHECK-3, DPIP-1, DPOP-1, DPOP-2, DPOR-1, DPREG-4, REQP-1839) are the reviewed warning inventory, no errors. **Route** (`route_status.rpt`): 339,580/339,580 routable nets fully routed, 0 nets with routing errors. **Utilization** (`utilization.rpt`, post-route): **255,864 Slice LUTs (85.69% of 298,600)** — 254,766 LUT-as-logic + 1,098 LUT-ram (1.01% of distributed-ram sites). Fits with margin; the C32/K16 attempt was 411,522 (137.82%) at the same point, and the C16/K16 routed baseline was 238,309 (79.81%). The 255,864 is slightly above the geometry-fix checkpoint's ≈230–250K estimate (the estimate was labelled an estimate; the measured number is the record). **Bitstream:** `implementation/host-merged.bit`, 18,735,213 bytes, **SHA-256 `616df4bb7852bddcfe53f824d0d83c8cb73a8c673a1ff6bff695fb6eab3ce23d`** (re-hashed on disk, matches `inputs.json`); USR_ACCESS = 0x38eb3f75 (source-derived tag, `build.tcl:342`); `write_bitstream` completed with 0 errors ("Merged image bitstream written; NOT programmed. Candidate image, review pending."). Tool: Vivado v2026.1 (64-bit) SW Build 6511674. **This is the section-5 exit: a fresh accepted, source-bound unified bitstream ("ready to run on FPGA").** No hardware was touched: the Tcl contains no `open_hw`/`program_hw`/`write_cfgmem`/`reset_hw` (FORBIDDEN_TCL gate); `hardware_accessed: false`; section 6 (volatile card load + physical qualification) still requires explicit authorization + target audit, and a bitstream alone does not establish FPGA execution.
