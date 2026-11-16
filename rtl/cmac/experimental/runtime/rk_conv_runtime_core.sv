@@ -66,7 +66,7 @@ module rk_conv_runtime_core #(
     logic [5:0]  cfg_align_c;
     logic [3:0]  cfg_pack_c2, cfg_kernels, cfg_output_atom_lanes;
     logic [2:0]  cfg_c1_blocks;
-    logic [1:0]  cfg_weight_mode;
+    logic [2:0]  cfg_weight_mode;
     logic [4:0]  cfg_chunk_lanes;
     logic        cfg_output_fp16;
     logic [31:0] cfg_input_base, cfg_weight_base, cfg_output_base;

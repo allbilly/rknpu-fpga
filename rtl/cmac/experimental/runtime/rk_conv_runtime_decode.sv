@@ -55,8 +55,9 @@ module rk_conv_runtime_decode (
     output logic [2:0]  cfg_c1_blocks,
     // 0 = kh-major [ky][kx][OC][align_c]; 1 = depthwise [ky][kx][C2];
     // 2 = chunked [oc_chunk][ky][kx][16 OC lanes][align_c];
-    // 3 = grouped-spatial [OC][ky][kx][align_c] (conv_gemm grouped profile).
-    output logic [1:0]  cfg_weight_mode,
+    // 3 = grouped-spatial [OC][ky][kx][align_c] (conv_gemm grouped profile);
+    // 4 = legacy kh-major [ky][kx][OC][align_c] (conv_legacy profile).
+    output logic [2:0]  cfg_weight_mode,
     output logic [4:0]  cfg_chunk_lanes,
     output logic [5:0]  cfg_align_c,
     output logic        cfg_output_fp16,
@@ -337,6 +338,11 @@ module rk_conv_runtime_decode (
     // when it equals OC*TAPS*align_c*2 (distinct from the 16-OC-chunked
     // total for one output block; see the derive block below).
     logic        d_grouped;
+    // 52-word families only: the conv_legacy kh-major weight BO order
+    // [kh][kw][OC][IC8], selected by the redundant WEIGHT_SIZE0 word when it
+    // equals OC*TAPS*align_c*2 under the align_c=8 NHWC pack (see the derive
+    // block below).
+    logic        d_legacy;
     logic [31:0] d_cvt0_exp;
     logic [2:0]  d_out_precision;
     logic [31:0] d_taps, d_pixels, d_atoms_calc, d_per_kernel, d_weight_lanes;
@@ -420,13 +426,15 @@ module rk_conv_runtime_decode (
         d_per_kernel = d_taps * {26'd0, d_align_c} * 32'd2;
         // --- 52-word weight order (the one seam the register stream does not
         // encode as a dedicated field; docs/CONV_RUNTIME_ENGINE.md:329-332).
-        // Three donor orders are reachable in this family:
+        // Four donor orders are reachable in this family:
         //   conv_simple.py `_pack_kh_major`  -> 16-OC chunked (handled below);
         //   conv_gemm.py `_pack_default`     -> [OC][kh][kw][aligned_in]
         //                                      (conv_gemm.py:307-312), used both
         //   by the taps == 1 OC-major profile and by the grouped-spatial
         //   profile (`_expand_grouped_weights` ->
-        //   `_reorder_grouped_spatial_weights_block16`).
+        //   `_reorder_grouped_spatial_weights_block16`);
+        //   conv_legacy.py `_pack_kh_major`  -> [kh][kw][OC][IC8] (the C4/OC4/
+        //   3x3/G1 profile; align_c=8 NHWC pack, `_is_kh_major` True).
         // The chunked and [OC][...] orders differ. But when TAPS == 1 the tap
         // axis is a unit axis, so [OC][1][1][c] and [1][1][OC][c] are the SAME
         // byte order: those two layouts are provably identical and no selector
@@ -449,11 +457,22 @@ module rk_conv_runtime_decode (
                    (d_taps == 32'd9) && (w_cvt5 == 32'd7) &&
                    (w_ws0 == (({26'd0, d_oc} * d_taps * {26'd0, d_align_c}) << 1)) &&
                    (w_ws1 == d_per_kernel);
+        // The legacy kh-major selection is pinned to the frozen C4/OC4/3x3/G1
+        // capture: its BO total OC*TAPS*align_c*2 (0x240) differs from the
+        // 16-OC-chunked total TAPS*16*align_c*2 (0x900) at align_c=8, and the
+        // cvt5 == 15 NHWC pack distinguishes it from the grouped-spatial
+        // (align_c=16, cvt5=7) and OC-major (taps == 1) profiles, so
+        // WEIGHT_SIZE0 selects the order unambiguously for this one tile.
+        d_legacy = !family54_q && !d_dw && (d_ic == 6'd4) &&
+                   (d_oc == 6'd4) && (d_align_c == 6'd8) &&
+                   (d_taps == 32'd9) && (w_cvt5 == 32'd15) &&
+                   (w_ws0 == (({26'd0, d_oc} * d_taps * {26'd0, d_align_c}) << 1)) &&
+                   (w_ws1 == d_per_kernel);
         d_weight_lanes = d_dw ? {26'd0, d_align_c} :
-                         (family54_q || d_oc_major || d_grouped) ?
+                         (family54_q || d_oc_major || d_grouped || d_legacy) ?
                          ({26'd0, d_kernels} * {26'd0, d_align_c}) :
                          (32'd16 * {26'd0, d_align_c});
-        d_chunks = (family54_q || d_dw || d_oc_major || d_grouped) ? 32'd1 :
+        d_chunks = (family54_q || d_dw || d_oc_major || d_grouped || d_legacy) ? 32'd1 :
                    (({26'd0, d_oc} + 32'd15) >> 4);
         d_weight_hw = d_taps * d_weight_lanes * d_chunks;
         d_weight_bytes = d_weight_hw * 32'd2;
@@ -470,11 +489,15 @@ module rk_conv_runtime_decode (
         // template, so the expected value is DERIVED from it rather than
         // widened to a bare {0x01,0x0b} set. The grouped-spatial order is
         // conv_gemm-keyed and non-NHWC, so it expects the NHWC-keyed 0x01.
+        // The legacy kh-major order is conv_legacy-keyed and NHWC, so it
+        // expects the NHWC-keyed 0x0b, stated explicitly rather than left
+        // to the spatial fallthrough.
         d_cvt0_exp = d_oc_major ? (d_nhwc ? 32'h0b : 32'h01) :
                        d_grouped ? 32'h01 :
+                       d_legacy ? 32'h0b :
                        (d_spatial ? 32'h0b : 32'h01);
         d_frame_weight = d_dw ? {28'd0, d_kernels} :
-                               d_grouped ?
+                               (d_grouped || d_legacy) ?
                                ({28'd0, d_kernels} * {26'd0, d_align_c}) :
                                ({28'd0, d_kernels} * {26'd0, d_ic});
         d_input_bytes = d_alloc_planes * d_pixels * {26'd0, d_pack_c2} * 32'd2;
@@ -761,12 +784,15 @@ module rk_conv_runtime_decode (
                         // 1 = depthwise [ky][kx][C2];
                         // 2 = chunked [oc_chunk][ky][kx][16 OC lanes][align_c];
                         // 3 = grouped-spatial [OC][ky][kx][align_c] (conv_gemm
-                        //    grouped profile; one output block, no chunking).
-                        cfg_weight_mode <= d_dw ? 2'd1 :
-                                           (family54_q || d_oc_major) ? 2'd0 :
-                                           d_grouped ? 2'd3 : 2'd2;
+                        //    grouped profile; one output block, no chunking);
+                        // 4 = legacy kh-major [ky][kx][OC][align_c] (conv_legacy
+                        //    profile; C4/OC4/3x3/G1 tile, align_c=8 NHWC pack).
+                        cfg_weight_mode <= d_dw ? 3'd1 :
+                                           (family54_q || d_oc_major) ? 3'd0 :
+                                           d_grouped ? 3'd3 :
+                                           d_legacy ? 3'd4 : 3'd2;
                         cfg_chunk_lanes <= (family54_q || d_dw || d_oc_major ||
-                                            d_grouped) ? 5'd0 : 5'd16;
+                                            d_grouped || d_legacy) ? 5'd0 : 5'd16;
                         cfg_align_c <= d_align_c;
                         cfg_output_fp16 <= d_fp16;
                         cfg_output_atom_lanes <= d_fp16 ? 4'd8 : 4'd4;

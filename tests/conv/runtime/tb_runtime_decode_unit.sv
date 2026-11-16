@@ -28,7 +28,7 @@ module tb_runtime_decode_unit;
     wire [5:0]   cfg_align_c;
     wire [3:0]   cfg_pack_c2, cfg_kernels, cfg_output_atom_lanes;
     wire [2:0]   cfg_c1_blocks;
-    wire [1:0]   cfg_weight_mode;
+    wire [2:0]   cfg_weight_mode;
     wire [4:0]   cfg_chunk_lanes;
     wire         cfg_output_fp16;
     wire [31:0]  cfg_input_base, cfg_weight_base, cfg_output_base;

@@ -427,6 +427,7 @@ def decode(words: list[int]) -> dict:
     # restricted to taps == 1 and one output block (OC <= 8, no block stride).
     oc_major = False
     grouped_spatial = False
+    legacy_kh_major = False
     if family == 'conv_simple':
         oc_major = (not depthwise and taps == 1 and out_c <= 8
                     and weight_bytes_field == min(out_c, 8) * align_c * 2
@@ -447,15 +448,34 @@ def decode(words: list[int]) -> dict:
                            and align_c == 16 and taps == 9 and cvt5 == 7
                            and weight_bytes_field == out_c * taps * align_c * 2
                            and per_kernel_field == taps * align_c * 2)
+        # The conv_legacy.py kh-major profile (`_is_kh_major` True for the
+        # C4/OC4/3x3/G1 shape, `_pack_kh_major`) packs [kh][kw][OC][IC8]
+        # under the align_c=8 NHWC pack, so the BO total is OC*TAPS*align_c*2:
+        # for the frozen capture that is 0x240, distinct from the 16-OC-
+        # chunked total (TAPS*16*align_c*2 = 0x900) and from the grouped-
+        # spatial profile (align_c=16, cvt5=7), so WEIGHT_SIZE0 selects the
+        # order unambiguously. The shape/pack fields are pinned to the frozen
+        # capture (C4/OC4, align_c=8, NHWC C2=4, 3x3) so the gate cannot
+        # widen beyond the evidenced pattern; any other shape or total stays
+        # an explicit rejection.
+        legacy_kh_major = (not depthwise and ic == 4 and out_c == 4
+                           and align_c == 8 and taps == 9 and cvt5 == 15
+                           and weight_bytes_field == out_c * taps * align_c * 2
+                           and per_kernel_field == taps * align_c * 2)
         # The selected template also identifies the CVT_CON0 donor convention
-        # (conv_simple: kernel-keyed 0x0b/0x01; conv_gemm: NHWC-keyed), which
-        # differs for a NHWC 1x1 (0x01 vs 0x0b), so the expectation is derived
-        # from the order rather than widened to a bare {0x01, 0x0b} set. The
-        # grouped-spatial profile is conv_gemm-keyed and non-NHWC, so it is
-        # the NHWC-keyed 0x01, not the conv_simple kernel-keyed 0x0b.
+        # (conv_simple: kernel-keyed 0x0b/0x01; conv_gemm/conv_legacy:
+        # NHWC-keyed), which differs for a NHWC 1x1 (0x01 vs 0x0b), so the
+        # expectation is derived from the order rather than widened to a bare
+        # {0x01, 0x0b} set. The grouped-spatial profile is conv_gemm-keyed
+        # and non-NHWC, so it is the NHWC-keyed 0x01, not the conv_simple
+        # kernel-keyed 0x0b. The legacy kh-major profile is conv_legacy-keyed
+        # and NHWC (cvt5 == (1<<IC)-1 with IC <= 4 forces the NHWC pack), so
+        # it is the NHWC-keyed 0x0b, made explicit rather than left to the
+        # spatial fallthrough.
         cvt0_expected = ((0x0b if use_nhwc else 0x01) if oc_major
                          else (0x01 if grouped_spatial
-                               else (0x0b if spatial else 0x01)))
+                               else (0x0b if legacy_kh_major
+                                     else (0x0b if spatial else 0x01))))
         if cvt0 != cvt0_expected:
             raise DecodeError(2, 'CNA CVT_CON0 is not the captured '
                                  'packing-family mode')
@@ -466,6 +486,12 @@ def decode(words: list[int]) -> dict:
         # conv_gemm grouped-spatial [OC][kh][kw][aligned_in] order (wmode 3);
         # one output block, no 16-OC chunking.
         weight_mode = 'grouped_spatial'
+        chunk_lanes = 0
+    elif legacy_kh_major:
+        # conv_legacy kh-major [kh][kw][OC][IC8] order (wmode 4); one tile,
+        # no 16-OC chunking. Same per-tap lane count as grouped_spatial (one
+        # align_c group per output channel); only the axis order differs.
+        weight_mode = 'legacy_kh_major'
         chunk_lanes = 0
     elif oc_major:
         # conv_gemm `_pack_default` order; byte-identical to the kh-major walk
@@ -493,6 +519,15 @@ def decode(words: list[int]) -> dict:
     elif weight_mode == 'grouped_spatial':
         # [OC][kh][kw][aligned_in]: one align_c lane group per output channel
         # per tap, so a frame carries OC*align_c weight halfwords and the BO
+        # holds TAPS*OC*align_c halfwords.
+        weight_lanes = out_c * align_c
+        frame_weight_halfwords = kernels * align_c
+        weight_halfwords = taps * weight_lanes
+        weight_bytes = weight_halfwords * 2
+    elif weight_mode == 'legacy_kh_major':
+        # [kh][kw][OC][IC8]: one align_c lane group per output channel per
+        # tap, so a frame carries OC*align_c weight halfwords (the full
+        # aligned lane group, not just the IC real channels) and the BO
         # holds TAPS*OC*align_c halfwords.
         weight_lanes = out_c * align_c
         frame_weight_halfwords = kernels * align_c
@@ -688,6 +723,9 @@ CASES = {
     # Frozen conv_gemm grouped-spatial vendor capture: the [OC][kh][kw]
     # [aligned_in] weight order (wmode 3) of the contract above.
     'conv_grouped_3x3_c4_oc4_g2_h5w5': 'conv-simple',
+    # Frozen conv_legacy vendor capture: the kh-major [kh][kw][OC][IC8]
+    # weight order (wmode 4) of the contract above, align_c=8 NHWC pack.
+    'conv_legacy_3x3_c4_oc4_h9w9': 'conv-simple',
 }
 CAPTURE_CASES = {
     'conv_simple_fp16_1x1_c32_h8_w8_oc32',
@@ -702,7 +740,6 @@ BUNDLE_CASES = ('conv_1x1_valid_c8_h5_w5_oc8',)
 # Membership is pinned by name; the expectation is recomputed from decode() at
 # run time, never hard-coded.
 VENDOR_NEGATIVE_BUNDLES = {
-    'conv_legacy_3x3_c4_oc4_h9w9',
     'conv_depthwise_3x3_c3_oc3_h11w28_task0',
     'conv_depthwise_3x3_c3_oc3_h11w28_task1',
     'conv_py_3x3_c32_oc128_h14w14_fullsetup',

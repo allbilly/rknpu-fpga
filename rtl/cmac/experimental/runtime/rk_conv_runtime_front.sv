@@ -38,7 +38,7 @@ module rk_conv_runtime_front #(
     input  logic [2:0]   cfg_planes,
     input  logic [3:0]   cfg_kernels,
     input  logic [2:0]   cfg_c1_blocks,
-    input  logic [1:0]   cfg_weight_mode,
+    input  logic [2:0]   cfg_weight_mode,
     input  logic [5:0]   cfg_align_c,
     input  logic [31:0]  cfg_input_base,
     input  logic [31:0]  cfg_weight_base,

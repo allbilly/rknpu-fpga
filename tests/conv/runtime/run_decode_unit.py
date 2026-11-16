@@ -94,10 +94,15 @@ def golden(loaded: dict) -> dict:
     # grouped_spatial is the conv_gemm grouped profile's own order
     # [OC][kh][kw][aligned_in] (wmode 3), selected by the OC*TAPS*align_c*2
     # WEIGHT_SIZE0 tie; the front's wmode-3 frame-lane walk is a follow-up.
+    # legacy_kh_major is the conv_legacy profile's own order
+    # [kh][kw][OC][IC8] (wmode 4), selected by the OC*TAPS*align_c*2
+    # WEIGHT_SIZE0 tie under the align_c=8 NHWC pack; the front's wmode-4
+    # frame-lane walk is a follow-up.
     config['weight_mode_id'] = {'kh_major': 0, 'oc_major': 0,
                                 'depthwise_spatial': 1,
                                 'chunked': 2,
-                                'grouped_spatial': 3}[config['weight_mode']]
+                                'grouped_spatial': 3,
+                                'legacy_kh_major': 4}[config['weight_mode']]
     config['planes'] = -(-config['input_channels'] // config['pack_c2'])
     config['block_stride'] = config['output_height'] * config['output_width']
     config['plane_words'] = (config['input_height'] * config['input_width'] *
@@ -138,9 +143,26 @@ GROUPED_GATE_MUTATIONS = (
     ('ic8_off_contract', 'CNA_DATA_SIZE1', None),
 )
 
+# Gate-boundary mutations for the legacy kh-major contract. Same shape as the
+# grouped table, with one documented deviation from the pinned candidate: the
+# originally pinned WEIGHT_SIZE0 -> 0x900 rewrite is INFEASIBLE, because 0x900
+# is exactly the 16-OC-chunked total for this geometry (TAPS*16*align_c*2 at
+# align_c=8), so that stream re-decodes as chunked and the model ACCEPTS it
+# (a test_defect, not a rejection). 0x480 (the grouped-spatial total at
+# align_c=8) is the off-contract total that falls to the chunked branch and
+# fails the weight-total check instead.
+LEGACY_GATE_MUTATIONS = (
+    ('cvt5_pack_c8', 'CNA_CVT_CON5', 7),
+    ('ws0_grouped_total', 'CNA_WEIGHT_SIZE0', 0x480),
+    ('ws1_per_kernel_2x', 'CNA_WEIGHT_SIZE1', 0x120),
+    ('ic8_off_contract', 'CNA_DATA_SIZE1', None),
+    ('oc8_off_contract', 'CNA_WEIGHT_SIZE2', 0x03030008),
+)
+
 # Cases that own a gate-boundary mutation table, keyed by case name.
 MUTATION_CASES = {
     'conv_grouped_3x3_c4_oc4_g2_h5w5': GROUPED_GATE_MUTATIONS,
+    'conv_legacy_3x3_c4_oc4_h9w9': LEGACY_GATE_MUTATIONS,
 }
 
 
@@ -319,8 +341,9 @@ def main(argv: list[str] | None = None) -> int:
                     if new_value is None:
                         # ic8_off_contract: rewrite only the upper half of the
                         # value32 of CNA_DATA_SIZE1 (ic-1 3 -> 7, i.e. ic
-                        # 4 -> 8) and keep the lower half (align_c = 16); the
-                        # target and addr fields must stay intact.
+                        # 4 -> 8) and keep the lower half (align_c - 1,
+                        # per-case); the target and addr fields must stay
+                        # intact.
                         mutated = set_value32(
                             word, (7 << 16) | ((word >> 16) & 0xffff))
                     else:
