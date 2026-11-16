@@ -30,6 +30,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import struct
 import subprocess
 import sys
 
@@ -90,9 +91,13 @@ def golden(loaded: dict) -> dict:
     # taps == 1 the conv_gemm [OC][kh][kw][aligned_in] walk is byte-identical
     # to the kh-major walk, so the decoder cannot (and must not) distinguish
     # them beyond the redundant WEIGHT_SIZE0/1 tie that selected the order.
+    # grouped_spatial is the conv_gemm grouped profile's own order
+    # [OC][kh][kw][aligned_in] (wmode 3), selected by the OC*TAPS*align_c*2
+    # WEIGHT_SIZE0 tie; the front's wmode-3 frame-lane walk is a follow-up.
     config['weight_mode_id'] = {'kh_major': 0, 'oc_major': 0,
                                 'depthwise_spatial': 1,
-                                'chunked': 2}[config['weight_mode']]
+                                'chunked': 2,
+                                'grouped_spatial': 3}[config['weight_mode']]
     config['planes'] = -(-config['input_channels'] // config['pack_c2'])
     config['block_stride'] = config['output_height'] * config['output_width']
     config['plane_words'] = (config['input_height'] * config['input_width'] *
@@ -112,9 +117,50 @@ def fixture_hex(directory: Path, loaded: dict) -> int:
     directory.mkdir(parents=True, exist_ok=True)
     commands = loaded['commands']
     (directory / 'commands.hex').write_text(
-        ''.join(f'{word:016x}\n' for word in __import__('struct').unpack(
+        ''.join(f'{word:016x}\n' for word in struct.unpack(
             f'<{len(commands) // 8}Q', commands)))
     return len(commands) // 8
+
+
+# Gate-boundary mutations for the grouped-spatial contract. Each entry is
+# (label, field, new_value): the field's value32 is rewritten in the ACCEPTED
+# grouped stream and the stream must then be rejected by BOTH the golden model
+# (a DecodeError) and the RTL decoder (DECODE_ERROR) with the same code. The
+# fields are the redundant selector words the gate reads (CVT_CON0/5,
+# WEIGHT_SIZE0/1) plus one off-contract channel count (IC 4 -> 8, the upper
+# half of CNA_DATA_SIZE1). None of them is cross-checked anywhere else in the
+# stream, so each mutation isolates a single gate boundary.
+GROUPED_GATE_MUTATIONS = (
+    ('cvt0_kernel_keyed_0b', 'CNA_CVT_CON0', 0x0b),
+    ('cvt5_pack_c4', 'CNA_CVT_CON5', 3),
+    ('ws0_chunked_total', 'CNA_WEIGHT_SIZE0', 0x1200),
+    ('ws1_per_kernel_2x', 'CNA_WEIGHT_SIZE1', 0x240),
+    ('ic8_off_contract', 'CNA_DATA_SIZE1', None),
+)
+
+# Cases that own a gate-boundary mutation table, keyed by case name.
+MUTATION_CASES = {
+    'conv_grouped_3x3_c4_oc4_g2_h5w5': GROUPED_GATE_MUTATIONS,
+}
+
+
+def field_tag(name: str):
+    for (target, offset), field in model.FIELDS.items():
+        if field == name:
+            return target, offset
+    raise SystemExit(f'{name}: not in the decoder field map')
+
+
+def find_word_index(words: list[int], name: str) -> int:
+    tag = field_tag(name)
+    for index, word in enumerate(words):
+        if (word >> 48, word & 0xffff) == tag:
+            return index
+    raise SystemExit(f'{name}: not in the command stream')
+
+
+def set_value32(word: int, value: int) -> int:
+    return (word & ~(0xffffffff << 16)) | ((value & 0xffffffff) << 16)
 
 
 def guarded(command: list[str]) -> list[str]:
@@ -133,8 +179,22 @@ def main(argv: list[str] | None = None) -> int:
                         default=None, metavar='BUNDLE',
                         help='replay the no-runner vendor-conv bundles as '
                              'negative decodes: "all" or one bundle name')
+    parser.add_argument('--mutations', nargs='?', const='all',
+                        default=None, metavar='CASE',
+                        help='replay the gate-boundary mutation tables: '
+                             '"all" or one case name')
     args = parser.parse_args(argv)
-    if args.vendor_negative is None:
+    if args.mutations is not None:
+        if args.mutations == 'all':
+            mode = 'mutations'
+            cases = sorted(MUTATION_CASES)
+        elif args.mutations in MUTATION_CASES:
+            mode = 'mutations'
+            cases = [args.mutations]
+        else:
+            raise SystemExit(f'{args.mutations}: not a registered '
+                             f'mutations case')
+    elif args.vendor_negative is None:
         mode = 'positive'
         cases = args.case or (list(model.CASES) + list(model.BUNDLE_CASES))
     elif args.vendor_negative == 'all':
@@ -147,8 +207,12 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit(f'{args.vendor_negative}: not a registered '
                          f'vendor-negative bundle')
     stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
-    outdir = (OUT_ROOT / f'vendor-negative-{stamp}' if mode == 'vendor-negative'
-              else OUT_ROOT / f'iverilog-{stamp}')
+    if mode == 'vendor-negative':
+        outdir = OUT_ROOT / f'vendor-negative-{stamp}'
+    elif mode == 'mutations':
+        outdir = OUT_ROOT / f'mutations-{stamp}'
+    else:
+        outdir = OUT_ROOT / f'iverilog-{stamp}'
     outdir.mkdir(parents=True, exist_ok=True)
     # Bench command capacity, parsed from the testbench itself so the driver
     # can never silently feed a stream the bench cannot hold.
@@ -178,7 +242,8 @@ def main(argv: list[str] | None = None) -> int:
     if result.returncode or re.search(r'warning:|sorry:', compile_text, re.I):
         report['status'] = 'FAIL'
         report['failure'] = f'compile: {compile_text[-4000:]}'
-        failures = len(cases)
+        failures = (sum(len(MUTATION_CASES[c]) for c in cases)
+                    if mode == 'mutations' else len(cases))
     else:
         vvp = shutil.which('vvp')
         if mode == 'vendor-negative':
@@ -243,6 +308,87 @@ def main(argv: list[str] | None = None) -> int:
                     failures += 1
                     print(f'FAIL {case}: {entry.get("failure", "")}',
                           file=sys.stderr)
+        elif mode == 'mutations':
+            for case in cases:
+                loaded = model.load_case(case)
+                words = model.unpack_words(loaded['commands'])
+                report['cases'][case] = {'mutations': {}}
+                for label, field, new_value in MUTATION_CASES[case]:
+                    index = find_word_index(words, field)
+                    word = words[index]
+                    if new_value is None:
+                        # ic8_off_contract: rewrite only the upper half of the
+                        # value32 of CNA_DATA_SIZE1 (ic-1 3 -> 7, i.e. ic
+                        # 4 -> 8) and keep the lower half (align_c = 16); the
+                        # target and addr fields must stay intact.
+                        mutated = set_value32(
+                            word, (7 << 16) | ((word >> 16) & 0xffff))
+                    else:
+                        mutated = set_value32(word, new_value)
+                    mutated_words = list(words)
+                    mutated_words[index] = mutated
+                    entry = {'status': 'FAIL',
+                             'log': f'{case}__{label}.log',
+                             'word_index': index,
+                             'original': f'{word:016x}',
+                             'mutated': f'{mutated:016x}'}
+                    try:
+                        model.decode(mutated_words)
+                        entry['failure'] = (
+                            f'test_defect: the golden model ACCEPTS the '
+                            f'mutated stream (field {field}); the gate '
+                            f'boundary is missing')
+                    except model.DecodeError as err:
+                        entry['expected_code'] = err.code
+                        entry['expected_message'] = err.message
+                        mutated_bytes = struct.pack(
+                            f'<{len(mutated_words)}Q', *mutated_words)
+                        fdir = outdir / 'fixtures' / f'{case}__{label}'
+                        num_cmd = fixture_hex(fdir,
+                                              {'commands': mutated_bytes})
+                        run = subprocess.run(guarded([
+                            vvp, str(build), f'+FIXTURE={fdir}',
+                            f'+NUM_CMD={num_cmd}']),
+                            cwd=ROOT, text=True, capture_output=True,
+                            check=False, timeout=600)
+                        text = run.stdout + run.stderr
+                        (outdir / entry['log']).write_text(text)
+                        ok_match = re.search(r'^DECODE_OK (.*)$', text, re.M)
+                        err_match = re.search(r'^DECODE_ERROR (.*)$',
+                                              text, re.M)
+                        if err_match:
+                            code = re.search(r'code=(\d+)',
+                                             err_match.group(1))
+                            rtl_code = int(code.group(1)) if code else None
+                            entry['rtl_code'] = rtl_code
+                            if rtl_code == entry['expected_code']:
+                                entry['status'] = 'PASS'
+                                entry['note'] = (
+                                    'RTL rejected with the golden model '
+                                    'code')
+                            else:
+                                entry['failure'] = (
+                                    f'code mismatch: rtl={rtl_code} '
+                                    f'model={entry["expected_code"]} '
+                                    f'({entry["expected_message"]})')
+                        elif ok_match:
+                            entry['failure'] = (
+                                f'DECODE_OK divergence: model rejects with '
+                                f'code {entry["expected_code"]} '
+                                f'({entry["expected_message"]}) but the RTL '
+                                f'decoder accepted: {ok_match.group(1)}')
+                        else:
+                            entry['failure'] = 'no DECODE line'
+                    report['cases'][case]['mutations'][label] = entry
+                    if entry['status'] == 'PASS':
+                        print(f'PASS {case}__{label}: RTL rejection code '
+                              f'{entry["rtl_code"]} equals the golden '
+                              f'model code')
+                    else:
+                        failures += 1
+                        print(f'FAIL {case}__{label}: '
+                              f'{entry.get("failure", "")}',
+                              file=sys.stderr)
         else:
             for case in cases:
                 loaded = (model.load_bundle(case) if case in model.BUNDLE_CASES
@@ -284,9 +430,10 @@ def main(argv: list[str] | None = None) -> int:
                     print(f'PASS {case}: decoder config equals the golden model')
     report['status'] = 'PASS' if failures == 0 else 'FAIL'
     report['source_hashes'] = {name: sha(ROOT / name) for name in SOURCES}
-    if mode == 'vendor-negative':
+    if mode in ('vendor-negative', 'mutations'):
         report['mode'] = mode
         report['model_hash'] = sha(MODEL)
+    if mode == 'vendor-negative':
         report['bench_capacity_words'] = max_words
     report['finished_utc'] = datetime.now(timezone.utc).isoformat()
     (outdir / 'report.json').write_text(
@@ -302,6 +449,12 @@ def main(argv: list[str] | None = None) -> int:
         print(f'{"PASS" if failures == 0 else "FAIL"} vendor-negative '
               f'decoder unit: {len(cases) - failures - skips}/{len(cases)} '
               f'matched, {skips} skipped -> {outdir / "report.json"}')
+    elif mode == 'mutations':
+        total = sum(len(entry['mutations'])
+                    for entry in report['cases'].values())
+        print(f'{"PASS" if failures == 0 else "FAIL"} gate-boundary '
+              f'mutations: {total - failures}/{total} rejected by both the '
+              f'golden model and the RTL -> {outdir / "report.json"}')
     else:
         print(f'{"PASS" if failures == 0 else "FAIL"} decoder unit: '
               f'{len(cases) - failures}/{len(cases)} cases -> '

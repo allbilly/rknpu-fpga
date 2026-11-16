@@ -426,21 +426,46 @@ def decode(words: list[int]) -> dict:
     # the only evidence of which order the BO holds, so they select it,
     # restricted to taps == 1 and one output block (OC <= 8, no block stride).
     oc_major = False
+    grouped_spatial = False
     if family == 'conv_simple':
         oc_major = (not depthwise and taps == 1 and out_c <= 8
                     and weight_bytes_field == min(out_c, 8) * align_c * 2
                     and per_kernel_field == taps * align_c * 2)
+        # The conv_gemm grouped-spatial profile (`_expand_grouped_weights` ->
+        # `_reorder_grouped_spatial_weights_block16` ->
+        # `pack_conv_weights_for_shape._pack_default`) packs [OC][kh][kw]
+        # [aligned_in] for every output channel, so the BO total is
+        # OC*TAPS*align_c*2: for the frozen C4/OC4/align16 capture that is
+        # 0x480, distinct from both the 16-OC-chunked total
+        # (TAPS*16*align_c*2 = 0x1200) and the taps==1 OC-major total, so
+        # WEIGHT_SIZE0 selects the order unambiguously. The shape/pack fields
+        # are pinned to the frozen capture (C4/OC4/G2, align_c=16, C2=8, 3x3)
+        # so the gate cannot widen beyond the evidenced pattern; any other
+        # shape or total (including OC > 8, where the two totals collide)
+        # stays an explicit rejection.
+        grouped_spatial = (not depthwise and ic == 4 and out_c == 4
+                           and align_c == 16 and taps == 9 and cvt5 == 7
+                           and weight_bytes_field == out_c * taps * align_c * 2
+                           and per_kernel_field == taps * align_c * 2)
         # The selected template also identifies the CVT_CON0 donor convention
         # (conv_simple: kernel-keyed 0x0b/0x01; conv_gemm: NHWC-keyed), which
         # differs for a NHWC 1x1 (0x01 vs 0x0b), so the expectation is derived
-        # from the order rather than widened to a bare {0x01, 0x0b} set.
+        # from the order rather than widened to a bare {0x01, 0x0b} set. The
+        # grouped-spatial profile is conv_gemm-keyed and non-NHWC, so it is
+        # the NHWC-keyed 0x01, not the conv_simple kernel-keyed 0x0b.
         cvt0_expected = ((0x0b if use_nhwc else 0x01) if oc_major
-                         else (0x0b if spatial else 0x01))
+                         else (0x01 if grouped_spatial
+                               else (0x0b if spatial else 0x01)))
         if cvt0 != cvt0_expected:
             raise DecodeError(2, 'CNA CVT_CON0 is not the captured '
                                  'packing-family mode')
     if family == 'conv_fp16':
         weight_mode = 'depthwise_spatial' if depthwise else 'kh_major'
+        chunk_lanes = 0
+    elif grouped_spatial:
+        # conv_gemm grouped-spatial [OC][kh][kw][aligned_in] order (wmode 3);
+        # one output block, no 16-OC chunking.
+        weight_mode = 'grouped_spatial'
         chunk_lanes = 0
     elif oc_major:
         # conv_gemm `_pack_default` order; byte-identical to the kh-major walk
@@ -463,6 +488,14 @@ def decode(words: list[int]) -> dict:
     elif weight_mode == 'oc_major':
         weight_lanes = kernels * align_c
         frame_weight_halfwords = kernels * ic
+        weight_halfwords = taps * weight_lanes
+        weight_bytes = weight_halfwords * 2
+    elif weight_mode == 'grouped_spatial':
+        # [OC][kh][kw][aligned_in]: one align_c lane group per output channel
+        # per tap, so a frame carries OC*align_c weight halfwords and the BO
+        # holds TAPS*OC*align_c halfwords.
+        weight_lanes = out_c * align_c
+        frame_weight_halfwords = kernels * align_c
         weight_halfwords = taps * weight_lanes
         weight_bytes = weight_halfwords * 2
     else:
@@ -652,6 +685,9 @@ CASES = {
     # Frozen conv_gemm vendor capture (freezer-format manifest, BO-allocation
     # operand files): the IC==1 NHWC oc-major profile of the contract above.
     'conv_1x1_c1_oc6_h4w4': 'conv-simple',
+    # Frozen conv_gemm grouped-spatial vendor capture: the [OC][kh][kw]
+    # [aligned_in] weight order (wmode 3) of the contract above.
+    'conv_grouped_3x3_c4_oc4_g2_h5w5': 'conv-simple',
 }
 CAPTURE_CASES = {
     'conv_simple_fp16_1x1_c32_h8_w8_oc32',
@@ -666,7 +702,6 @@ BUNDLE_CASES = ('conv_1x1_valid_c8_h5_w5_oc8',)
 # Membership is pinned by name; the expectation is recomputed from decode() at
 # run time, never hard-coded.
 VENDOR_NEGATIVE_BUNDLES = {
-    'conv_grouped_3x3_c4_oc4_g2_h5w5',
     'conv_legacy_3x3_c4_oc4_h9w9',
     'conv_depthwise_3x3_c3_oc3_h11w28_task0',
     'conv_depthwise_3x3_c3_oc3_h11w28_task1',
@@ -821,14 +856,33 @@ def check_case(loaded: dict) -> list[str]:
             problems.append(f'{case}: unparseable freezer shape '
                             f'{manifest["shape"]!r}')
         else:
-            (batch, in_c, in_h, in_w, out_c, stride, kh, kw, groups) = (
+            (batch, in_c, in_h, in_w, out_c, wic, kh, kw, groups) = (
                 int(part) for part in match.groups())
             if batch != 1:
                 problems.append(f'{case}: batch {batch} is not modeled '
                                 f'(captures are single-batch)')
+            # The 6th shape group is wic = in_c / groups (channels per group);
+            # the shape string carries no stride, and CONV_CON3's stride is
+            # stream-validated inside decode() via the ih/oh/kh cross-checks,
+            # so it is not re-checked here.
+            if in_c != groups * wic:
+                problems.append(f'{case}: shape wic {wic} x groups {groups} '
+                                f'!= in_c {in_c}')
             oh, ow = in_h - kh + 1, in_w - kw + 1
             align_c_decl = packing.get('align_c')
-            declared_input_bytes = in_h * in_w * in_c * 2
+            if packing.get('use_nhwc'):
+                # NHWC pack: a single interleaved plane of IC lanes, so the
+                # real extent equals the BO extent.
+                declared_input_bytes = in_h * in_w * in_c * 2
+            else:
+                # Non-NHWC: the input BO carries ceil(max(in_c, align_c)/C2)
+                # planes of C2 lanes each, so the packed BO extent exceeds the
+                # real in_h*in_w*in_c*2 extent. The fixture manifest does not
+                # declare the input C2 (only the output unpack_c2), so C2 is
+                # taken from the decoded stream's pack_c2.
+                c2 = config['pack_c2']
+                planes = -(-max(in_c, align_c_decl or in_c) // c2)
+                declared_input_bytes = planes * in_h * in_w * c2 * 2
             declared_weight_bytes = (
                 None if align_c_decl is None else
                 out_c * kh * kw * align_c_decl * 2)
@@ -839,7 +893,6 @@ def check_case(loaded: dict) -> list[str]:
                 'output_height': oh, 'output_width': ow,
                 'kernel_h': kh, 'kernel_w': kw,
                 'input_channels': in_c, 'output_channels': out_c,
-                'stride': stride,
                 'depthwise': groups == in_c == out_c,
                 'align_c': align_c_decl,
                 'output_channel_align': packing.get('align_out_c'),
