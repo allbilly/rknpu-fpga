@@ -78,6 +78,6 @@ synthesis or physical implementation. The present manifests now include 79
 sources, and require their own updated lint/elaboration evidence.
 
 These simulator tests do not qualify FPGA RTL, the full top, timing/DRC, the
-physical K8 card or RK3588 silicon. The selected framework manifests include
+physical K8 card (YPCB_00338_1P1 / XC7K480T) or RK3588 silicon. The selected framework manifests include
 this profile, but there is no fresh synthesis, place/route, bitstream or
 hardware-execution result for the PPU-enabled image.

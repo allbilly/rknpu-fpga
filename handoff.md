@@ -1,4 +1,4 @@
-# Handoff — running the RK3588 examples on the K8 FPGA
+# Handoff — running the RK3588 examples on the K8 FPGA (YPCB_00338_1P1 / XC7K480T)
 
 Last updated: **2026-11-12 03:10 HKT**
 Audience: the next coding agent picking up the work, on the replacement host.

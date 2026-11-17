@@ -1,4 +1,4 @@
-# RK3588 live-NPU verification jobs for running all examples on the K8 FPGA
+# RK3588 live-NPU verification jobs for running all examples on the K8 FPGA (YPCB_00338_1P1 / XC7K480T)
 
 Status: **proposed job list, 2026-11-10.** Active NPU submissions to
 `opencode-agent@192.168.192.18` are authorized by the user, who then explicitly
@@ -54,7 +54,7 @@ contract (`build/rk3588-example-captures/BOARD_RUN_PLAN.md`,
   without fabricating output.
 - **No device reset, no reprogramming, no flash** inside or between jobs. This
   target is a read-only diagnostic reference; a real FPGA load is a separate
-  action on the K8 card only.
+  action on the K8 card (YPCB_00338_1P1 / XC7K480T) only.
 - **Do not fight the laptop verification matrix.** The RK3588 board work does
   not touch the FPGA; the local host guard (`build/verif/host_guard/`) still
   applies to host-side sims/builds.

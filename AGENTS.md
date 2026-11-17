@@ -22,4 +22,6 @@ The documented RK3588/Orange Pi 5 is reachable as `opencode-agent@192.168.192.18
 ssh -i ~/.ssh/opencode_agent opencode-agent@192.168.192.18
 ```
 
-Use this target only for explicitly requested, read-only identity/driver checks unless the user separately authorizes a specific hardware operation. Do not submit accelerator work, reset it, or change its configuration by default. This RK3588 is not the K8 FPGA target; its driver or outputs do not qualify FPGA execution.
+Use this target only for explicitly requested, read-only identity/driver checks unless the user separately authorizes a specific hardware operation. Do not submit accelerator work, reset it, or change its configuration by default. This RK3588 is not the FPGA test target — the "K8 card", i.e. the YPCB_00338_1P1 carrier with the Xilinx Kintex-7 `xc7k480tffg1156-2`; its driver or outputs do not qualify FPGA execution.
+
+"K8" is a project codename for that card, not a part number (the device is a Kintex-7), and the same label is also used for the C32/K8 conv geometry and the full top. Name the board by its precise identity (YPCB_00338_1P1 / `xc7k480tffg1156-2`).

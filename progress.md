@@ -1,4 +1,4 @@
-# Progress — running the RK3588 examples on the K8 FPGA
+# Progress — running the RK3588 examples on the K8 FPGA (YPCB_00338_1P1 / XC7K480T)
 
 Updated: **2026-11-12 (replacement host)**
 

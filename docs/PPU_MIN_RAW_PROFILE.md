@@ -71,5 +71,5 @@ over the repeated same-epoch jobs, complete 4096-byte output comparisons and
 - `build/ppu-pooling/min-raw-dma-verilator-20261107T031723Z/report.json`.
 
 These simulator results do not qualify synthesis, placement/routing, timing/DRC,
-the K8 FPGA or RK3588 silicon. There is no PPU-enabled bitstream or FPGA
+the K8 FPGA (YPCB_00338_1P1 / XC7K480T) or RK3588 silicon. There is no PPU-enabled bitstream or FPGA
 execution result.
