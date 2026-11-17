@@ -2385,8 +2385,13 @@ The FP16 numerical policy is round-to-nearest-even, gradual underflow, infinitie
 
 ## Next acceptance gate
 
-Finish the fresh capacity-enabled full512 placement/routing, review and audit
-its image, then run the physical two-GiB sweep and normal-job recovery.
-Live framework coverage, injected ECC, PCIe and matched RK command/input/output
-traces retain separate gates. See the [active plan](docs/REVIEW_AND_PLAN.md)
-for their order, dependencies and acceptance criteria.
+The live plan ([plan.md](plan.md)) is at **section 6: the volatile card load
+and physical qualification**, user-gated — the YPCB_00338_1P1 /
+`xc7k480tffg1156-2` card attached, a target audit, and explicit authorization
+for the section-5 bitstream
+(`build/merged-image/synth-20261116T134515Z/implementation/host-merged.bit`,
+SHA-256 `783efde3…`). No card programming or flashing happens without that.
+The earlier full512 capacity route in
+[docs/REVIEW_AND_PLAN.md](docs/REVIEW_AND_PLAN.md) is a completed track
+(§1-3 passed); live framework coverage, injected ECC, PCIe and matched RK
+command/input/output traces retain separate gates there.

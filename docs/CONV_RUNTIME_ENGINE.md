@@ -442,7 +442,7 @@ and front storage.
 3. **Stage 3**: main-image replacement — one runtime engine page for the whole
    conv corpus; re-run the full frozen-tree replay matrix (dual 0-8, mailbox
    0-6, conv-simple, vendor profiles) against the new image hash and update
-   `progress.md`/`handoff.md`; do not cite the superseded tree.
+   `progress.md`/`plan.md`; do not cite the superseded tree.
 4. Any hardware step remains separately authorized (no programming here).
 
 ## 9. Risks and blockers

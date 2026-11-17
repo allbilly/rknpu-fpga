@@ -265,8 +265,8 @@ history. Where they conflict with this block, **this block wins**.
 > single bitstream whose command processor takes a task descriptor and executes
 > whatever operation it names. The split images below are an **iteration tactic**
 > only — full synthesis+implementation of everything at once costs ~2 h and is
-> hostile to debug. **They are scaffolding, not deliverables.** See `handoff.md`
-> §0.1 and `build/board-prep/ARCHITECTURE_CORRECTION_UNIFIED_IMAGE_20261112.md`.
+> hostile to debug. **They are scaffolding, not deliverables.** See
+> `build/board-prep/ARCHITECTURE_CORRECTION_UNIFIED_IMAGE_20261112.md`.
 
 Unified-image feasibility, **measured**: A 172,795 + B 62,536 ≈ **235,331 LUTs
 (78.8 % of 298,600)**, and the six-page build proves 77.5 % LUT utilisation

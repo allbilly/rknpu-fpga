@@ -5,7 +5,7 @@ Everything needed to keep working on a better-cooled machine.
 **Updated 2026-11-12: the port now travels as a git commit, not an archive.**
 Commit `39c6957` on `main` (31 commits ahead of `origin/main`, **not yet pushed**)
 carries the whole source tree, the frozen capture corpus and the emitted Image-A
-bitstream - 2,152+ files, 32.6 MB. See `handoff.md` §16 for current state. The old 17 MB zip/tar.gz were deleted because
+bitstream - 2,152+ files, 32.6 MB. See `plan.md` for current state. The old 17 MB zip/tar.gz were deleted because
 they were a redundant copy and were already stale the moment the tree moved on.
 
 ## What is in here — and why the original folder is 205 GB
@@ -77,8 +77,9 @@ derived from `Path(__file__).resolve()`, so the tree relocates cleanly. Only
   `/15`, `%15` and variable-divisor 64-bit divide were replaced by an
   algebraically identical serialised form. It needs an **Image-B rebuild** to
   confirm the Design Timing Summary is clean before any bitstream.
-* Read `handoff.md` §15 first — it is the authoritative state summary.
-  Then `progress.md` and `build/merged-image/IMAGE_B_TIMING_FAILURE_20261111.md`.
+* Read `progress.md` first — it is the current state summary (the 2026-11-12
+  host handoff that used to hold this is removed; see git history).
+  Then `build/merged-image/IMAGE_B_TIMING_FAILURE_20261111.md`.
 
 ## Rebuilding from scratch (takes the 197 G back)
 

@@ -79,18 +79,22 @@ evidence recorded there.
    would silently truncate it). Both SHA-bound sim gates PASSed on the
    committed tree (corpus 45/57, per-case identical to the Task E baseline;
    mixed-top `PASS_BOUNDED_SIX_FAMILY_MIXED_TOP`). The fresh build
-   `build/merged-image/synth-20261116T033122Z/` (source manifest `38eb3f75…`)
-   is **status PASS**: WNS +0.602 ns / WHS +0.045 ns, 0 DRC Error rows, fully
-   routed (339,580/339,580), **255,864 Slice LUTs (85.69%)**,
-   `source_match: true`, bitstream `host-merged.bit` SHA-256
-   `616df4bb7852bddcfe53f824d0d83c8cb73a8c673a1ff6bff695fb6eab3ce23d`
+   `build/merged-image/synth-20261116T134515Z/` (source manifest `b7aaa8cf…`,
+   source-bound to settled revision `a5150c58`) is **status PASS**: WNS
+   +0.466 ns / WHS +0.046 ns, 0 DRC Error rows, fully routed
+   (339,711/339,711), **255,776 Slice LUTs (85.66%)**, `source_match: true`,
+   bitstream `host-merged.bit` SHA-256
+   `783efde38902627bbf5d9c120acc983fe896930b1ca34cc9e48afe8d942832cf`
    (18,735,213 bytes, on-disk SHA verified), `hardware_accessed: false`.
-   **This is the section-5 exit: a fresh accepted unified bitstream, "ready to
-   run on FPGA."** A bitstream alone does not establish FPGA execution — that
-   is section 6, which additionally requires explicit authorization + target
-   audit.
+   **This is the section-5 exit and the section-6 load candidate.** It
+   supersedes the earlier `synth-20261116T033122Z` build (source manifest
+   `38eb3f75…`, bit `616df4bb…`), which was stale by source revision — full
+   record, measured envelope comparison and the duplicate-run disclosure
+   (141211Z/141239Z) are in the section-5 entry below. A bitstream alone does
+   not establish FPGA execution — that is section 6, which additionally
+   requires explicit authorization + target audit.
 1. **Task D — OPEN solely on the documented missing external artifacts**
-   (blockers, not waivers; re-verified 2026-11-15, all still MISSING; no
+   (blockers, not waivers; re-verified 2026-11-17, all still MISSING; no
    in-repo producer):
    `/home/a/openTPU/bitstreams/ch1-pcie-2gb/evidence/flash-programming-audit.json`,
    `/home/a/openTPU/bitstreams/ch1-pcie-2gb/otpu.bit`,
@@ -101,16 +105,16 @@ evidence recorded there.
    (+ missing `P1-SUMMARY.md`, `dna_port None`; blocks
    `host-jtag-preparation-test`). Recovery requires authentic pinned sources —
    do not fabricate artifacts or remove checks.
-2. **Remaining vendor-bundle contract extensions** (per-case next actions from
-   the disposition, SHA `03586d3d…`; each a separate bounded unit, none
-   started): `conv_grouped_3x3_c4_oc4_g2_h5w5`, `conv_legacy_3x3_c4_oc4_h9w9`,
-   `conv_depthwise_3x3_c3_oc3_h11w28_task0/task1` — source-backed contract
-   evidence first, then decoder + model extension with positive/negative
-   tests; the three bundle-only cases additionally require an oracle-verified
-   fixture freeze (their 2026-11-05 device captures exist but are unfrozen).
-   `conv_py_3x3_c32_oc128_h14w14_fullsetup` is additionally bench-capacity
-   bound (112 > 54 QWORD; extending the `cmd_last` protocol is a separate
-   change).
+2. **Vendor-bundle contract extensions — COMPLETE (all four units,
+   2026-11-16).** grouped-spatial decode (`9da1ae51`, wmode 3) and legacy
+   kh-major decode (`a5150c58`, wmode 4) added source-backed contracts with
+   positive/negative tests; depthwise-spatial (`55c85dfb`, `663036e7`) and
+   full-setup (`1f8ec2ae`) kept the documented framing/code-3 rejections with
+   stream-verified donor evidence. Sim gates re-passed on the settled revision
+   (corpus 45/57 per-case identical; mixed-top PASS). `conv_py_3x3_c32_oc128_h14w14_fullsetup`
+   remains a documented code-3 framing rejection; extending the `cmd_last`
+   protocol for the 112 > 54 QWORD stream stays a separate change. Records:
+   the vendor-conv disposition entry and the decode-unit receipts cited there.
 3. **Task F — hardware:** only on explicit authorization of a specific
    operation; no card programming, flashing, or RK3588 accelerator work as
    part of an offline task.

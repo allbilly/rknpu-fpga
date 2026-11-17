@@ -1,6 +1,6 @@
 # Progress — running the RK3588 examples on the K8 FPGA (YPCB_00338_1P1 / XC7K480T)
 
-Updated: **2026-11-12 (replacement host)**
+Updated: **2026-11-17**
 
 This is the one-screen snapshot for the next agent. The long-form, per-feature
 status is `docs/PROGRESS_TABLE.md`; feature contracts are the other files under
@@ -12,7 +12,7 @@ status is `docs/PROGRESS_TABLE.md`; feature contracts are the other files under
 > separate images (A / B / six-page / pooling-corpus / EW) are an **iteration
 > tactic** only — they exist because building everything at once is slow (~2 h)
 > and hostile to bug-fixing. They are **scaffolding, not the deliverable**.
-> See `handoff.md` §0.1 and
+> See
 > `build/board-prep/ARCHITECTURE_CORRECTION_UNIFIED_IMAGE_20261112.md`.
 > Unified-image feasibility is **measured**: A 172,923 + B 62,536 ≈ **235,459
 > LUTs = 78.9 %** of the device, and the six-page build already closes 50 MHz at
@@ -26,7 +26,39 @@ status is `docs/PROGRESS_TABLE.md`; feature contracts are the other files under
 > only these have been reproduced: the merged offline suite (78/79, one
 > missing-evidence failure), the pooling corpus under **both** simulators
 > (19/19 each), **Image A rebuilt PASS**, and **Image B built + emitted PASS**.
-> Read `handoff.md` §16 for the current state.
+> Read `plan.md` for the current state (section 5 COMPLETE 2026-11-16; the
+> section-6 card load is user-gated).
+
+## Current state (2026-11-17)
+
+- **Offline work is COMPLETE; section 6 (card load) is user-gated.** The
+  official section-5 exit is the fresh unified synth
+  `build/merged-image/synth-20261116T134515Z` (PASS, 1357.092 s, source-bound
+  to settled revision `a5150c58`, 255,776 Slice LUTs / 85.66%, WNS +0.466 /
+  WHS +0.046, 0 DRC errors, 339,711/339,711 routed): bitstream
+  `implementation/host-merged.bit`, 18,735,213 B, SHA-256
+  `783efde38902627bbf5d9c120acc983fe896930b1ca34cc9e48afe8d942832cf` — **the
+  section-6 load candidate** (volatile load only; requires the card attached,
+  a target audit and explicit authorization; nothing has ever been
+  programmed).
+- All four vendor-bundle decode units landed 2026-11-16 (grouped-spatial
+  `9da1ae51` wmode 3, legacy kh-major `a5150c58` wmode 4, depthwise
+  keep-rejection `55c85dfb`/`663036e7`, full-setup keep-rejection
+  `1f8ec2ae`); sim gates re-passed on the settled revision (corpus 45/57
+  per-case identical; mixed-top PASS).
+- The op dispatcher is integrated and proven (six families,
+  `build/unified-image/ROUND30_ALL_SIX_FAMILIES_20261113.md`). The
+  2026-11-12 host handoff (`handoff.md`) was removed on 2026-11-17: its state
+  sections were stale and `plan.md` is the live journal; the old text remains
+  in git history.
+- **Evidence note:** several cited `build/` trees are absent from this host
+  because they were removed during a disk-near-full cleanup — notably
+  `build/rk3588-live-verify/` (P0/P1/P2 summaries, FDIV residual, J05 device
+  oracles), `build/jtag-dual-image/20261109T160627Z/`,
+  `build/host-jtag-preparation/20261109T210015Z-emission/`, and
+  `build/pcie-image/DUAL_TRANSPORT_FEASIBILITY_20261112.md`. Citations to them
+  remain as records of where the evidence lived; they are not locally
+  verifiable here.
 
 ## Bottom line (2026-11-12, replacement host)
 
