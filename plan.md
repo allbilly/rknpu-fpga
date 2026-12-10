@@ -1764,3 +1764,20 @@ evidence after source changes). Pre-launch `make generated-check` PASS
 - **State:** the card still holds the section-5 image (`783efde3…`); the failed bridge launches exited before any test frame, and attempts 1–2 cleanly closed the bridge. No flash, no fabric reset, no RK3588 action.
 - **Next (exactly one):** free host memory (wait for the unrelated `gfx9` Verilator / `neko-vivado-bit` build, or obtain user authorization to stop the unrelated `gfx9` Verilator), then run `tools/host/run_unified_hardware.py` on the loaded image; after a PASS, optionally run the `--sequencer-failure` negative and reload.
 - **User decision (2026-12-10): wait, do not stop the unrelated jobs.** No process was killed. A session-local watcher (PID 347863, script `/tmp/opencode/wait-and-run-unified-hw2.sh`) holds no lease while waiting, starts the suite only after the `gfx9` Verilator and `neko-vivado-bit` processes exit and `MemAvailable >= 4 GB`, and writes the report below `build/board-prep/`.
+
+## Section 6c — unified six-family hardware suite PASS — 2026-12-10 (`unified-hw-20261210T195800Z`)
+
+**Scope:** run the Section 6b suite on the loaded section-5 image. The card had lost the image between sessions (the bridge refused with `Wrong loaded source image`), so the exact bitstream was reloaded first. Host memory had recovered (the unrelated gfx9 Verilator exited; 33 GB available).
+
+- **Reload:** `load2/program.tsv` (SHA-256 `cf1a6ad9116d49c2966e62cee0c1489a44be3ffcd3eaba43ae2eba9e49507faa`): `PROGRAMMED=1`, `INIT/DONE=1`, `USR_ACCESS=b7aaa8cf`, `IDCODE_BEFORE/AFTER=23751093`, DNA `004E544714C705C`, `PASS=1`; marker `PASS_HOST_USER2_VOLATILE_SRAM_PROGRAM`. Bitstream re-hashed `783efde3…` (18,735,213 B). Authorization note recorded verbatim: `so test them`.
+- **Run:** `build/board-prep/20261210T195800Z-unified-hw/report.json`, SHA-256 `50cfce2d8b1297be19a5716376d606bb74de159141d75a147829c3a23c17fe83`; `status PASS`, 41 checks, 19:58:05Z → 19:59:57Z, TCK 3 MHz. Bridge `ready_marker PASS_AUDITED_NATIVE_USER2_BRIDGE_READY`, clean quit, owned `hw_server` stopped; `fabric_programmed=false`, `fabric_reset=false`, `flash_written=false`; lease released (no server/lease left).
+- **Page/ABI/transport:** identities all match — conv `524b4356`, GEMM `524b434d`, EW `524b4557`, ew-int `524b4549`, RKOP `524b4f50`, pool band page 0 `524b5001`, page 18 `524b5013`; shared-window first/last line and last word; EW aperture halfword and ew-int aperture block round trips; RKOP descriptor register round trips; undefined OP refused with code 1 and conv left idle.
+- **Per-op on the card (all six):**
+  - **OP 0 conv** (slot 0, tag `C04C0011`): complete 4096-B BO readback, 1024 FP32 values, 961 bit-exact, worst |delta| 4.768e-07 <= 0.001, 0 failures, untouched tail 0.
+  - **OP 1 pool** (slot 4, tag `B0010011`, page 0): 8 lanes, worst 0 <= 0.0625, tail byte-exact.
+  - **OP 2 GEMM** (slot 1, tag `6E110C11`): 64/64 FP32 surface values bit-exact, 3840-byte canary preserved (0 mismatches). **Repeat** with tag `6E110C12`: identical dump SHA-256 `be7a591d22385123e7f2c8498426c4450d3b9bf65265d64b412ff8ff46b0bbb5`, same exact surface/canary.
+  - **OP 3 EW-FP16** (slot 2, tag `D15C0002`): dispatched ADD wrote `0x4880` (9.0) to destination.
+  - **OP 4 ew-int** (slot 3, tag `D15C0004`): 16 asserted output bytes, 0 mismatches; input A/B unchanged.
+  - **OP 5 FDIV** (slot 5, tag `D15C0003`): eight `0x3000` (0.125) outputs; input A/B unchanged.
+- **Scope limits:** one representative frozen case per op; pooling dispatch is fixed to page 0 (pages 1–18 not routable by descriptor); EW/FDIV/ew-int checks are the SV bench's bounded first-line/asserted-byte checks; the full 57-case corpus was not run. The optional `--sequencer-failure` sticky-error negative was not run in this entry.
+- **Next (exactly one):** optionally run `tools/host/run_unified_hardware.py --sequencer-failure` against the same image, record the error-code path, then reload; otherwise the six-op hardware acceptance is closed.
