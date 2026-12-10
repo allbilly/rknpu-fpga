@@ -13,7 +13,8 @@
 //   0x004 R  ABI_VERSION   0x00010000
 //   0x008 R  STATUS        [0] busy [1] done [2] error [3] cmd_ready
 //                          [15:8] error_code [23:16] cmd_ready/obs
-//   0x00C W  COMMAND       bit0 = start (ignored while busy)
+//   0x00C W  COMMAND       bit0 = start (ignored while busy);
+//                          bit1 = acknowledge/clear (DONE/ERR -> IDLE)
 //   0x010 RW START_ADDRESS shared-window byte address of the QWORD stream
 //   0x014 RW START_AMOUNT  number of 64-bit command words (1..54)
 //   0x018 RW JOB_TAG
@@ -132,6 +133,7 @@ module rk_conv_runtime_page_axi (
     logic [31:0] result_q;
     logic [31:0] obs_q, input_bytes_q, weight_bytes_q, output_bytes_q;
     logic        start_pulse;
+    logic        ack_pulse;   // COMMAND[1]: clear DONE/ERR, never a launch
 
     // ---- sequencer state ---------------------------------------------
     typedef enum logic [2:0] {IDLE, FETCH_REQ, FETCH_RSP, STREAM, RUN, DONE, ERR}
@@ -241,9 +243,10 @@ module rk_conv_runtime_page_axi (
             s_axil_bvalid <= 1'b0; s_axil_rvalid <= 1'b0;
             s_axil_rdata <= '0;
             reg_start_address <= '0; reg_start_amount <= '0;
-            reg_job_tag <= '0; start_pulse <= 1'b0;
+            reg_job_tag <= '0; start_pulse <= 1'b0; ack_pulse <= 1'b0;
         end else begin
             start_pulse <= 1'b0;
+            ack_pulse <= 1'b0;
             // AW and W are independent channels and a host may assert both in
             // the same cycle. Buffer each one separately: the earlier version
             // applied the write only when aw_pending (a registered flag) was
@@ -258,7 +261,10 @@ module rk_conv_runtime_page_axi (
             end
             if (aw_pending && w_pending) begin
                 case (awaddr_q[7:0])
-                    8'h0c: start_pulse <= wdata_q[0];
+                    8'h0c: begin
+                        start_pulse <= wdata_q[0];
+                        ack_pulse   <= wdata_q[1];
+                    end
                     8'h10: reg_start_address <= wdata_q;
                     8'h14: reg_start_amount  <= wdata_q;
                     8'h18: reg_job_tag       <= wdata_q;
@@ -415,8 +421,13 @@ module rk_conv_runtime_page_axi (
                         if (core_error) st_q <= ERR;
                         else st_q <= DONE;
                     end
-                    DONE: if (start_pulse) st_q <= IDLE;
-                    ERR:  if (start_pulse) begin
+                    // COMMAND=2 is the generic acknowledge/clear used by
+                    // the dispatcher sequencer (same ABI as rk_job_control /
+                    // rk_cmac_job_control). Without it a reused page stayed in
+                    // DONE and the single following START only cleared DONE,
+                    // so the second conv job never launched (dispatcher code 8).
+                    DONE: if (ack_pulse || start_pulse) st_q <= IDLE;
+                    ERR:  if (ack_pulse || start_pulse) begin
                         eng_rst_n <= 1'b0; st_q <= IDLE;
                     end
                     default: st_q <= IDLE;

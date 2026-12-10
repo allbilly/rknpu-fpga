@@ -597,6 +597,43 @@ module tb_op_dispatch_conv;
             end
         end
 
+        // ---- optional back-to-back rearm: the same page, no reset ----------
+        // The dispatcher sequencer always writes COMMAND=2 (acknowledge) before
+        // its START_ADDRESS/AMOUNT/TAG/COMMAND=1 sequence. On this page the
+        // acknowledge must clear DONE/ERR; otherwise the single START only
+        // leaves DONE and the second job times out (dispatcher code 8).
+        if ($test$plusargs("REARM")) begin : REARM
+            integer g2;
+            $display("INFO %s: REARM second descriptor on the same conv page", name);
+            pg_write(32'h0c, 32'd2, ok);          // ACK the prior RKOP result
+            check(ok, "rearm: RKOP result ACK accepted");
+            pg_write(32'h10, 32'd0, ok);          // OP = conv
+            check(ok, "rearm: OP accepted");
+            pg_write(32'h14, 32'h0000_0000, ok); // same staged command BO
+            check(ok, "rearm: CMD_ADDR accepted");
+            pg_write(32'h18, 32'(cmd_qwords), ok);
+            check(ok, "rearm: CMD_AMOUNT accepted");
+            pg_write(32'h1c, 32'hC0FF_5E12, ok);
+            check(ok, "rearm: new TAG accepted");
+            pg_write(32'h0c, 32'd1, ok);
+            check(ok, "rearm: second SUBMIT accepted");
+            g2 = 0;
+            while (g2 < JOB_TIMEOUT) begin
+                @(negedge clk); g2 = g2 + 1;
+                if (!disp_busy && (disp_done || disp_error)) g2 = JOB_TIMEOUT;
+            end
+            $display("INFO %s: REARM settled done=%b err=%b code=%02x",
+                     name, disp_done, disp_error, disp_error_code);
+            check(!disp_error, "rearm: dispatcher reported no error");
+            pg_read(32'h28, value, ok);
+            check(ok && value[7:0] == 8'(ecase), "rearm: RESULT_CODE matches");
+            pg_read(32'h20, value, ok);
+            check(ok && value == 32'hC0FF_5E12, "rearm: new TAG echoed");
+            pg_read(32'h2c, value, ok);
+            check(ok && value[3:0] == 4'd0, "rearm: routed to conv slot 0");
+            $display("PASS_CONV_REARM tag=C0FF5E12 done=%b err=%b", disp_done, disp_error);
+        end
+
         if (failures == 0) begin
             $display("DISPATCH_CONV_SUMMARY checks=%0d failures=%0d", checks, failures);
             $display("PASS_OP_DISPATCH_CONV %s", name);

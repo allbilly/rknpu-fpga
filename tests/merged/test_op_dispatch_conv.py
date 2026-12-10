@@ -119,7 +119,7 @@ class OpDispatchConvTests(unittest.TestCase):
     def tearDownClass(cls):
         shutil.rmtree(cls.tmp, ignore_errors=True)
 
-    def _build_and_run(self, sim: str, build_dir: Path) -> tuple[str, Path]:
+    def _build_and_run(self, sim: str, build_dir: Path, *, rearm: bool = False) -> tuple[str, Path]:
         prefix = [str(ROOT / f) for f in RTL] + [str(ROOT / TB)]
         if sim == 'icarus':
             binp = build_dir / 'conv.vvp'
@@ -140,9 +140,10 @@ class OpDispatchConvTests(unittest.TestCase):
             self.assertEqual(c.returncode, 0, c.stdout[-4000:])
             runner = [str(obj / 'sim')]
         stem = str(self.stim / CASE)
+        extra = ['+REARM=1'] if rearm else []
         run = subprocess.run(runner + [f'+STIM={stem}', f'+NAME={CASE}',
                                        f'+CQWORDS={CQWORDS}', '+ECASE=0',
-                                       f'+OUT={self.out}-{sim}'],
+                                       f'+OUT={self.out}-{sim}'] + extra,
                              cwd=ROOT, capture_output=True, text=True, timeout=3600)
         return run.stdout + run.stderr, Path(f'{self.out}-{sim}_out.hex')
 
@@ -195,6 +196,17 @@ class OpDispatchConvTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='cvvl-') as d:
             out, dump = self._build_and_run('verilator', Path(d))
             self._assert_result(out, dump, 'Verilator')
+
+    @unittest.skipUnless(shutil.which('verilator'), 'Verilator not installed')
+    def test_rearm_under_verilator(self):
+        """A second descriptor on the same live conv page must complete."""
+        with tempfile.TemporaryDirectory(prefix='cvrr-') as d:
+            out, dump = self._build_and_run('verilator', Path(d), rearm=True)
+            self.assertIn('PASS_CONV_REARM', out, out[-4000:])
+            self.assertIn(PASS_MARK, out, out[-4000:])
+            self.assertNotIn('FAIL_OP_DISPATCH_CONV', out, out[-4000:])
+            self.assertRegex(out, r'REARM settled done=1 err=0')
+            self._assert_result(out, dump, 'Verilator rearm')
 
     # ---- structural guards, so the three bugs above cannot silently return ----
 
