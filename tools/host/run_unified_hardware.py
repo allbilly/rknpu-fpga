@@ -1,0 +1,700 @@
+#!/usr/bin/env python3
+"""Real-board replay of the unified image's six-family dispatch sequence.
+
+This is the hardware counterpart of ``tests/tb_ypcb_unified_top.sv`` (the
+same-instance mixed replay). It drives the ALREADY LOADED ``ypcb_unified_top``
+image through the USER2 mailbox and the RKOP descriptor page, stages the same
+frozen fixtures the simulation bench stages, and compares complete output BOs.
+
+It NEVER programs or reconfigures the FPGA, never resets fabric state, never
+writes configuration flash and never touches a bitstream device. The image must
+be loaded by a separate, documented, authorized step.
+
+Refusal gates:
+  * ``--authorized`` and ``--authorization-note`` for any hardware access;
+  * ``--image`` must be the bitstream SHA-256 of a real emitted unified build
+    receipt (PASS, source_match, bitstream_emitted, top ypcb_unified_top);
+  * ``--target`` must be the exact audited cable URI; the native bridge Tcl
+    re-checks URI, DNA, INIT/DONE and USR_ACCESS;
+  * ``--lease`` must be the shared YPCB JTAG lease; a nonblocking exclusive
+    flock is held from before hw_server start to after hw_server stop.
+
+Sequence (mirrors the SV bench):
+  1. control-page identities (conv, GEMM, EW, ew-int) plus pool band pages 0/18;
+  2. shared 64 KiB window first/last line and last word;
+  3. EW/ew-int aperture bank round trips;
+  4. RKOP descriptor register round trip and undefined-OP refusal;
+  5. EW ADD (1.0 + 8.0 = 9.0) through one descriptor;
+  6. FDIV rearm through the same EW page (eight 0.125 outputs);
+  7. captured ew-int descriptor, 16 asserted output bytes;
+  8. conv -> pool page 0 -> GEMM, each with complete 4096-byte BO readback and
+     the same frozen comparators the simulation mixed gate uses;
+  9. GEMM repeat on the same live top with a new tag.
+
+The last steps leave the image usable (no sticky engine error). The optional
+``--sequencer-failure`` negative is off by default because it leaves the EW page
+error sticky until reconfiguration; run it only when a reload is planned.
+"""
+from __future__ import annotations
+
+import argparse
+from datetime import datetime, timezone
+import json
+import struct
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+
+from tools.host import native_link  # noqa: E402
+from tools.host import run_jtag_dual_hardware as hw  # noqa: E402
+from tools.merged import run_dispatcher_corpus as corpus  # noqa: E402
+from tools.merged.run_unified_top_gemm import compare_surface_and_canary  # noqa: E402
+
+# ---- unified map (must match fpga/ypcb_unified_top.sv and the SV bench) ----
+PAGE_RKCV = 0x0001_0000
+PAGE_RKCM = 0x0001_1000
+PAGE_RKOP = 0x0002_0000
+PAGE_RKEW = 0x0002_3000
+PAGE_RKEI = 0x0002_4000
+BAND_BASE = 0x0004_0000
+BAND_LAST_PAGE = 0x0005_2000
+EW_AP_BANK_A = 0x1000_1000
+EW_AP_BANK_B = 0x1002_0000
+EW_AP_BANK_D = 0x1004_0000
+EWI_AP_BANK_A = 0x1100_1000
+EWI_AP_BANK_B = 0x1100_2000
+EWI_AP_BANK_D = 0x1100_3000
+EWI_AP_BANK_C = 0x1100_4000
+EW_CMD_BANK = 0x100E_0000
+MIX_CONV_INPUT = 0x0000_1000
+MIX_CONV_WEIGHT = 0x0000_2000
+MIX_CONV_OUTPUT = 0x0000_3000
+MIX_CONV_COMMAND = 0x0000_9000
+MIX_POOL_INPUT = 0x0000_1000
+MIX_POOL_OUTPUT = 0x0000_2000
+MIX_POOL_COMMAND = 0x0000_0000
+MIX_GEMM_INPUT = 0x0000_1000
+MIX_GEMM_WEIGHT = 0x0000_2000
+MIX_GEMM_OUTPUT = 0x0000_3000
+MIX_GEMM_COMMAND = 0x0000_0000
+
+ID_RKCV = 0x524B_4356
+ID_RKCM = 0x524B_434D
+ID_RKEW = 0x524B_4557
+ID_RKEI = 0x524B_4549
+ID_RKOP = 0x524B_4F50
+BAND_ID_BASE = 0x524B_5001
+
+RKOP_COMMAND = 0x0C
+RKOP_OP = 0x10
+RKOP_CMD_ADDR = 0x14
+RKOP_CMD_AMOUNT = 0x18
+RKOP_TAG = 0x1C
+RKOP_STATUS = 0x08
+RKOP_RES_TAG = 0x20
+RKOP_RES_TASKS = 0x24
+RKOP_RES_CODE = 0x28
+RKOP_RES_ENGINE = 0x2C
+RKOP_ENG_CODE = 0x30
+
+ST_BUSY = 1 << 4
+ST_DONE = 1 << 5
+ST_ERROR = 1 << 6
+
+CONV_CASE = 'conv_simple_fp16_1x1_c4_h8_w8_oc16'
+POOL_CASE = 'fp16_avg_global_k3x5_valid_c8_h3w5'
+GEMM_CASE = 'gemm_m2_n2_k1'
+EW_CASE = 'fdiv_p1_n8'
+EWINT_CASE = 'int16_add_c8_w1'
+STAGER = 'tools/merged/stage_ew_page_case.py'
+EW_ADD_CMD = 'tests/ew_page_cmd_for_integration.hex'
+GEMM_CANARY = 0xA5C3_5A3C
+
+SPECS = [
+    ('conv-simple', CONV_CASE),
+    ('pooling', POOL_CASE),
+    ('gemm', GEMM_CASE),
+    ('ew-fp16', EW_CASE),
+    ('ew-int', EWINT_CASE),
+]
+
+
+def sha_file(path):
+    return hw.sha_file(path)
+
+
+def utc_now():
+    return datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
+def need(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def find_unified_image(image_sha):
+    """Find one emitted unified PASS receipt whose bitstream re-hashes to the SHA."""
+    need(len(image_sha) == 64 and all(c in '0123456789abcdef' for c in image_sha),
+         '--image must be a lowercase 64-digit SHA-256')
+    candidates = sorted((ROOT / 'build/merged-image').glob('*/inputs.json'))
+    need(candidates, 'no build/merged-image receipts found')
+    matches = []
+    for receipt in candidates:
+        try:
+            data = json.loads(receipt.read_text())
+        except (OSError, json.JSONDecodeError):
+            continue
+        if data.get('bitstream_sha256') != image_sha:
+            continue
+        bit = receipt.parent / 'implementation' / str(data.get('bitstream', ''))
+        if not bit.is_file():
+            continue
+        if sha_file(bit) != image_sha:
+            raise ValueError(f'bitstream hash changed on disk: {bit}')
+        entry = {
+            'receipt': str(receipt), 'receipt_sha256': sha_file(receipt),
+            'bitstream': str(bit), 'bitstream_sha256': image_sha,
+            'bitstream_bytes': bit.stat().st_size,
+            'status': data.get('status'), 'source_match': data.get('source_match'),
+            'bitstream_emitted': data.get('bitstream_emitted'),
+            'hardware_accessed': data.get('hardware_accessed'),
+            'top': data.get('top'), 'profile': data.get('profile'),
+            'part': data.get('part'), 'page_mask': data.get('page_mask'),
+            'required_page_mask': data.get('required_page_mask'),
+            'source_tag': data.get('source_tag'),
+            'source_manifest_sha256': data.get('source_manifest_sha256'),
+            'rendered_utc': data.get('rendered_utc'), 'finished_utc': data.get('finished_utc'),
+        }
+        problems = []
+        if entry['status'] != 'PASS':
+            problems.append('status != PASS')
+        if entry['source_match'] is not True:
+            problems.append('source_match != true')
+        if entry['bitstream_emitted'] is not True:
+            problems.append('bitstream_emitted != true')
+        if entry['hardware_accessed'] is not False:
+            problems.append('hardware_accessed != false')
+        if entry['top'] != 'ypcb_unified_top':
+            problems.append('top != ypcb_unified_top')
+        if entry['profile'] != 'host-jtag-unified':
+            problems.append('profile != host-jtag-unified')
+        if entry['part'] != 'xc7k480tffg1156-2':
+            problems.append('part != xc7k480tffg1156-2')
+        if entry['page_mask'] != '111111111' or entry['required_page_mask'] != '111111111':
+            problems.append('page mask is not 111111111')
+        if not 1024 * 1024 <= entry['bitstream_bytes'] <= 64 * 1024 * 1024:
+            problems.append('bitstream size outside 1..64 MiB')
+        if problems:
+            raise ValueError(f'image receipt is not admissible: {receipt}: {problems}')
+        matches.append(entry)
+    need(len(matches) == 1, f'expected exactly one admissible unified receipt for {image_sha}, '
+                            f'found {len(matches)}')
+    return matches[0]
+
+
+def stage_cases(stage_dir):
+    stage_dir = Path(stage_dir)
+    stage_dir.mkdir(parents=True, exist_ok=True)
+    records = []
+    for family, case in SPECS:
+        cmd = [sys.executable, str(ROOT / STAGER), '--family', family,
+               '--case', case, '--out-dir', str(stage_dir)]
+        started = time.monotonic()
+        result = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=900)
+        log = stage_dir / f'stage-{family}.log'
+        log.write_text(result.stdout + result.stderr)
+        records.append({'family': family, 'case': case, 'command': cmd,
+                        'exit': result.returncode,
+                        'seconds': round(time.monotonic() - started, 3),
+                        'log': str(log), 'log_sha256': sha_file(log)})
+        need(result.returncode == 0, f'staging failed for {family}/{case}: {result.stderr[-800:]}')
+    return records
+
+
+def read_words(path):
+    return hw.read_hex_words(path)
+
+
+def validate_stage(stage_dir):
+    """Fail closed on every pinned length, base and declared address."""
+    stage_dir = Path(stage_dir)
+    conv = json.loads((stage_dir / f'{CONV_CASE}_meta.json').read_text())
+    pool = json.loads((stage_dir / f'{POOL_CASE}_meta.json').read_text())
+    gemm = json.loads((stage_dir / f'{GEMM_CASE}_meta.json').read_text())
+    conv_b = {row['name']: row for row in conv['buffers']}
+    pool_b = {row['name']: row for row in pool['buffers']}
+    gemm_b = {row['name']: row for row in gemm['buffers']}
+    conv_manifest = json.loads((ROOT / 'tests/conv/fixtures' / CONV_CASE / 'manifest.json').read_text())
+    gemm_manifest = json.loads((ROOT / 'tests/conv/fixtures' / GEMM_CASE / 'manifest.json').read_text())
+    addresses = conv_manifest['command_stream']['addresses']
+    counts = {
+        'conv_input': len(read_words(stage_dir / f'{CONV_CASE}_input_words.hex')),
+        'conv_weight': len(read_words(stage_dir / f'{CONV_CASE}_weight_words.hex')),
+        'conv_command': len(read_words(stage_dir / f'{CONV_CASE}_cmd_words.hex')),
+        'pool_input': len(read_words(stage_dir / f'{POOL_CASE}_in_words.hex')),
+        'pool_out_init': len(read_words(stage_dir / f'{POOL_CASE}_out_init_words.hex')),
+        'pool_command': len(read_words(stage_dir / f'{POOL_CASE}_cmd_words.hex')),
+        'gemm_input': len(read_words(stage_dir / f'{GEMM_CASE}_input_words.hex')),
+        'gemm_weight': len(read_words(stage_dir / f'{GEMM_CASE}_weight_words.hex')),
+        'gemm_command': len(read_words(stage_dir / f'{GEMM_CASE}_cmd_words.hex')),
+        'fdiv_command': len(read_words(stage_dir / f'{EW_CASE}_cmd_words.hex')),
+        'ewint_command': len(read_words(stage_dir / f'{EWINT_CASE}_cmd_words.hex')),
+        'ewint_a': len(read_words(stage_dir / f'{EWINT_CASE}_a_words.hex')),
+        'ewint_b': len(read_words(stage_dir / f'{EWINT_CASE}_b_words.hex')),
+        'ew_add_command': len(read_words(ROOT / EW_ADD_CMD)),
+    }
+    expected_counts = {
+        'conv_input': 128, 'conv_weight': 64, 'conv_command': 104,
+        'pool_input': 1024, 'pool_out_init': 1024, 'pool_command': 56,
+        'gemm_input': 1024, 'gemm_weight': 1024, 'gemm_command': 100,
+        'fdiv_command': 44, 'ewint_command': 36,
+        'ewint_a': 1024, 'ewint_b': 1024, 'ew_add_command': 44,
+    }
+    need(counts == expected_counts, f'staged word counts changed: {counts}')
+    need(int(conv['start_amount_qwords']) == 52, 'conv amount changed')
+    need(int(pool['start_amount_qwords']) == 28, 'pool amount changed')
+    need(int(gemm['start_amount_qwords']) == 45, 'GEMM amount changed')
+    need(int(conv_b['input']['bank'], 16) == MIX_CONV_INPUT, 'conv input base changed')
+    need(int(conv_b['weight']['bank'], 16) == MIX_CONV_WEIGHT, 'conv weight base changed')
+    need(int(conv_b['out']['bank'], 16) == MIX_CONV_OUTPUT, 'conv output base changed')
+    need(int(conv_b['input']['bytes']) == 512 and int(conv_b['weight']['bytes']) == 256,
+         'conv operand extents changed')
+    need(int(addresses['input']) == MIX_CONV_INPUT and
+         int(addresses['weight']) == MIX_CONV_WEIGHT and
+         int(addresses['out']) == MIX_CONV_OUTPUT,
+         'conv command-stream addresses no longer match the bench bases')
+    need(int(pool_b['in']['bank'], 16) == MIX_POOL_INPUT and
+         int(pool_b['out']['bank'], 16) == MIX_POOL_OUTPUT,
+         'pool bases changed')
+    need(int(pool_b['in']['bytes']) == 4096 and int(pool_b['out']['bytes']) == 4096,
+         'pool extents changed')
+    need(int(gemm_b['input']['bank'], 16) == MIX_GEMM_INPUT and
+         int(gemm_b['weight']['bank'], 16) == MIX_GEMM_WEIGHT and
+         int(gemm_b['output']['bank'], 16) == MIX_GEMM_OUTPUT,
+         'GEMM bases changed')
+    need(int(gemm_b['input']['bytes']) == 4096 and int(gemm_b['weight']['bytes']) == 4096 and
+         int(gemm_b['output']['bytes']) == 4096, 'GEMM extents changed')
+    need(int(gemm_manifest['layout']['output_bytes']) == 256, 'GEMM surface extent changed')
+    need(int(gemm_manifest['comparison']['compared_bytes']) == 256, 'GEMM compared extent changed')
+    for name in ('expected.bin', 'expected.mask.bin'):
+        need((ROOT / 'build/rk3588-example-captures/ew-int/cases' / EWINT_CASE / name).is_file(),
+             f'missing ew-int oracle {name}')
+    need((ROOT / 'tests/conv/fixtures' / CONV_CASE / 'device_out.bin').is_file(),
+         'missing conv device oracle')
+    need((ROOT / 'tests/conv/fixtures' / GEMM_CASE / 'device_out.bin').is_file(),
+         'missing GEMM device oracle')
+    need((ROOT / 'tests/ppu_pooling/fixtures' / POOL_CASE / 'device_out.bin').is_file(),
+         'missing pooling device oracle')
+    return {'counts': counts, 'conv_meta': conv, 'pool_meta': pool, 'gemm_meta': gemm,
+            'conv_manifest': conv_manifest, 'gemm_manifest': gemm_manifest}
+
+
+class SuiteFailure(RuntimeError):
+    pass
+
+
+class Suite:
+    def __init__(self, session, stage_dir, out_dir, *, job_timeout=30.0):
+        self.session = session
+        self.stage = Path(stage_dir)
+        self.out = Path(out_dir)
+        self.job_timeout = float(job_timeout)
+        self.checks = []
+        self.comparisons = {}
+        self.dumps = {}
+
+    # -- primitives -------------------------------------------------------
+    def rd(self, address):
+        return self.session.read_word(address)
+
+    def wr(self, address, value):
+        self.session.write_word(address, value)
+
+    def check(self, name, *, passed=True, **detail):
+        record = {'name': name, 'passed': bool(passed), **detail}
+        self.checks.append(record)
+        need(passed, f'check failed: {name}: {detail}')
+        return record
+
+    def stage_words(self, base, words):
+        index = 0
+        while index + 16 <= len(words):
+            self.session.write_block(base + index * 4, hw.words_bytes(words[index:index + 16]))
+            index += 16
+        while index < len(words):
+            self.session.write_word(base + index * 4, words[index])
+            index += 1
+
+    def fill_canary(self, base, value, nbytes):
+        need(nbytes % 64 == 0, 'canary extent must be a whole number of blocks')
+        block = struct.pack('<16I', *([value] * 16))
+        for offset in range(0, nbytes, 64):
+            self.session.write_block(base + offset, block)
+
+    def dump(self, base, nbytes, name):
+        need(nbytes % 64 == 0, 'dump extent must be a whole number of blocks')
+        path = self.out / name
+        with path.open('w') as stream:
+            for offset in range(0, nbytes, 64):
+                block = self.session.read_block(base + offset)
+                for lane in range(16):
+                    stream.write(f'{int.from_bytes(block[lane * 4:lane * 4 + 4], "little"):08x}\n')
+        self.dumps[name] = {'path': str(path), 'sha256': sha_file(path), 'bytes': nbytes}
+        return path
+
+    def poll_done(self, what):
+        deadline = time.monotonic() + self.job_timeout
+        last = None
+        while True:
+            status = self.rd(PAGE_RKOP + RKOP_STATUS)
+            last = status
+            if status & (ST_DONE | ST_ERROR):
+                return status
+            if time.monotonic() >= deadline:
+                raise SuiteFailure(f'{what}: completion timeout, last STATUS={status:#010x}')
+            time.sleep(0.002)
+
+    def submit(self, op, command_base, qwords, tag, slot, what, *, expect_ok=True,
+               expect_tasks=1):
+        self.wr(PAGE_RKOP + RKOP_COMMAND, 2)          # ACK prior result, if any
+        self.wr(PAGE_RKOP + RKOP_OP, op)
+        self.wr(PAGE_RKOP + RKOP_CMD_ADDR, command_base)
+        self.wr(PAGE_RKOP + RKOP_CMD_AMOUNT, qwords)
+        self.wr(PAGE_RKOP + RKOP_TAG, tag)
+        self.wr(PAGE_RKOP + RKOP_COMMAND, 1)          # SUBMIT
+        status = self.poll_done(what)
+        result = {
+            'what': what, 'op': op, 'command_base': command_base, 'qwords': qwords,
+            'tag': tag, 'status': status,
+            'result_code': self.rd(PAGE_RKOP + RKOP_RES_CODE),
+            'result_tag': self.rd(PAGE_RKOP + RKOP_RES_TAG),
+            'result_tasks': self.rd(PAGE_RKOP + RKOP_RES_TASKS),
+            'result_engine': self.rd(PAGE_RKOP + RKOP_RES_ENGINE),
+            'engine_code': self.rd(PAGE_RKOP + RKOP_ENG_CODE),
+        }
+        if expect_ok:
+            need(status & ST_DONE and not status & ST_ERROR,
+                 f'{what}: STATUS={status:#010x} is not clean completion')
+            need(result['result_code'] == 0, f'{what}: RESULT_CODE={result["result_code"]}')
+            need(result['result_tag'] == tag, f'{what}: RESULT_TAG={result["result_tag"]:#x}')
+            if expect_tasks is not None:
+                need(result['result_tasks'] == expect_tasks,
+                     f'{what}: RESULT_TASKS={result["result_tasks"]} expected {expect_tasks}')
+            need(result['result_engine'] == slot,
+                 f'{what}: RESULT_ENGINE={result["result_engine"]} expected {slot}')
+        self.checks.append({'name': what, **{k: result[k] for k in
+                                             ('status', 'result_code', 'result_tag', 'result_tasks',
+                                              'result_engine', 'engine_code')}, 'passed': True})
+        return result
+
+    # -- suite ------------------------------------------------------------
+    def run(self):
+        self.identities()
+        self.window()
+        self.apertures()
+        self.descriptor_gate()
+        self.ew_add()
+        self.fdiv()
+        self.ewint()
+        self.conv()
+        self.pool()
+        self.gemm()
+        return {'checks': self.checks, 'comparisons': self.comparisons, 'dumps': self.dumps}
+
+    def identities(self):
+        for name, base, ident in (
+                ('conv', PAGE_RKCV, ID_RKCV), ('gemm', PAGE_RKCM, ID_RKCM),
+                ('ew', PAGE_RKEW, ID_RKEW), ('ew_int', PAGE_RKEI, ID_RKEI),
+                ('rkop', PAGE_RKOP, ID_RKOP),
+                ('pool_page0', BAND_BASE, BAND_ID_BASE),
+                ('pool_page18', BAND_LAST_PAGE, BAND_ID_BASE + 18)):
+            value = self.rd(base)
+            self.check(f'identity:{name}', observed=f'{value:08x}', expected=f'{ident:08x}',
+                       passed=value == ident)
+        self.session._verified = True
+
+    def window(self):
+        pattern_a = int.from_bytes(bytes.fromhex(
+            '0123456789abcdeffedcba9876543210deadbeef0badf00d13579bdf2468ace0'), 'little')
+        pattern_b = int.from_bytes(bytes.fromhex(
+            'feedfacecafebabe00112233445566778899aabbccddeeff1020304050607080'), 'little')
+        self.session.write_block(0x0000_0000, pattern_a.to_bytes(64, 'little'))
+        self.check('window:first_line', passed=self.session.read_block(0x0000_0000) ==
+                   pattern_a.to_bytes(64, 'little'))
+        self.session.write_block(0x0000_FFC0, pattern_b.to_bytes(64, 'little'))
+        self.check('window:last_line', passed=self.session.read_block(0x0000_FFC0) ==
+                   pattern_b.to_bytes(64, 'little'))
+        self.wr(0x0000_FFF8, 0xCAFE_BABE)
+        self.check('window:last_word', observed=f'{self.rd(0x0000_FFF8):08x}',
+                   passed=self.rd(0x0000_FFF8) == 0xCAFE_BABE)
+
+    def apertures(self):
+        for name, base, value in (('ew_a', EW_AP_BANK_A, 0xBEEF),
+                                  ('ew_b', EW_AP_BANK_B, 0xCAFE),
+                                  ('ew_d', EW_AP_BANK_D, 0xF00D)):
+            self.wr(base, value)
+            observed = self.rd(base)
+            self.check(f'aperture:{name}', observed=f'{observed:08x}',
+                       expected=f'{value:08x}', passed=observed == value)
+        pattern_b = bytes.fromhex(
+            'feedfacecafebabe00112233445566778899aabbccddeeff1020304050607080') + b'\x00' * 32
+        pattern_c = bytes.fromhex(
+            '111122223333444455556666777788889999aaaabbbbccccddddeeeeffff0001') + b'\x00' * 32
+        for name, base, payload in (('ewi_a', EWI_AP_BANK_A, pattern_b),
+                                    ('ewi_b', EWI_AP_BANK_B, pattern_c),
+                                    ('ewi_d', EWI_AP_BANK_D,
+                                     bytes(b ^ 0xFF for b in pattern_b)),
+                                    ('ewi_c', EWI_AP_BANK_C,
+                                     bytes(b ^ 0xFF for b in pattern_a_bytes()))):
+            self.session.write_block(base, payload)
+            self.check(f'aperture:{name}', passed=self.session.read_block(base) == payload)
+
+    def descriptor_gate(self):
+        self.wr(PAGE_RKOP + RKOP_OP, 3)
+        self.check('rkop:op_roundtrip', passed=self.rd(PAGE_RKOP + RKOP_OP) == 3)
+        self.wr(PAGE_RKOP + RKOP_CMD_ADDR, 0x1000_1000)
+        self.check('rkop:addr_roundtrip', passed=self.rd(PAGE_RKOP + RKOP_CMD_ADDR) == 0x1000_1000)
+        self.wr(PAGE_RKOP + RKOP_CMD_AMOUNT, 22)
+        self.check('rkop:amount_roundtrip', passed=self.rd(PAGE_RKOP + RKOP_CMD_AMOUNT) == 22)
+        self.wr(PAGE_RKOP + RKOP_TAG, 0xD15C_0001)
+        self.check('rkop:tag_roundtrip', passed=self.rd(PAGE_RKOP + RKOP_TAG) == 0xD15C_0001)
+        self.wr(PAGE_RKOP + RKOP_OP, 7)
+        self.wr(PAGE_RKOP + RKOP_COMMAND, 1)
+        code = self.rd(PAGE_RKOP + RKOP_RES_CODE)
+        self.check('rkop:undefined_op_refused', observed=code, expected=1, passed=code == 1)
+        self.check('rkop:refused_submit_leaves_conv_idle', passed=self.rd(PAGE_RKCV) == ID_RKCV)
+        self.wr(PAGE_RKOP + RKOP_COMMAND, 2)
+
+    def ew_add(self):
+        self.wr(EW_AP_BANK_A, 0x3C00)
+        self.wr(EW_AP_BANK_B, 0x4800)
+        self.stage_words(EW_CMD_BANK, read_words(ROOT / EW_ADD_CMD))
+        self.submit(3, EW_CMD_BANK, 22, 0xD15C_0002, 2, 'ew_add', expect_tasks=None)
+        observed = self.rd(EW_AP_BANK_D)
+        self.check('ew_add:output_9p0', observed=f'{observed:08x}',
+                   expected='00004880', passed=observed == 0x4880)
+
+    def fdiv(self):
+        a_line = struct.pack('<32H', *([0x3C00] * 32))
+        b_line = struct.pack('<32H', *([0x4800] * 32))
+        self.session.write_block(EW_AP_BANK_A, a_line)
+        self.session.write_block(EW_AP_BANK_B, b_line)
+        self.stage_words(EW_CMD_BANK, read_words(self.stage / f'{EW_CASE}_cmd_words.hex'))
+        self.submit(5, EW_CMD_BANK, 22, 0xD15C_0003, 5, 'fdiv_rearm', expect_tasks=None)
+        observed = self.session.read_block(EW_AP_BANK_D)
+        self.check('fdiv:eight_0p125', observed=observed[:16].hex(),
+                   passed=observed[:16] == b'\x00\x30' * 8)
+        self.check('fdiv:input_a_unchanged', passed=self.session.read_block(EW_AP_BANK_A) == a_line)
+        self.check('fdiv:input_b_unchanged', passed=self.session.read_block(EW_AP_BANK_B) == b_line)
+
+    def ewint(self):
+        a_words = read_words(self.stage / f'{EWINT_CASE}_a_words.hex')[:16]
+        b_words = read_words(self.stage / f'{EWINT_CASE}_b_words.hex')[:16]
+        a_line = hw.words_bytes(a_words)
+        b_line = hw.words_bytes(b_words)
+        self.session.write_block(EWI_AP_BANK_A, a_line)
+        self.session.write_block(EWI_AP_BANK_B, b_line)
+        self.stage_words(EWI_AP_BANK_C, read_words(self.stage / f'{EWINT_CASE}_cmd_words.hex'))
+        self.submit(4, EWI_AP_BANK_C, 18, 0xD15C_0004, 3, 'ewint', expect_tasks=None)
+        observed = self.session.read_block(EWI_AP_BANK_D)
+        expected = (ROOT / 'build/rk3588-example-captures/ew-int/cases' / EWINT_CASE /
+                    'expected.bin').read_bytes()[:64]
+        mask = (ROOT / 'build/rk3588-example-captures/ew-int/cases' / EWINT_CASE /
+                'expected.mask.bin').read_bytes()[:64]
+        asserted = [i for i in range(64) if mask[i]]
+        mismatches = [i for i in asserted if observed[i] != expected[i]]
+        self.check('ewint:masked_bytes', asserted=len(asserted),
+                   mismatches=mismatches, passed=len(asserted) == 16 and not mismatches)
+        self.check('ewint:input_a_unchanged', passed=self.session.read_block(EWI_AP_BANK_A) == a_line)
+        self.check('ewint:input_b_unchanged', passed=self.session.read_block(EWI_AP_BANK_B) == b_line)
+
+    def conv(self):
+        self.stage_words(MIX_CONV_INPUT, read_words(self.stage / f'{CONV_CASE}_input_words.hex'))
+        self.stage_words(MIX_CONV_WEIGHT, read_words(self.stage / f'{CONV_CASE}_weight_words.hex'))
+        self.stage_words(MIX_CONV_COMMAND, read_words(self.stage / f'{CONV_CASE}_cmd_words.hex'))
+        self.submit(0, MIX_CONV_COMMAND, 52, 0xC04C_0011, 0, 'conv')
+        path = self.dump(MIX_CONV_OUTPUT, 4096, 'conv_output.hex')
+        ok, message, record = corpus.compare('conv-simple', CONV_CASE, path)
+        self.comparisons['conv'] = {'passed': ok, 'message': message, **record}
+        self.check('conv:complete_bo', passed=ok, message=message)
+
+    def pool(self):
+        self.stage_words(MIX_POOL_INPUT, read_words(self.stage / f'{POOL_CASE}_in_words.hex'))
+        self.stage_words(MIX_POOL_OUTPUT, read_words(self.stage / f'{POOL_CASE}_out_init_words.hex'))
+        self.stage_words(MIX_POOL_COMMAND, read_words(self.stage / f'{POOL_CASE}_cmd_words.hex'))
+        self.submit(1, MIX_POOL_COMMAND, 28, 0xB001_0011, 4, 'pool_page0')
+        path = self.dump(MIX_POOL_OUTPUT, 4096, 'pool_output.hex')
+        ok, message, record = corpus.compare('pooling', POOL_CASE, path)
+        self.comparisons['pooling_page0'] = {'passed': ok, 'message': message, **record}
+        self.check('pool:complete_bo', passed=ok, message=message)
+
+    def gemm(self):
+        self.stage_words(MIX_GEMM_INPUT, read_words(self.stage / f'{GEMM_CASE}_input_words.hex'))
+        self.stage_words(MIX_GEMM_WEIGHT, read_words(self.stage / f'{GEMM_CASE}_weight_words.hex'))
+        self.stage_words(MIX_GEMM_COMMAND, read_words(self.stage / f'{GEMM_CASE}_cmd_words.hex'))
+        self.fill_canary(MIX_GEMM_OUTPUT, GEMM_CANARY, 4096)
+        ref = (ROOT / 'tests/conv/fixtures' / GEMM_CASE / 'device_out.bin').read_bytes()
+        tolerance = float(corpus.GEMM_TOL[GEMM_CASE])
+        for label, tag, name in (
+                ('gemm', 0x6E11_0C11, 'gemm_output.hex'),
+                ('gemm_repeat', 0x6E11_0C12, 'gemm_repeat_output.hex')):
+            self.submit(2, MIX_GEMM_COMMAND, 45, tag, 1, label)
+            path = self.dump(MIX_GEMM_OUTPUT, 4096, name)
+            ok, message, record = compare_surface_and_canary(
+                path, ref=ref, surface_bytes=256, output_bytes=4096, tolerance=tolerance)
+            self.comparisons[label] = {'passed': ok, 'message': message, **record}
+            self.check(f'{label}:complete_bo', passed=ok, message=message)
+
+
+    def sequencer_failure(self):
+        """Sticky-error negative from the SV bench (leaves EW in error; reload after)."""
+        first = self.submit(3, EW_CMD_BANK, 1, 0xD15C_E001, 2, 'ew_seq_failure_1',
+                            expect_ok=False)
+        need(first['status'] & ST_DONE, 'first EW failure did not terminate')
+        need(first['result_code'] == 7, f"first EW failure code {first['result_code']} != 7")
+        need(first['engine_code'] == 7, f"first EW engine code {first['engine_code']} != 7")
+        need(first['result_tag'] == 0xD15C_E001, 'first EW failure lost its tag')
+        second = self.submit(3, EW_CMD_BANK, 22, 0xD15C_E002, 2, 'ew_seq_failure_2',
+                             expect_ok=False)
+        need(second['status'] & ST_DONE, 'refused EW relaunch did not terminate')
+        need(second['result_code'] == 7, f"refused relaunch code {second['result_code']} != 7")
+        need(second['engine_code'] == 0x11, f"refused relaunch engine code {second['engine_code']:#x} != 0x11")
+        need(second['result_tag'] == 0xD15C_E002, 'refused relaunch lost its tag')
+        need(second['result_tasks'] == 0, 'refused relaunch reported completed tasks')
+        need(second['result_engine'] == 2, 'refused relaunch did not identify EW slot 2')
+        return {'first': first, 'second': second}
+
+
+def pattern_a_bytes():
+    return bytes.fromhex(
+        '0123456789abcdeffedcba9876543210deadbeef0badf00d13579bdf2468ace0') + b'\x00' * 32
+
+
+def plan_check(args):
+    image = find_unified_image(args.image)
+    stage_dir = Path(args.stage_dir) if args.stage_dir else \
+        Path(args.out) / 'stage' if args.out else Path('/tmp/opencode/unified-hw-check-stage')
+    stage_dir.mkdir(parents=True, exist_ok=True)
+    records = stage_cases(stage_dir)
+    contracts = validate_stage(stage_dir)
+    plan = {
+        'schema': 1, 'kind': 'unified_hardware_plan', 'status': 'PASS_CHECK',
+        'hardware_accessed': False, 'utc': utc_now(), 'image': image,
+        'stage_dir': str(stage_dir), 'stage': records,
+        'contracts': {k: contracts[k] for k in ('counts',)},
+        'sequence': [name for name, _ in SPECS],
+    }
+    if args.out:
+        Path(args.out).mkdir(parents=True, exist_ok=True)
+        hw.write_json(Path(args.out) / 'check.json', plan)
+    print(json.dumps(plan, indent=2, sort_keys=True))
+    return 0
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--image', required=True, help='bitstream SHA-256 of the loaded unified image')
+    parser.add_argument('--target', default='localhost:3125/xilinx_tcf/Xilinx/80802026a77a01')
+    parser.add_argument('--lease', default='/home/fedora/ypcb/build/hardware-locks/ypcb-jtag.lock')
+    parser.add_argument('--source-tag', default='b7aaa8cf',
+                        help='8-hex USR_ACCESS tag of the loaded image')
+    parser.add_argument('--authorized', action='store_true')
+    parser.add_argument('--authorization-note', default='')
+    parser.add_argument('--out', default=None)
+    parser.add_argument('--stage-dir', default=None)
+    parser.add_argument('--bridge-port', type=int, default=3741)
+    parser.add_argument('--bridge-timeout', type=float, default=180.0)
+    parser.add_argument('--job-timeout', type=float, default=30.0)
+    parser.add_argument('--sequencer-failure', action='store_true',
+                        help='run the sticky-error EW negative last (needs a reload afterwards)')
+    parser.add_argument('--check', action='store_true', help='offline validation only')
+    args = parser.parse_args(argv)
+
+    if args.check:
+        return plan_check(args)
+
+    need(args.authorized, 'refusing hardware access without --authorized')
+    need(args.authorization_note.strip(), 'refusing hardware access without --authorization-note')
+    need(args.out, '--out is required for a hardware run')
+    out = Path(args.out).resolve()
+    need(out.is_relative_to(ROOT / 'build') and out != ROOT / 'build',
+         'output must be a fresh directory below build/')
+    need(not out.exists(), f'output already exists: {out}')
+    out.mkdir(parents=True)
+
+    image = find_unified_image(args.image)
+    stage_dir = Path(args.stage_dir).resolve() if args.stage_dir else out / 'stage'
+    stage_dir.mkdir(parents=True, exist_ok=True)
+    stage_records = stage_cases(stage_dir)
+    contracts = validate_stage(stage_dir)
+
+    target = hw.parse_target(args.target)
+    lease = hw.validate_lease(args.lease)
+    preflight = {
+        'utc': utc_now(), 'controllers': hw.check_controllers(),
+        'ports': hw.check_ports(target['port'], args.bridge_port),
+        'cable': hw.check_cable(), 'lease': lease,
+    }
+    report = {
+        'schema': 1, 'kind': 'unified_hardware_suite', 'status': 'FAIL',
+        'hardware_accessed': False, 'started_utc': utc_now(),
+        'authorization': args.authorization_note, 'image': image,
+        'target': target, 'lease': lease, 'preflight': preflight,
+        'stage_dir': str(stage_dir), 'stage': stage_records,
+        'contracts': {k: contracts[k] for k in ('counts',)},
+        'source_tag': args.source_tag,
+    }
+    fd = hw.acquire_lease(args.lease)
+    context = None
+    session = None
+    try:
+        report['hardware_accessed'] = True
+        if args.source_tag == 'none':
+            tag = {'present': False, 'expected_usr_access': '00000000'}
+        else:
+            need(len(args.source_tag) == 8 and all(c in '0123456789abcdef' for c in args.source_tag),
+                 '--source-tag must be 8 lowercase hex digits or "none"')
+            need(args.source_tag == image.get('source_tag'),
+                 f"--source-tag {args.source_tag} != image receipt source_tag {image.get('source_tag')}")
+            tag = {'present': True, 'expected_usr_access': args.source_tag}
+        context = hw.run_bridge_hardware(args, target, image, tag, out)
+        report['bridge'] = context['record']
+        report['tools'] = context['tools']
+        session = hw.MailboxSession(context['link'])
+        report['attach'] = session.attach()
+        suite = Suite(session, stage_dir, out, job_timeout=args.job_timeout)
+        report['suite'] = suite
+        results = suite.run()
+        report.update(results)
+        report.pop('suite', None)
+        if args.sequencer_failure:
+            report['sequencer_failure'] = suite.sequencer_failure()
+        report['status'] = 'PASS'
+    except BaseException as error:
+        report['error'] = f'{type(error).__name__}: {error}'
+        suite = report.pop('suite', None)
+        if suite is not None:
+            report['checks'] = suite.checks
+            report['comparisons'] = suite.comparisons
+            report['dumps'] = suite.dumps
+    finally:
+        if context is not None:
+            report['cleanup'] = hw.close_bridge_hardware(context, session)
+        else:
+            report['cleanup'] = {'owned_hw_server_stopped': True,
+                                 'fabric_reset': False, 'fabric_programmed': False,
+                                 'flash_written': False}
+        hw.release_lease(fd, args.lease)
+        report['finished_utc'] = utc_now()
+        hw.write_json(out / 'report.json', report)
+    print(f"{report['status']}: unified hardware suite; report={out / 'report.json'}")
+    return 0 if report['status'] == 'PASS' else 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())
