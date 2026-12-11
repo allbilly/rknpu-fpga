@@ -1030,6 +1030,7 @@ def main(argv=None):
         report['sequence'] = ([f'gemm:{case}' for case in CORPUS_GEMM_CASES] +
                               [f'ew-int:{case}' for case in CORPUS_EWINT_CASES] +
                               [f'conv:{case}' for case in CONV_CORPUS_CASES] +
+                              [f'conv:{case}' for case in CONV_INT8_CASES] +
                               [f'pool:{POOL_CORPUS_CASE}'])
         report['skipped'] = contracts['skipped']
     fd = hw.acquire_lease(args.lease)

@@ -1,9 +1,11 @@
 # INT8 conv RTL plan — 70-QWORD decode, integer MAC, bias/requant
 
-Status: **implementation plan only.** The host bias bank, QWORD-61 relocation
-and exact device oracle are done (`docs/INT8_BIAS_CONTRACT.md`, 8/8 tests).
-No INT8 RTL, bitstream or hardware execution exists. The two READY cases remain
-skipped.
+Status: **Stages 1-3 implemented.** The host bias bank, QWORD-61 relocation and
+exact device oracle are done (`docs/INT8_BIAS_CONTRACT.md`, 8/8 tests). The
+70-QWORD decoder, integer MAC/bias/requant core and page/top integration pass
+their directed simulation gates. The fresh bitstream and hardware complete-BO
+comparisons are Stage 4 and are not claimed until they run. The two READY
+cases remain skipped on hardware until then.
 
 ## Fixed contract (from the captures and donor)
 
@@ -57,12 +59,38 @@ the extended gate runs **4/4 test methods** (core + engine, Icarus + Verilator,
 
 ## Stage 3 — page/top integration
 
-- `rk_conv_runtime_page_axi` selects FP16 vs INT8 by the decoded family; the
-  existing FP16 path is unchanged.
-- 70-QWORD command accepted by the page; `COMMAND/START_*` ABI unchanged;
-  start amount 70; bias base from QWORD 61.
-- Update the unified top only if the extra engine fits; run the existing
-  six-op/rearm/negative JTAG suite as a regression.
+### Stage 3b — family select + INT8 page path (implemented)
+
+`rk_conv_runtime_page_axi` now contains both execution paths:
+
+- Family selection is by the declared stream length: 52/54 QWORDs -> the FP16
+  runtime core; 70 QWORDs -> `rk_conv_int8_decode` + `rk_conv_int8_engine`.
+  Any other length is refused at submit with code 6. The inactive decoder sees
+  no valid beats; the raw QWORD stream is still the only execution boundary.
+- The INT8 decoder's `config_valid` produces a one-cycle engine start in RUN;
+  the engine is muxed onto the page's 16-bit req/rsp memory master and owns it
+  only in RUN.
+- A decoder error in either family terminates STREAM immediately into the
+  acknowledged ERR state instead of leaving the page in STREAM.
+- OBSERVATION was corrected to the documented 32-bit ABI
+  (`{fp16, 6'b0, atoms[8:0], error[7:0], taps[7:0]}`); INT8 input/weight/output
+  extents are derived from the decoded geometry.
+- The integer core's requant uses an exact reciprocal multiply
+  (`(y*0x8080_8081)>>39` with the standard correction) instead of a variable
+  divider; both captures remain byte-exact.
+- The dispatcher watchdog is raised to `1<<22` cycles for the sequential INT8
+  MAC; the host-side job timeout remains 30 s.
+
+Directed page gate: `tests/conv/tb_conv_int8_page.sv` drives the real AXI page,
+preloads the complete 64 KiB image, submits the 70-QWORD stream at `0xE900`,
+and dumps the complete output BO. `tests/conv/test_conv_int8_page.py` stages
+both captures with `--int8-bias` and compares byte-exactly. A test-only
+`tests/conv/rk_conv_runtime_core_stub.sv` variant removes the idle FP16 CMAC
+array from this INT8 gate so it also runs quickly under Verilator; the real
+FP16 page path is covered by `tb_page_axi_contract`. Evidence: fast page gate
+**both cases PASS in Icarus (78.858 s) and Verilator (33.548 s)**; Stage 2/3a
+core+engine **4/4 tests PASS after the requant change (168.419 s)**; real-core
+page contract **PASS PAGE_AXI_CONTRACT captured=54** (Icarus).
 
 ## Stage 4 — build and hardware
 
