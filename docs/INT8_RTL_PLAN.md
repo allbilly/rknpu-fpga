@@ -87,10 +87,10 @@ and dumps the complete output BO. `tests/conv/test_conv_int8_page.py` stages
 both captures with `--int8-bias` and compares byte-exactly. A test-only
 `tests/conv/rk_conv_runtime_core_stub.sv` variant removes the idle FP16 CMAC
 array from this INT8 gate so it also runs quickly under Verilator; the real
-FP16 page path is covered by `tb_page_axi_contract`. Evidence: fast page gate
-**both cases PASS in Icarus (78.858 s) and Verilator (33.548 s)**; Stage 2/3a
-core+engine **4/4 tests PASS after the requant change (168.419 s)**; real-core
-page contract **PASS PAGE_AXI_CONTRACT captured=54** (Icarus).
+FP16 page path is covered by `tb_page_axi_contract`. Evidence: final fast
+page gate **2/2 tests PASS (both cases) in Icarus and Verilator, 89.952 s**;
+Stage 2/3a core+engine **4/4 tests PASS after the requant change (168.419 s)**;
+real-core page contract **PASS PAGE_AXI_CONTRACT captured=54** (Icarus).
 
 ## Stage 4 — build and hardware
 
