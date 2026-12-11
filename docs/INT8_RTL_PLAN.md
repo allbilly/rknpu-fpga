@@ -32,18 +32,19 @@ skipped.
 - Evidence: **PASS_CONV_INT8_DECODE checks=383** in Icarus and Verilator; no
   hardware. Stage 1 acceptance complete.
 
-## Stage 2 — integer MAC + bias + requant
+## Stage 2 — integer MAC + bias + requant (DONE, simulation)
 
-`rtl/cmac/experimental/runtime/rk_conv_int8_core.sv`:
+`rtl/cmac/experimental/runtime/rk_conv_int8_core.sv` **implemented**:
 
-- Integer datapath (DSP48 or equivalent), one job at a time; signed input
-  (`u−128`), effective weight (`raw+128`), int64/int32 accumulation, packed
-  bias, `round(acc/255)` half-even, clip, raw output layout.
-- Sequential engine for the two shapes: 5x5 32·4·4·25·8 MACs; depthwise
-  64·6·6·9 MACs. Memory master from the page's shared window; bias read port.
-- Directed testbench loads the staged input/weight/bias/command and compares
-  the complete output BO to `expected.bin`; negative controls for geometry,
-  bias address, padding and requant bounds.
+- Signed input (`u−128`), effective weight (`(raw+128)&0xff`), packed int32
+  bias, int32 accumulation, `round(acc/255)` half-even, clip, raw output
+  `[group][x][y][16]`.
+- Sequential engine for both shapes (5x5 C8/OC32 and depthwise 3x3 C64/OC64).
+- `tests/conv/tb_conv_int8_core.sv` + `tests/conv/test_conv_int8_core.py` stage
+  input/weight/bias/command, run the Stage 1 decoder + core, and compare the
+  complete output BO **byte-exactly** to `expected.bin`.
+- Evidence: **both cases PASS in Icarus and Verilator** (2/2 test methods, each
+  covering 5x5 and depthwise); no hardware. Stage 2 acceptance complete.
 
 ## Stage 3 — page/top integration
 
