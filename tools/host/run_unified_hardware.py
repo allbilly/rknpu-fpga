@@ -121,6 +121,15 @@ CORPUS_EWINT_CASES = (
     'int16_minus_c9_w1_layout', 'int32_add_c9_w1_layout',
     'int16_add_to_int32_c8_w1',
 )
+CONV_CORPUS_CASES = (
+    'conv_simple_fp16_1x1_c4_h8_w8_oc16',
+    'conv_simple_fp16_3x3_c4_h8_w8_oc16',
+    'conv_simple_fp16_5x5_c4_h8_w8_oc16',
+    'conv_simple_fp16_1x1_c32_h8_w8_oc32',
+    'conv_simple_fp16_3x3_c16_h8_w8_oc32',
+    'conv_simple_fp16_3x3_c32_h14_w14_oc16',
+)
+POOL_CORPUS_CASE = 'fp16_avg_global_k3x5_valid_c8_h3w5'
 STAGER = 'tools/merged/stage_ew_page_case.py'
 EW_ADD_CMD = 'tests/ew_page_cmd_for_integration.hex'
 GEMM_CANARY = 0xA5C3_5A3C
@@ -305,12 +314,14 @@ def validate_stage(stage_dir):
 
 
 def stage_corpus_cases(stage_dir):
-    """Stage the four GEMM and fifteen READY ew-int corpus cases."""
+    """Stage the supported GEMM, ew-int, conv-simple and pooling corpus cases."""
     stage_dir = Path(stage_dir)
     stage_dir.mkdir(parents=True, exist_ok=True)
     records = []
     for family, cases in (('gemm', CORPUS_GEMM_CASES),
-                          ('ew-int', CORPUS_EWINT_CASES)):
+                          ('ew-int', CORPUS_EWINT_CASES),
+                          ('conv-simple', CONV_CORPUS_CASES),
+                          ('pooling', (POOL_CORPUS_CASE,))):
         for case in cases:
             cmd = [sys.executable, str(ROOT / STAGER), '--family', family,
                    '--case', case, '--out-dir', str(stage_dir)]
@@ -390,9 +401,70 @@ def validate_corpus_stage(stage_dir):
         need(asserted > 0, f'{case}: ew-int mask asserts no bytes')
         cases[f'ew-int:{case}'] = {'amount': amount, 'command_words': command_words,
                                    'asserted_bytes': asserted}
-    return {'cases': cases,
+    for case in CONV_CORPUS_CASES:
+        meta = json.loads((stage_dir / f'{case}_meta.json').read_text())
+        buffers = {row['name']: row for row in meta['buffers']}
+        amount = int(meta['start_amount_qwords'])
+        command_words = len(read_words(stage_dir / f'{case}_cmd_words.hex'))
+        input_words = len(read_words(stage_dir / f'{case}_input_words.hex'))
+        weight_words = len(read_words(stage_dir / f'{case}_weight_words.hex'))
+        out_bytes = int(buffers['out']['bytes'])
+        need(amount == 52, f'{case}: conv amount changed')
+        need(command_words == 104, f'{case}: conv command words changed')
+        need(input_words * 4 == int(buffers['input']['bytes']),
+             f'{case}: conv input length changed')
+        need(weight_words * 4 == int(buffers['weight']['bytes']),
+             f'{case}: conv weight length changed')
+        need(out_bytes % 64 == 0, f'{case}: conv output extent is not block aligned')
+        for name in ('input', 'weight', 'out'):
+            start = int(buffers[name]['bank'], 16)
+            need(start + int(buffers[name]['bytes']) <= 0x10000,
+                 f'{case}: conv {name} leaves the 64 KiB window')
+        need(MIX_CONV_COMMAND + command_words * 4 <= 0x10000,
+             f'{case}: conv command leaves the window')
+        oracle = ROOT / 'tests/conv/fixtures' / case / 'device_out.bin'
+        if not oracle.is_file():
+            oracle = (ROOT / 'build/rk3588-example-captures/conv-simple/cases' / case /
+                      'device_out.bin')
+        need(oracle.is_file() and oracle.stat().st_size == out_bytes,
+             f'{case}: conv device oracle missing/changed')
+        cases[f'conv:{case}'] = {'amount': 52, 'command_words': command_words,
+                                 'out_bytes': out_bytes, 'tolerance': 0.001}
+    meta = json.loads((stage_dir / f'{POOL_CORPUS_CASE}_meta.json').read_text())
+    buffers = {row['name']: row for row in meta['buffers']}
+    amount = int(meta['start_amount_qwords'])
+    command_words = len(read_words(stage_dir / f'{POOL_CORPUS_CASE}_cmd_words.hex'))
+    need(amount == 28 and command_words == 56, f'{POOL_CORPUS_CASE}: pool contract changed')
+    need(int(buffers['in']['bank'], 16) == MIX_POOL_INPUT and
+         int(buffers['out']['bank'], 16) == MIX_POOL_OUTPUT,
+         f'{POOL_CORPUS_CASE}: pool banks changed')
+    need(int(buffers['in']['bytes']) == 4096 and int(buffers['out']['bytes']) == 4096,
+         f'{POOL_CORPUS_CASE}: pool extents changed')
+    pool_oracle = ROOT / 'tests/ppu_pooling/fixtures' / POOL_CORPUS_CASE / 'device_out.bin'
+    need(pool_oracle.is_file() and pool_oracle.stat().st_size == 4096,
+         f'{POOL_CORPUS_CASE}: pool oracle missing/changed')
+    cases[f'pool:{POOL_CORPUS_CASE}'] = {'amount': 28, 'command_words': 56,
+                                         'out_bytes': 4096}
+    skipped = []
+    conv_manifest = json.loads((ROOT / 'build/rk3588-example-captures/conv-simple/'
+                                'manifest.json').read_text())
+    for row in conv_manifest['cases']:
+        if row['case'] not in CONV_CORPUS_CASES:
+            skipped.append({'family': 'conv-simple', 'case': row['case'],
+                            'status': row.get('status'),
+                            'reason': 'unsupported status/engine-refused or INT8 bias staging gap'})
+    pool_manifest = json.loads((ROOT / 'build/rk3588-example-captures/pooling/'
+                                'manifest.json').read_text())
+    for row in pool_manifest['cases']:
+        if row['case'] != POOL_CORPUS_CASE:
+            skipped.append({'family': 'pooling', 'case': row['case'],
+                            'status': row.get('status'),
+                            'reason': 'unified dispatcher fixed to pool page 0'})
+    return {'cases': cases, 'skipped': skipped,
             'counts': {'gemm_cases': len(CORPUS_GEMM_CASES),
-                       'ew_int_cases': len(CORPUS_EWINT_CASES)}}
+                       'ew_int_cases': len(CORPUS_EWINT_CASES),
+                       'conv_cases': len(CONV_CORPUS_CASES),
+                       'pool_cases': 1, 'skipped': len(skipped)}}
 
 
 class SuiteFailure(RuntimeError):
@@ -672,12 +744,14 @@ class Suite:
 
 
 class CorpusSuite(Suite):
-    """Replay the four GEMM and fifteen READY ew-int corpus cases.
+    """Replay the supported GEMM, ew-int, conv-simple and pooling corpus cases.
 
     The page identities are read first (this also enables writes); each case
     then stages its own frozen BOs, submits one RKOP descriptor, reads the
-    complete 4096-byte output BO and applies the same oracle the dispatcher
-    corpus uses. GEMM additionally preserves the declared output-tail canary.
+    complete output BO and applies the same oracle the dispatcher corpus uses.
+    GEMM additionally preserves the declared output-tail canary. Pooling is
+    limited to the unified dispatcher's fixed page 0; the other band pages are
+    recorded as skipped, never silently mapped onto page 0.
     """
 
     def run(self):
@@ -686,6 +760,9 @@ class CorpusSuite(Suite):
             self.gemm_case(case, 0x6E11_1000 + index)
         for index, case in enumerate(CORPUS_EWINT_CASES):
             self.ewint_case(case, 0xE1A7_0000 + index)
+        for index, case in enumerate(CONV_CORPUS_CASES):
+            self.conv_case(case, 0xC0DE_1000 + index)
+        self.pool_case(POOL_CORPUS_CASE, 0xB001_1000)
         return {'checks': self.checks, 'comparisons': self.comparisons,
                 'dumps': self.dumps}
 
@@ -736,6 +813,37 @@ class CorpusSuite(Suite):
         self.comparisons[f'ewint:{case}'] = {'passed': ok, 'message': message, **record}
         self.check(f'ewint:{case}:complete_bo', passed=ok, message=message)
 
+    def conv_case(self, case, tag):
+        meta = self._case_meta(case)
+        buffers = {row['name']: row for row in meta['buffers']}
+        input_bank = int(buffers['input']['bank'], 16)
+        weight_bank = int(buffers['weight']['bank'], 16)
+        out_bank = int(buffers['out']['bank'], 16)
+        self.stage_words(input_bank, read_words(self.stage / f'{case}_input_words.hex'))
+        self.stage_words(weight_bank, read_words(self.stage / f'{case}_weight_words.hex'))
+        self.stage_words(MIX_CONV_COMMAND, read_words(self.stage / f'{case}_cmd_words.hex'))
+        self.submit(0, MIX_CONV_COMMAND, int(meta['start_amount_qwords']), tag, 0,
+                    f'conv:{case}')
+        path = self.dump(out_bank, int(buffers['out']['bytes']), f'{case}_output.hex')
+        ok, message, record = corpus.compare('conv-simple', case, path)
+        self.comparisons[f'conv:{case}'] = {'passed': ok, 'message': message, **record}
+        self.check(f'conv:{case}:complete_bo', passed=ok, message=message)
+
+    def pool_case(self, case, tag):
+        meta = self._case_meta(case)
+        buffers = {row['name']: row for row in meta['buffers']}
+        in_bank = int(buffers['in']['bank'], 16)
+        out_bank = int(buffers['out']['bank'], 16)
+        self.stage_words(in_bank, read_words(self.stage / f'{case}_in_words.hex'))
+        self.stage_words(out_bank, read_words(self.stage / f'{case}_out_init_words.hex'))
+        self.stage_words(MIX_POOL_COMMAND, read_words(self.stage / f'{case}_cmd_words.hex'))
+        self.submit(1, MIX_POOL_COMMAND, int(meta['start_amount_qwords']), tag, 4,
+                    f'pool:{case}')
+        path = self.dump(out_bank, 4096, f'{case}_output.hex')
+        ok, message, record = corpus.compare('pooling', case, path)
+        self.comparisons[f'pool:{case}'] = {'passed': ok, 'message': message, **record}
+        self.check(f'pool:{case}:complete_bo', passed=ok, message=message)
+
 
 def pattern_a_bytes():
     return bytes.fromhex(
@@ -752,8 +860,11 @@ def plan_check(args):
         contracts = validate_corpus_stage(stage_dir)
         kind = 'unified_hardware_corpus_plan'
         sequence = ([f'gemm:{case}' for case in CORPUS_GEMM_CASES] +
-                    [f'ew-int:{case}' for case in CORPUS_EWINT_CASES])
-        contract_summary = {'counts': contracts['counts'], 'cases': contracts['cases']}
+                    [f'ew-int:{case}' for case in CORPUS_EWINT_CASES] +
+                    [f'conv:{case}' for case in CONV_CORPUS_CASES] +
+                    [f'pool:{POOL_CORPUS_CASE}'])
+        contract_summary = {'counts': contracts['counts'], 'cases': contracts['cases'],
+                            'skipped': contracts['skipped']}
     else:
         records = stage_cases(stage_dir)
         contracts = validate_stage(stage_dir)
@@ -834,13 +945,17 @@ def main(argv=None):
         'authorization': args.authorization_note, 'image': image,
         'target': target, 'lease': lease, 'preflight': preflight,
         'stage_dir': str(stage_dir), 'stage': stage_records,
-        'contracts': ({'counts': contracts['counts'], 'cases': contracts['cases']}
+        'contracts': ({'counts': contracts['counts'], 'cases': contracts['cases'],
+                       'skipped': contracts['skipped']}
                       if args.corpus else {'counts': contracts['counts']}),
         'source_tag': args.source_tag,
     }
     if args.corpus:
         report['sequence'] = ([f'gemm:{case}' for case in CORPUS_GEMM_CASES] +
-                              [f'ew-int:{case}' for case in CORPUS_EWINT_CASES])
+                              [f'ew-int:{case}' for case in CORPUS_EWINT_CASES] +
+                              [f'conv:{case}' for case in CONV_CORPUS_CASES] +
+                              [f'pool:{POOL_CORPUS_CASE}'])
+        report['skipped'] = contracts['skipped']
     fd = hw.acquire_lease(args.lease)
     context = None
     session = None

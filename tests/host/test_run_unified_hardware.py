@@ -112,6 +112,17 @@ class UnifiedHardwareCorpusContract(unittest.TestCase):
         self.assertEqual(set(runner.CORPUS_EWINT_CASES), ready)
         for case in runner.CORPUS_GEMM_CASES:
             self.assertIn(case, runner.corpus.GEMM_TOL)
+        conv = json.loads((ROOT / 'build/rk3588-example-captures/conv-simple/'
+                           'manifest.json').read_text())
+        conv_fp16_ready = {row['case'] for row in conv['cases']
+                           if row.get('status') == 'READY' and
+                           row['case'].startswith('conv_simple_fp16')}
+        self.assertEqual(set(runner.CONV_CORPUS_CASES), conv_fp16_ready)
+        pool = json.loads((ROOT / 'build/rk3588-example-captures/pooling/'
+                           'manifest.json').read_text())
+        pool_ready = {row['case'] for row in pool['cases']
+                      if row.get('status') == 'READY'}
+        self.assertIn(runner.POOL_CORPUS_CASE, pool_ready)
 
 
 class UnifiedHardwareSubmitContract(unittest.TestCase):

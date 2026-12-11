@@ -1851,3 +1851,16 @@ evidence after source changes). Pre-launch `make generated-check` PASS
   - Bridge clean, owned `hw_server` stopped, `fabric_programmed/reset/flash_written=false`.
 - **Remaining:** conv-simple corpus cases; the pooling band's pages 1–18 are not routable by the current fixed page-0 descriptor contract (page 0 is already covered by the six-op suite); PCIe/tinygrad M2–M6.
 - **Next (exactly one):** extend `--corpus` to the READY conv-simple cases with per-case command bases/BO extents and complete-BO compares; record pooling pages 1–18 as explicitly unsupported rather than silently skipped.
+
+## Section 6i — conv-simple + pool page 0 corpus PASS — 2026-12-11
+
+**Scope:** extend the hardware corpus to the six supported FP16 conv-simple cases and the one routable pooling case (page 0); record every unsupported case explicitly.
+
+- **Coverage:** 4 GEMM + 15 ew-int + 6 conv-simple + 1 pool = **26 cases**. The six conv cases are the READY FP16 set (`1x1_c4`, `3x3_c4`, `5x5_c4`, `1x1_c32`, `3x3_c16`, `3x3_c32_h14`). The pool case is `fp16_avg_global_k3x5_valid_c8_h3w5` (page 0). **28 cases are recorded as skipped, not silently mapped:** 8 conv (2 READY INT8 with the known bias-apeture staging gap, 5 BLOCKED, 1 `READY_DEVICE_CAPTURED_ENGINE_REFUSED`) and 20 pooling manifest cases outside page 0 (the unified dispatcher is fixed to page 0).
+- **Offline gate:** `--check --corpus` `PASS_CHECK` for 26 cases / 28 skipped; tool tests 6/6 OK (case lists bound to the manifests/`GEMM_TOL`).
+- **Hardware run:** `build/board-prep/20261211T151039Z-unified-corpus3/report.json`, SHA-256 `dc482e31623a90975a3a3d785b49a650aecc21670a1a4c547611739671c6635b`; `status PASS`, **59 checks**, **26/26 comparisons PASS**.
+  - conv `1x1_c32`: 2048 FP32, 1914 bit-exact, worst 1.907e-06 ≤ 0.001; `1x1_c4`: 1024 FP32, 961 bit-exact, worst 4.768e-07; `3x3_c16`: 1152 FP16 bit-exact; `3x3_c32_h14`: 2304 FP16, 2303 bit-exact, worst 9.766e-04 ≤ 0.001; `3x3_c4`: 576 FP16 bit-exact; `5x5_c4`: 256 FP16 bit-exact.
+  - pool page 0: 8 lanes, worst 0 ≤ 0.0625, tail byte-exact.
+  - Bridge clean, owned `hw_server` stopped, `fabric_programmed/reset/flash_written=false`.
+- **Remaining:** PCIe/tinygrad M2–M6 (M1 contract is `docs/PCIE_TINYGRAD_CONTRACT.md`); the 28 skipped cases are unsupported by the current image's contracts (INT8 bias staging, blocked geometries, engine-refused case, pool pages 1–18), not missing runner cases. The historical 57-case simulation denominator is not all runnable on this hardware image.
+- **Next (exactly one):** start PCIe/tinygrad M2 — an offline host mailbox/BAR prototype with the existing `AxilFrameMailbox` callback contract, no hardware; M3+ remain blocked on PCIe IP/CDC/DDR integration.
