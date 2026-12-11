@@ -1,7 +1,9 @@
 # PCIe / tinygrad contract — proposed interface and staged plan
 
-Status: **contract draft only.** No PCIe endpoint, XDMA, CDC, DDR/MIG, host
-driver or tinygrad backend exists in `ypcb_unified_top`. `physical_pcie_verified`
+Status: **M1 contract + M2 offline host BAR prototype.** `tools/host/pcie_bar.py`
+and `tests/host/test_pcie_bar.py` exist and are tested without hardware. No PCIe
+endpoint, XDMA, CDC, DDR/MIG, host driver or tinygrad backend exists in
+`ypcb_unified_top`. `physical_pcie_verified`
 is still `false` in `docs/BOARD_ELECTRICAL_EVIDENCE.md`. This document defines
 the boundary so the work can proceed without silently changing the execution
 model.
@@ -97,7 +99,7 @@ A new backend (working name `RKNPU_FPGA`) must implement the tinygrad
 | Milestone | Work | Acceptance |
 |---|---|---|
 | M1 | This contract | Reviewed, source-linked, no hardware claim |
-| M2 | Host mailbox + BAR prototype (VFIO/UIO or `/sys/.../resourceN` mmap); reuse `AxilFrameMailbox` | Offline loopback/unit tests; no hardware |
+| M2 | **Implemented offline:** `tools/host/pcie_bar.py` maps an owned resource file and wires `AxilFrameMailbox`; `tests/host/test_pcie_bar.py` | 5/5 tests: mapping/round-trip, read-only, bounds/alignment, sysfs validation, mailbox callback exchange; no hardware |
 | M3 | PCIe endpoint RTL (7-series hard IP/XDMA), BAR, CDC, reset/epoch, DDR/MIG | Lint/CDC/reset review; native RTL replay; JTAG regression |
 | M4 | One GEMM over PCIe | Complete-BO compare on hardware, `gemm_m2_n2_k1`; link-loss/ownership negative |
 | M5 | tinygrad backend for that GEMM | One `nn.Linear`-shaped GEMM through tinygrad; copy-in/out verified |
