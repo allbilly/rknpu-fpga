@@ -1827,3 +1827,14 @@ evidence after source changes). Pre-launch `make generated-check` PASS
 - **Hardware run 2 — rearm proof:** `build/board-prep/20261211T141856Z-unified-fix2/report.json` SHA-256 `d9cbf64e67ea14a4a0e03345254cefd8dc635f49556cf0089c1f422fa264e676`; `PASS`, 41 checks, 14:21:10Z → 14:23:03Z, **same loaded image, no reload between runs**. Conv completed again with the same complete-BO result (961/1024 bit-exact, worst 4.768e-07); the dumps are byte-identical between runs: conv `e70c6bfa…`, pool `38003d3e…`, GEMM and repeat `be7a591d…`. This is the hardware proof that the second-conv `DONE`/ACK watchdog is fixed.
 - **Cleanup:** both runs: bridge clean quit, owned `hw_server` stopped, `fabric_programmed=false`, `fabric_reset=false`, `flash_written=false`; no `hw_server`/lease left. The image remains loaded.
 - **Remaining (not part of this fix):** optional `--sequencer-failure` sticky-error negative; the full 57-case corpus; the tracked long-term PCIe/tinygrad RTL work package. The six-op acceptance and the conv rearm fix are closed.
+
+## Section 6g — sticky-error negative PASS and clean reload — 2026-12-11
+
+**Scope:** close the optional dispatcher error-path negative on the fixed image, then clear the sticky EW result.
+
+- **Negative run:** `build/board-prep/20261211T145043Z-unified-fix-neg/report.json`, SHA-256 `30c8a570d617bb1b2c847fe9611a65f59b380846573f84ba48ce1e6ee1cf8a9e`; `status PASS`, **43 checks**, authorization `finish all todos`.
+  - First EW descriptor (`qwords=1`, tag `D15CE001`): `RESULT_CODE=7`, `ENGINE_CODE=7`, slot 2, tasks 0, done — the EW DMA refusal is forwarded.
+  - Second EW descriptor (`qwords=22`, tag `D15CE002`): `RESULT_CODE=7`, `ENGINE_CODE=0x11`, slot 2, tasks 0, done — the sequencer START_ADDRESS refusal is forwarded.
+  - Cleanup: bridge clean quit, owned `hw_server` stopped, `fabric_programmed=false`, `fabric_reset=false`, `flash_written=false`.
+- **Reload:** `load5/program.tsv` (content-identical to `load4`, SHA-256 `2db96cc8…`): `USR_ACCESS=6cb94dc6`, `INIT/DONE=1`, DNA `004E544714C705C`, IDCODE `23751093`, `PASS=1`. The sticky EW page is cleared; the card is left on the fixed `805738b6…` image.
+- **Remaining:** the full 57-case hardware corpus and the tracked long-term PCIe/tinygrad RTL work package. The conv rearm fix, six-op acceptance, and the dispatcher error-path negative are closed.
