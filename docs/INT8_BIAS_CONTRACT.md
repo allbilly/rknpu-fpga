@@ -29,6 +29,36 @@ replaces bits `[47:16]` with the resolved bias address. `0x5020` is not named in
 70-QWORD stream with `DecodeError code 3: unsupported command length 70
 (expected 52 or 54)`.
 
+## Captured INT8 requant / address fields
+
+Both streams are 70 QWORDs; the task declares 69, so QWORD 69 is the zero
+padding word. The captured fields common to both cases:
+
+| QWORD | target:reg | field | value |
+|---:|---|---|---:|
+| 42 | `0x1001:0x4040` | DPU_BS_CFG | `0x00020150` |
+| 53 | `0x1001:0x4080` | OUT_CVT_OFFSET | `0xffffff80` (signed -128 if INT8 offset) |
+| 54 | `0x1001:0x4084` | OUT_CVT_SCALE | `0x00004041` |
+| 55 | `0x1001:0x4088` | OUT_CVT_SHIFT | `0x16` (22) |
+| 60 | `0x2001:0x501c` | RDMA_BRDMA_CFG | `0x2` (BRDMA/bias path enabled) |
+| 61 | `0x2001:0x5020` | RDMA bias/scale base | `0` placeholder; `value32`-patched to `bias.bin` |
+
+Per-case fields:
+
+| case | BS_OW_CFG (0x4050) | SURFACE_ADD (0x40c0) | DST_SURF_STRIDE (0x4024) | RDMA_FEATURE_MODE_CFG (0x5044) | PC_OP_ENABLE (0x0081:0x0008) |
+|---|---:|---:|---:|---:|---:|
+| 5x5 c8 oc32 | `0x124` | `0x200` | `0x100` | `0x7810` | `0x1d` |
+| depthwise c64 oc64 g64 | `0x36c` | `0x900` | `0x240` | `0x7816` | `0x1d` |
+
+The two INT8 streams also differ from the 52/54 families in CNA/CORE fields
+(e.g. `CNA_CONV_CON1` 0 vs 3, `CNA_WEIGHT_SIZE2` `0x05050020` vs `0x03030001`,
+`CORE_MISC_CFG` 1 vs 3, `DPU_FEATURE_MODE_CFG` `0x1e4` vs `0x1fc`,
+`CNA_CBUF_CON1` 2 vs 8). These are capture facts; the current conv page does not
+interpret them as an INT8 bias/requant contract.
+
+`tests/conv/test_int8_bias_contract.py` binds these values, the bias pointer,
+the stager refusal and the decoder rejection (5/5 tests).
+
 ## Current fail-closed behaviour (verified)
 
 - `tools/merged/stage_ew_page_case.py --family conv-simple` refuses both cases:

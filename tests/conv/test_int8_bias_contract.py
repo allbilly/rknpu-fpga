@@ -86,6 +86,43 @@ class Int8BiasContract(unittest.TestCase):
                 self.assertFalse((pathlib.Path(tmp) / f'{case}_meta.json').exists())
                 self.assertFalse((pathlib.Path(tmp) / f'{case}_cmd_words.hex').exists())
 
+    def test_requant_and_bias_field_values(self):
+        # Captured INT8 conversion/BS/address fields. They are not interpreted
+        # by the current conv page; the values are pinned here so an RTL
+        # implementation must match the capture rather than invent rounding.
+        common = {
+            42: (0x1001, 0x4040, 0x00020150),   # DPU_BS_CFG
+            53: (0x1001, 0x4080, 0xFFFFFF80),   # OUT_CVT_OFFSET (-128)
+            54: (0x1001, 0x4084, 0x00004041),   # OUT_CVT_SCALE
+            55: (0x1001, 0x4088, 0x00000016),   # OUT_CVT_SHIFT (22)
+            60: (0x2001, 0x501C, 0x00000002),   # RDMA_BRDMA_CFG (bias)
+            61: (0x2001, 0x5020, 0x00000000),   # bias base, value32-patched
+        }
+        per_case = {
+            'simple_conv_int8_5x5_c8_h8_w8_oc32': {
+                46: (0x1001, 0x4050, 0x00000124),  # BS_OW_CFG
+                56: (0x1001, 0x40C0, 0x00000200),  # SURFACE_ADD
+                63: (0x2001, 0x5044, 0x00007810),  # RDMA_FEATURE_MODE_CFG
+                68: (0x0081, 0x0008, 0x0000001D),  # PC_OPERATION_ENABLE
+            },
+            'simple_conv_int8_depthwise_3x3_c64_h8_w8_oc64_g64': {
+                46: (0x1001, 0x4050, 0x0000036C),
+                56: (0x1001, 0x40C0, 0x00000900),
+                63: (0x2001, 0x5044, 0x00007816),
+                68: (0x0081, 0x0008, 0x0000001D),
+            },
+        }
+        for case in CASES:
+            with self.subTest(case=case):
+                raw = (case_dir(case) / 'regcmd.bin').read_bytes()
+                expected = dict(common)
+                expected.update(per_case[case])
+                for index, (target, register, value) in expected.items():
+                    word = qword(raw, index)
+                    self.assertEqual(word >> 48, target, index)
+                    self.assertEqual(word & 0xFFFF, register, index)
+                    self.assertEqual((word >> 16) & 0xFFFFFFFF, value, index)
+
     def test_conv_bank_map_has_no_bias_bank(self):
         from tools.merged.stage_ew_page_case import conv_bank_map
         bank = conv_bank_map(case_dir(CASES[0]))
