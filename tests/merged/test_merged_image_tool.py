@@ -18,6 +18,67 @@ sys.path.insert(0, str(ROOT))
 from tools.merged import vivado_merged_image as tool  # noqa: E402
 
 
+class FinalizeAfterWrapperTimeoutTests(unittest.TestCase):
+    """The finalize action accepts a completed synth package only.
+
+    The 7200 s wrapper cap can expire while Vivado is still placing; the child
+    can finish later. finalize must re-hash sources, apply the same timing/DRC/
+    bitstream gates, and refuse a still-running/truncated build.
+    """
+
+    def setUp(self):
+        import tempfile
+        self.tmp = Path(tempfile.mkdtemp(prefix='finalize-test-'))
+        self.spec = tool.load_spec(profile='unified')
+        self.files = tool.source_hashes(self.spec, ROOT, 'unified')
+        self.record = tool.new_record(self.spec, self.files, 'a' * 64, 'synth', 'unified')
+        self.record.update(status='RUNNING', vivado_executed=True)
+        (self.tmp / 'inputs.json').write_text(json.dumps(self.record))
+        (self.tmp / 'vivado.log').write_text('Phase 3.5 Fast Optimization\nExiting Vivado\n')
+        impl = self.tmp / 'implementation'
+        impl.mkdir()
+        (impl / 'timing.rpt').write_text(
+            'WNS(ns) TNS(ns) TNS Failing Endpoints TNS Total Endpoints WHS(ns) THS(ns)\n'
+            '------ ------ --------------------- ------------------- ------ ------\n'
+            '0.500 0.000 0 0 0.100 0.000\n')
+        (impl / 'utilization.rpt').write_text(
+            '| Slice LUTs              | 255776 | 85.66 |\n')
+        (impl / 'drc.rpt').write_text('Design Rules Check\n')
+        (impl / 'routed.dcp').write_bytes(b'')
+        (impl / 'host-merged.bit').write_bytes(b'bitstream-fixture')
+
+    def tearDown(self):
+        import shutil
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_finalize_accepts_completed_package(self):
+        record = tool.finalize(self.tmp)
+        self.assertEqual(record['status'], 'PASS')
+        self.assertTrue(record['source_match'])
+        self.assertTrue(record['bitstream_emitted'])
+        self.assertEqual(record['bitstream_sha256'],
+                         tool.sha(self.tmp / 'implementation' / 'host-merged.bit'))
+        self.assertTrue(record['finalized_after_wrapper_timeout'])
+        self.assertEqual(record['reports']['wns_ns'], 0.5)
+        self.assertEqual(record['reports']['whs_ns'], 0.1)
+        self.assertEqual(record['reports']['slice_luts'], 255776)
+        self.assertEqual(json.loads((self.tmp / 'inputs.json').read_text())['status'], 'PASS')
+
+    def test_finalize_refuses_still_running_or_truncated_build(self):
+        (self.tmp / 'vivado.log').write_text('Phase 3.5 Fast Optimization\n')
+        with self.assertRaises(tool.ProfileError):
+            tool.finalize(self.tmp)
+
+    def test_finalize_marks_source_mismatch_as_fail(self):
+        self.record['source_hashes'] = {}
+        (self.tmp / 'inputs.json').write_text(json.dumps(self.record))
+        with self.assertRaises(tool.ProfileError):
+            tool.finalize(self.tmp)
+        saved = json.loads((self.tmp / 'inputs.json').read_text())
+        self.assertEqual(saved['status'], 'FAIL')
+        self.assertFalse(saved['source_match'])
+
+
 class MergedImageToolTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
