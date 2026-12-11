@@ -57,6 +57,10 @@ def words_to_bytes(words: list[int]) -> bytes:
 
 class ConvInt8PageTests(unittest.TestCase):
     SOURCE_FN = staticmethod(sources)
+    # The real FP16 CMAC array makes an Icarus INT8 page run take hours (the
+    # idle array is evaluated every cycle). The stub subclass enables Icarus;
+    # the real-core Icarus FP16 path is covered by tb_page_axi_contract.
+    ALLOW_ICARUS = False
 
     @classmethod
     def setUpClass(cls):
@@ -116,7 +120,7 @@ class ConvInt8PageTests(unittest.TestCase):
                         ['vvp', str(image), f'+MEM={vec["mem"]}',
                          f'+OUT={out}', f'+OUT_BASE={vec["out_base"]:x}',
                          f'+OUT_BYTES={vec["out_bytes"]}'],
-                        cwd=ROOT, capture_output=True, text=True, timeout=600)
+                        cwd=ROOT, capture_output=True, text=True, timeout=3600)
                 else:
                     obj = self.tmp / f'obj-{case}'
                     compiled = subprocess.run(
@@ -132,7 +136,7 @@ class ConvInt8PageTests(unittest.TestCase):
                         [str(obj / 'sim'), f'+MEM={vec["mem"]}',
                          f'+OUT={out}', f'+OUT_BASE={vec["out_base"]:x}',
                          f'+OUT_BYTES={vec["out_bytes"]}'],
-                        cwd=ROOT, capture_output=True, text=True, timeout=600)
+                        cwd=ROOT, capture_output=True, text=True, timeout=3600)
                 text = run.stdout + run.stderr
                 self.assertEqual(run.returncode, 0, text[-4000:])
                 self.assertIn('PASS_CONV_INT8_PAGE', text)
@@ -143,6 +147,9 @@ class ConvInt8PageTests(unittest.TestCase):
                 self.assertEqual(bad, [], f'{case}: {len(bad)} mismatches, first {bad[:5]}')
 
     def test_under_icarus(self):
+        if not self.ALLOW_ICARUS:
+            self.skipTest('real FP16 CMAC array makes the Icarus page run impractically long; '
+                          'use ConvInt8PageStubTests for the fast Icarus page gate')
         if not (shutil.which('iverilog') and shutil.which('vvp')):
             self.skipTest('Icarus toolchain not installed')
         self._run('iverilog')
@@ -160,3 +167,4 @@ if __name__ == '__main__':
 class ConvInt8PageStubTests(ConvInt8PageTests):
     """Fast page wiring gate with the idle FP16 CMAC array stubbed out."""
     SOURCE_FN = staticmethod(stub_sources)
+    ALLOW_ICARUS = True
