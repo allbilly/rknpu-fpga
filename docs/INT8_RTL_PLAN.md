@@ -19,19 +19,18 @@ skipped.
   `OUT_CVT_SHIFT=0x16`, `BS_CFG=0x20150`, `RDMA_BRDMA_CFG=2`,
   `PC_OP_ENABLE=0x1d`.
 
-## Stage 1 — 70-QWORD decoder (new RTL module)
+## Stage 1 — 70-QWORD decoder (DONE, simulation)
 
-`rtl/cmac/experimental/runtime/rk_conv_int8_decode.sv`:
+`rtl/cmac/experimental/runtime/rk_conv_int8_decode.sv` **implemented**:
 
-- Consume QWORDs 0..69; validate every `(target, offset)` against the captured
-  canonical 70-entry sequence; reject any extra/missing/nonzero-pad word.
-- Decode/validate geometry and the exact field set above; accept only the two
-  captured shapes first (explicit `unsupported` code otherwise).
-- Output config: in/out geometry, depthwise/group, kernel, input/weight/bias/out
-  bases, CVT/BS fields.
-- `tb_conv_int8_decode.sv`: feed both staged commands; assert config and
-  negative controls (wrong tag, wrong length, nonzero pad, unsupported shape).
-- Acceptance: pure simulation; no bitstream.
+- Consumes QWORDs 0..69; validates every `(target, offset)` against the captured
+  canonical 70-entry sequence; rejects wrong tags, wrong length, nonzero pad
+  and unsupported shapes with codes 1/3/4/2.
+- Decodes the two supported shapes, addresses, CVT/BS fields and geometry.
+- `tests/conv/tb_conv_int8_decode.sv` + `tests/conv/test_conv_int8_decode.py`
+  cover both captures and the four negatives.
+- Evidence: **PASS_CONV_INT8_DECODE checks=383** in Icarus and Verilator; no
+  hardware. Stage 1 acceptance complete.
 
 ## Stage 2 — integer MAC + bias + requant
 
