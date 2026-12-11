@@ -752,6 +752,9 @@ def finalize(directory: Path, root: Path = ROOT) -> dict:
     record['finished_utc'] = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
     record['finalized_after_wrapper_timeout'] = True
     record['status'] = 'FAIL' if failed else 'PASS'
+    if not failed:
+        record.pop('source_changed_during_build', None)
+        record.pop('failure', None)
     record_path.write_text(json.dumps(record, indent=2, sort_keys=True) + '\n')
     if failed:
         raise ProfileError(f'Finalize failed; see {record_path}')
