@@ -23,6 +23,11 @@ Actions
             (``build/verif/host_guard/safe_run.sh``) by the caller; no hardware
             is touched and no bitstream is emitted unless the Tcl's own
             ``RK_EMIT_BITSTREAM=1`` gate plus the board/voltage env are set.
+``finalize`` recover a ``synth`` package whose Vivado completed after the
+            Python wrapper's 7200 s cap: re-hash the sources against the
+            recorded manifest, parse timing/DRC/route, hash the bitstream and
+            write the PASS/FAIL receipt. It refuses while Vivado is still
+            running and never invokes Vivado or hardware.
 
 Source-hash discipline follows ``tools/ppu/vivado_pool_corpus.py``: every input
 is hashed before and after the run, a mid-run change marks the receipt FAIL, and
@@ -693,6 +698,66 @@ def synth(spec: dict, out: Path, vivado: str, execute: bool, root: Path = ROOT,
     return out
 
 
+def finalize(directory: Path, root: Path = ROOT) -> dict:
+    """Accept an already-completed synth package after a wrapper timeout.
+
+    The wrapper's 7200 s cap can expire while Vivado is still placing; killing
+    the wrapper does not necessarily kill Vivado. This action only accepts a
+    package whose Vivado has actually exited, re-hashes every source against
+    the recorded manifest, and applies the same timing/DRC/bitstream gates as
+    ``synth``. It never invokes Vivado and never touches hardware.
+    """
+    directory = Path(directory).resolve()
+    record_path = directory / 'inputs.json'
+    if not record_path.is_file():
+        raise ProfileError(f'Not a synth package (missing inputs.json): {directory}')
+    record = json.loads(record_path.read_text())
+    if record.get('mode') != 'synth':
+        raise ProfileError(f'finalize only accepts a synth package, got mode '
+                           f'{record.get("mode")!r}')
+    if record.get('status') == 'PASS':
+        return record
+    profile = record.get('image_profile', DEFAULT_PROFILE)
+    spec = load_spec(profile=profile)
+    impl = directory / 'implementation'
+    log = directory / 'vivado.log'
+    if not log.is_file() or 'Exiting Vivado' not in log.read_text()[-4000:]:
+        raise ProfileError('Vivado has not exited cleanly; refusing to finalize '
+                           'a running or truncated build')
+    for other in (directory / 'vivado.log',):
+        if not other.is_file():
+            raise ProfileError(f'missing {other.name}')
+    before = record.get('source_hashes') or {}
+    after = source_hashes(spec, root, profile)
+    failed = False
+    if after != before:
+        failed = True
+        record['source_match'] = False
+        record['source_changed_during_build'] = sorted(
+            name for name in set(before) | set(after) if before.get(name) != after.get(name))
+    else:
+        record['source_match'] = True
+    try:
+        record['reports'] = parse_reports(impl)
+        if not record['reports']['timing_met']:
+            raise ProfileError('Implementation timing gate failed')
+    except ProfileError as error:
+        failed = True
+        record['failure'] = str(error)
+    cfg = profile_cfg(profile)
+    bit = impl / cfg['bitstream']
+    record['bitstream_emitted'] = bit.is_file()
+    if bit.is_file():
+        record['bitstream_sha256'] = sha(bit)
+    record['finished_utc'] = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
+    record['finalized_after_wrapper_timeout'] = True
+    record['status'] = 'FAIL' if failed else 'PASS'
+    record_path.write_text(json.dumps(record, indent=2, sort_keys=True) + '\n')
+    if failed:
+        raise ProfileError(f'Finalize failed; see {record_path}')
+    return record
+
+
 def default_out(action: str) -> Path:
     stamp = time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())
     return ROOT / 'build/merged-image' / f'{action}-{stamp}'
@@ -701,7 +766,7 @@ def default_out(action: str) -> Path:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('action', choices=('render', 'verify', 'check', 'synth'))
+    parser.add_argument('action', choices=('render', 'verify', 'check', 'synth', 'finalize'))
     parser.add_argument('--profile', choices=sorted(PROFILES), default=DEFAULT_PROFILE,
                         help='which split image to render (default: image-a)')
     parser.add_argument('--out', type=Path,
@@ -723,6 +788,11 @@ def main() -> int:
                               args.execute, profile=profile)
             print(json.dumps(json.loads((directory / 'inputs.json').read_text()),
                              indent=2, sort_keys=True))
+            return 0
+        if args.action == 'finalize':
+            if args.out is None:
+                raise ProfileError('finalize needs the completed synth directory as --out')
+            print(json.dumps(finalize(args.out), indent=2, sort_keys=True))
             return 0
         if args.action == 'check':
             directory = check_out_path(args.out or default_out('check'))
