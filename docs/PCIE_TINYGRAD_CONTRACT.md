@@ -100,7 +100,7 @@ A new backend (working name `RKNPU_FPGA`) must implement the tinygrad
 |---|---|---|
 | M1 | This contract | Reviewed, source-linked, no hardware claim |
 | M2 | **Implemented offline:** `tools/host/pcie_bar.py` maps an owned resource file and wires `AxilFrameMailbox`; `tests/host/test_pcie_bar.py` | 5/5 tests: mapping/round-trip, read-only, bounds/alignment, sysfs validation, mailbox callback exchange; no hardware |
-| M3 | PCIe endpoint RTL (7-series hard IP/XDMA), BAR, CDC, reset/epoch, DDR/MIG | Lint/CDC/reset review; native RTL replay; JTAG regression |
+| M3 | **Offline frontend scaffold verified** (`tb_pcie_jtag_frame_frontend`, 2090 checks Icarus/Verilator); actual 7-series hard IP/XDMA, BAR, CDC, reset/epoch, DDR/MIG open | Lint/CDC/reset review; native RTL replay; JTAG regression; actual endpoint/IP integration still required |
 | M4 | One GEMM over PCIe | Complete-BO compare on hardware, `gemm_m2_n2_k1`; link-loss/ownership negative |
 | M5 | tinygrad backend for that GEMM | One `nn.Linear`-shaped GEMM through tinygrad; copy-in/out verified |
 | M6 | Broaden to the 4 GEMM + 15 ew-int (then conv/pool page 0) | Per-case complete-BO evidence; unsupported cases explicit |
