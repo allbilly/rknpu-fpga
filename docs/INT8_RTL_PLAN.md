@@ -46,6 +46,15 @@ skipped.
 - Evidence: **both cases PASS in Icarus and Verilator** (2/2 test methods, each
   covering 5x5 and depthwise); no hardware. Stage 2 acceptance complete.
 
+## Stage 3a — handshake memory adapter (DONE, simulation)
+
+`rtl/cmac/experimental/runtime/rk_conv_int8_engine.sv` wraps the Stage 2 core
+with the page's 16-bit req/rsp handshake (`mem_req_valid/ready`, `mem_req_write`,
+`mem_rsp_valid/ready`); the core stalls via `mem_ready`. `tb_conv_int8_engine.sv`
+uses a fixed-latency handshake memory model. Both captures are still byte-exact;
+the extended gate runs **4/4 test methods** (core + engine, Icarus + Verilator,
+`Ran 4 tests in 140.791s — OK`). No page/top wiring or hardware yet.
+
 ## Stage 3 — page/top integration
 
 - `rk_conv_runtime_page_axi` selects FP16 vs INT8 by the decoded family; the

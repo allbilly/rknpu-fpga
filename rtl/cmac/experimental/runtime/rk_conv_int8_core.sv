@@ -13,6 +13,7 @@ module rk_conv_int8_core (
     input  logic        clk,
     input  logic        rst_n,
     input  logic        start,
+    input  logic        mem_ready,
     input  logic        cfg_depthwise,
     input  logic [5:0]  cfg_in_h,
     input  logic [5:0]  cfg_in_w,
@@ -135,7 +136,7 @@ module rk_conv_int8_core (
             ky <= 6'd0; kx <= 6'd0; ic <= 7'd0; w <= 3'd0;
             acc <= 0; bias_lo <= 16'd0; in_byte <= 8'd0; w_byte <= 8'd0;
             for (integer i = 0; i < 16; i = i + 1) line[i] <= 8'd0;
-        end else begin
+        end else if (mem_ready) begin
             case (state)
                 IDLE: begin
                     if (start) begin

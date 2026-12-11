@@ -57,7 +57,7 @@ module tb_conv_int8_core;
     );
 
     rk_conv_int8_core core (
-        .clk(clk), .rst_n(rst_n), .start(start),
+        .clk(clk), .rst_n(rst_n), .start(start), .mem_ready(1'b1),
         .cfg_depthwise(cfg_depthwise),
         .cfg_in_h(cfg_in_h), .cfg_in_w(cfg_in_w), .cfg_in_c(cfg_in_c),
         .cfg_out_h(cfg_out_h), .cfg_out_w(cfg_out_w), .cfg_out_c(cfg_out_c),

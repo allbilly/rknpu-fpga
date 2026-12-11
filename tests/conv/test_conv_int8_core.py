@@ -28,6 +28,11 @@ CASES = (
 
 
 class ConvInt8CoreTests(unittest.TestCase):
+    TB = TB
+    RTL = RTL
+    MARKER = 'PASS_CONV_INT8_CORE'
+    TOP = 'tb_conv_int8_core'
+
     @classmethod
     def setUpClass(cls):
         cls.tmp = pathlib.Path(tempfile.mkdtemp(prefix='int8-core-'))
@@ -78,8 +83,8 @@ class ConvInt8CoreTests(unittest.TestCase):
                 if simulator == 'iverilog':
                     image = self.tmp / f'{case}.vvp'
                     compiled = subprocess.run(
-                        ['iverilog', '-g2012', '-s', 'tb_conv_int8_core',
-                         '-o', str(image), str(TB)] + [str(path) for path in RTL],
+                        ['iverilog', '-g2012', '-s', self.TOP,
+                         '-o', str(image), str(self.TB)] + [str(path) for path in self.RTL],
                         cwd=ROOT, capture_output=True, text=True, timeout=120)
                     self.assertEqual(compiled.returncode, 0, compiled.stderr[-3000:])
                     run = subprocess.run(
@@ -91,8 +96,8 @@ class ConvInt8CoreTests(unittest.TestCase):
                     obj = self.tmp / f'obj-{case}'
                     compiled = subprocess.run(
                         ['verilator', '--binary', '--timing', '--assert', '-Wno-fatal',
-                         '--top-module', 'tb_conv_int8_core', '--Mdir', str(obj),
-                         '-o', 'sim', str(TB)] + [str(path) for path in RTL],
+                         '--top-module', self.TOP, '--Mdir', str(obj),
+                         '-o', 'sim', str(self.TB)] + [str(path) for path in self.RTL],
                         cwd=ROOT, capture_output=True, text=True, timeout=600)
                     self.assertEqual(compiled.returncode, 0, compiled.stdout[-4000:])
                     run = subprocess.run(
@@ -102,8 +107,8 @@ class ConvInt8CoreTests(unittest.TestCase):
                         cwd=ROOT, capture_output=True, text=True, timeout=300)
                 text = run.stdout + run.stderr
                 self.assertEqual(run.returncode, 0, text[-4000:])
-                self.assertIn('PASS_CONV_INT8_CORE', text)
-                self.assertNotIn('FAIL_CONV_INT8_CORE', text)
+                self.assertIn(self.MARKER, text)
+                self.assertNotIn(self.MARKER.replace('PASS', 'FAIL'), text)
                 got = bytes(int(line, 16) for line in out.read_text().split())
                 self.assertEqual(len(got), len(vec['expected']))
                 bad = [i for i, (a, b) in enumerate(zip(got, vec['expected'])) if a != b]
@@ -122,3 +127,10 @@ class ConvInt8CoreTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class ConvInt8EngineTests(ConvInt8CoreTests):
+    TB = ROOT / 'tests/conv/tb_conv_int8_engine.sv'
+    RTL = RTL + [ROOT / 'rtl/cmac/experimental/runtime/rk_conv_int8_engine.sv']
+    MARKER = 'PASS_CONV_INT8_ENGINE'
+    TOP = 'tb_conv_int8_engine'
