@@ -110,6 +110,17 @@ POOL_CASE = 'fp16_avg_global_k3x5_valid_c8_h3w5'
 GEMM_CASE = 'gemm_m2_n2_k1'
 EW_CASE = 'fdiv_p1_n8'
 EWINT_CASE = 'int16_add_c8_w1'
+CORPUS_GEMM_CASES = (
+    'gemm_m2_n2_k1', 'gemm_m1_n16_k32', 'gemm_m2_n16_k32', 'gemm_m4_n32_k64',
+)
+CORPUS_EWINT_CASES = (
+    'int8_add_c8_w1', 'int8_max_c8_w1', 'int8_min_c8_w1', 'int8_mul_c8_w1',
+    'int16_add_c8_w1', 'int16_minus_c8_w1', 'int16_mul_c8_w1',
+    'int32_add_c8_w2', 'int32_max_c8_w2', 'int32_mul_int16_operand_c8_w2',
+    'int8_add_c9_w1_layout', 'int16_add_c9_w1_layout',
+    'int16_minus_c9_w1_layout', 'int32_add_c9_w1_layout',
+    'int16_add_to_int32_c8_w1',
+)
 STAGER = 'tools/merged/stage_ew_page_case.py'
 EW_ADD_CMD = 'tests/ew_page_cmd_for_integration.hex'
 GEMM_CANARY = 0xA5C3_5A3C
@@ -291,6 +302,97 @@ def validate_stage(stage_dir):
          'missing pooling device oracle')
     return {'counts': counts, 'conv_meta': conv, 'pool_meta': pool, 'gemm_meta': gemm,
             'conv_manifest': conv_manifest, 'gemm_manifest': gemm_manifest}
+
+
+def stage_corpus_cases(stage_dir):
+    """Stage the four GEMM and fifteen READY ew-int corpus cases."""
+    stage_dir = Path(stage_dir)
+    stage_dir.mkdir(parents=True, exist_ok=True)
+    records = []
+    for family, cases in (('gemm', CORPUS_GEMM_CASES),
+                          ('ew-int', CORPUS_EWINT_CASES)):
+        for case in cases:
+            cmd = [sys.executable, str(ROOT / STAGER), '--family', family,
+                   '--case', case, '--out-dir', str(stage_dir)]
+            started = time.monotonic()
+            result = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True,
+                                    timeout=900)
+            log = stage_dir / f'stage-{family}-{case}.log'
+            log.write_text(result.stdout + result.stderr)
+            records.append({'family': family, 'case': case, 'command': cmd,
+                            'exit': result.returncode,
+                            'seconds': round(time.monotonic() - started, 3),
+                            'log': str(log), 'log_sha256': sha_file(log)})
+            need(result.returncode == 0,
+                 f'staging failed for {family}/{case}: {result.stderr[-800:]}')
+    return records
+
+
+def validate_corpus_stage(stage_dir):
+    """Fail closed on every corpus case's lengths, banks, oracles and surfaces."""
+    stage_dir = Path(stage_dir)
+    cases = {}
+    for case in CORPUS_GEMM_CASES:
+        meta = json.loads((stage_dir / f'{case}_meta.json').read_text())
+        buffers = {row['name']: row for row in meta['buffers']}
+        manifest = json.loads((ROOT / 'tests/conv/fixtures' / case / 'manifest.json').read_text())
+        command_words = len(read_words(stage_dir / f'{case}_cmd_words.hex'))
+        need(int(meta['start_amount_qwords']) == 45, f'{case}: GEMM amount changed')
+        need(int(meta['raw_bo_qwords']) == 50, f'{case}: GEMM raw BO changed')
+        need(command_words == 100, f'{case}: GEMM command words changed')
+        need(len(read_words(stage_dir / f'{case}_input_words.hex')) == 1024,
+             f'{case}: GEMM input length changed')
+        need(len(read_words(stage_dir / f'{case}_weight_words.hex')) == 1024,
+             f'{case}: GEMM weight length changed')
+        need(int(buffers['input']['bank'], 16) == MIX_GEMM_INPUT and
+             int(buffers['weight']['bank'], 16) == MIX_GEMM_WEIGHT and
+             int(buffers['output']['bank'], 16) == MIX_GEMM_OUTPUT,
+             f'{case}: GEMM banks changed')
+        need(int(buffers['input']['bytes']) == 4096 and
+             int(buffers['weight']['bytes']) == 4096 and
+             int(buffers['output']['bytes']) == 4096, f'{case}: GEMM extents changed')
+        addresses = manifest['command_stream']['addresses']
+        need(int(addresses['input']) == MIX_GEMM_INPUT and
+             int(addresses['weight']) == MIX_GEMM_WEIGHT and
+             int(addresses['output']) == MIX_GEMM_OUTPUT,
+             f'{case}: GEMM command addresses changed')
+        oracle = ROOT / 'tests/conv/fixtures' / case / 'device_out.bin'
+        need(oracle.is_file() and oracle.stat().st_size == 4096,
+             f'{case}: GEMM device oracle missing/changed')
+        surface = int(manifest['layout']['output_bytes'])
+        compared = int(manifest['comparison']['compared_bytes'])
+        need(surface in (128, 256, 512) and compared == surface,
+             f'{case}: GEMM surface/comparison extent changed')
+        cases[f'gemm:{case}'] = {'amount': 45, 'command_words': command_words,
+                                 'surface_bytes': surface,
+                                 'tolerance': float(corpus.GEMM_TOL[case])}
+    for case in CORPUS_EWINT_CASES:
+        meta = json.loads((stage_dir / f'{case}_meta.json').read_text())
+        buffers = {row['name']: row for row in meta['buffers']}
+        amount = int(meta['start_amount_qwords'])
+        command_words = len(read_words(stage_dir / f'{case}_cmd_words.hex'))
+        need(amount in (18, 31, 44), f'{case}: ew-int amount changed')
+        need(command_words == 2 * amount, f'{case}: ew-int command length changed')
+        need(len(read_words(stage_dir / f'{case}_a_words.hex')) == 1024 and
+             len(read_words(stage_dir / f'{case}_b_words.hex')) == 1024,
+             f'{case}: ew-int operand length changed')
+        need(int(buffers['a']['bank'], 16) == EWI_AP_BANK_A and
+             int(buffers['b']['bank'], 16) == EWI_AP_BANK_B and
+             int(buffers['out']['bank'], 16) == EWI_AP_BANK_D,
+             f'{case}: ew-int banks changed')
+        capture = ROOT / 'build/rk3588-example-captures/ew-int/cases' / case
+        expected = (capture / 'expected.bin').read_bytes()
+        mask = (capture / 'expected.mask.bin').read_bytes()
+        need(len(expected) == 4096 and len(mask) == 4096,
+             f'{case}: ew-int oracle/mask length changed')
+        need(set(mask) <= {0x00, 0xFF}, f'{case}: ew-int mask is not 00/ff')
+        asserted = sum(1 for value in mask if value)
+        need(asserted > 0, f'{case}: ew-int mask asserts no bytes')
+        cases[f'ew-int:{case}'] = {'amount': amount, 'command_words': command_words,
+                                   'asserted_bytes': asserted}
+    return {'cases': cases,
+            'counts': {'gemm_cases': len(CORPUS_GEMM_CASES),
+                       'ew_int_cases': len(CORPUS_EWINT_CASES)}}
 
 
 class SuiteFailure(RuntimeError):
@@ -569,6 +671,72 @@ class Suite:
         return {'first': first, 'second': second}
 
 
+class CorpusSuite(Suite):
+    """Replay the four GEMM and fifteen READY ew-int corpus cases.
+
+    The page identities are read first (this also enables writes); each case
+    then stages its own frozen BOs, submits one RKOP descriptor, reads the
+    complete 4096-byte output BO and applies the same oracle the dispatcher
+    corpus uses. GEMM additionally preserves the declared output-tail canary.
+    """
+
+    def run(self):
+        self.identities()
+        for index, case in enumerate(CORPUS_GEMM_CASES):
+            self.gemm_case(case, 0x6E11_1000 + index)
+        for index, case in enumerate(CORPUS_EWINT_CASES):
+            self.ewint_case(case, 0xE1A7_0000 + index)
+        return {'checks': self.checks, 'comparisons': self.comparisons,
+                'dumps': self.dumps}
+
+    def _case_meta(self, case):
+        return json.loads((self.stage / f'{case}_meta.json').read_text())
+
+    def gemm_case(self, case, tag):
+        meta = self._case_meta(case)
+        buffers = {row['name']: row for row in meta['buffers']}
+        input_bank = int(buffers['input']['bank'], 16)
+        weight_bank = int(buffers['weight']['bank'], 16)
+        output_bank = int(buffers['output']['bank'], 16)
+        command_words = read_words(self.stage / f'{case}_cmd_words.hex')
+        self.stage_words(input_bank, read_words(self.stage / f'{case}_input_words.hex'))
+        self.stage_words(weight_bank, read_words(self.stage / f'{case}_weight_words.hex'))
+        self.stage_words(MIX_GEMM_COMMAND, command_words)
+        self.fill_canary(output_bank, GEMM_CANARY, 4096)
+        self.submit(2, MIX_GEMM_COMMAND, int(meta['start_amount_qwords']), tag, 1,
+                    f'gemm:{case}')
+        path = self.dump(output_bank, 4096, f'{case}_output.hex')
+        manifest = json.loads(
+            (ROOT / 'tests/conv/fixtures' / case / 'manifest.json').read_text())
+        # The proven dispatcher corpus is the comparison authority: GEMM_TOL is
+        # 0.0 for gemm_m2_n2_k1 and 0.1 for the other captured GEMM cases. The
+        # fixture manifest's "exact" field describes the device-capture oracle,
+        # not the proven FPGA comparison tolerance.
+        tolerance = float(corpus.GEMM_TOL[case])
+        ok, message, record = compare_surface_and_canary(
+            path, ref=(ROOT / 'tests/conv/fixtures' / case / 'device_out.bin').read_bytes(),
+            surface_bytes=int(manifest['layout']['output_bytes']), output_bytes=4096,
+            tolerance=tolerance)
+        self.comparisons[f'gemm:{case}'] = {'passed': ok, 'message': message, **record}
+        self.check(f'gemm:{case}:complete_bo', passed=ok, message=message)
+
+    def ewint_case(self, case, tag):
+        meta = self._case_meta(case)
+        buffers = {row['name']: row for row in meta['buffers']}
+        a_bank = int(buffers['a']['bank'], 16)
+        b_bank = int(buffers['b']['bank'], 16)
+        out_bank = int(buffers['out']['bank'], 16)
+        self.stage_words(a_bank, read_words(self.stage / f'{case}_a_words.hex'))
+        self.stage_words(b_bank, read_words(self.stage / f'{case}_b_words.hex'))
+        self.stage_words(EWI_AP_BANK_C, read_words(self.stage / f'{case}_cmd_words.hex'))
+        self.submit(4, EWI_AP_BANK_C, int(meta['start_amount_qwords']), tag, 3,
+                    f'ewint:{case}', expect_tasks=None)
+        path = self.dump(out_bank, 4096, f'{case}_output.hex')
+        ok, message, record = corpus.compare('ew-int', case, path)
+        self.comparisons[f'ewint:{case}'] = {'passed': ok, 'message': message, **record}
+        self.check(f'ewint:{case}:complete_bo', passed=ok, message=message)
+
+
 def pattern_a_bytes():
     return bytes.fromhex(
         '0123456789abcdeffedcba9876543210deadbeef0badf00d13579bdf2468ace0') + b'\x00' * 32
@@ -579,14 +747,24 @@ def plan_check(args):
     stage_dir = Path(args.stage_dir) if args.stage_dir else \
         Path(args.out) / 'stage' if args.out else Path('/tmp/opencode/unified-hw-check-stage')
     stage_dir.mkdir(parents=True, exist_ok=True)
-    records = stage_cases(stage_dir)
-    contracts = validate_stage(stage_dir)
+    if getattr(args, 'corpus', False):
+        records = stage_corpus_cases(stage_dir)
+        contracts = validate_corpus_stage(stage_dir)
+        kind = 'unified_hardware_corpus_plan'
+        sequence = ([f'gemm:{case}' for case in CORPUS_GEMM_CASES] +
+                    [f'ew-int:{case}' for case in CORPUS_EWINT_CASES])
+        contract_summary = {'counts': contracts['counts'], 'cases': contracts['cases']}
+    else:
+        records = stage_cases(stage_dir)
+        contracts = validate_stage(stage_dir)
+        kind = 'unified_hardware_plan'
+        sequence = [name for name, _ in SPECS]
+        contract_summary = {'counts': contracts['counts']}
     plan = {
-        'schema': 1, 'kind': 'unified_hardware_plan', 'status': 'PASS_CHECK',
+        'schema': 1, 'kind': kind, 'status': 'PASS_CHECK',
         'hardware_accessed': False, 'utc': utc_now(), 'image': image,
         'stage_dir': str(stage_dir), 'stage': records,
-        'contracts': {k: contracts[k] for k in ('counts',)},
-        'sequence': [name for name, _ in SPECS],
+        'contracts': contract_summary, 'sequence': sequence,
     }
     if args.out:
         Path(args.out).mkdir(parents=True, exist_ok=True)
@@ -612,8 +790,13 @@ def main(argv=None):
     parser.add_argument('--job-timeout', type=float, default=30.0)
     parser.add_argument('--sequencer-failure', action='store_true',
                         help='run the sticky-error EW negative last (needs a reload afterwards)')
+    parser.add_argument('--corpus', action='store_true',
+                        help='replay the four GEMM and fifteen READY ew-int corpus cases '
+                             'instead of the six-family suite')
     parser.add_argument('--check', action='store_true', help='offline validation only')
     args = parser.parse_args(argv)
+    need(not (args.corpus and args.sequencer_failure),
+         '--corpus and --sequencer-failure are separate runs')
 
     if args.check:
         return plan_check(args)
@@ -630,8 +813,12 @@ def main(argv=None):
     image = find_unified_image(args.image)
     stage_dir = Path(args.stage_dir).resolve() if args.stage_dir else out / 'stage'
     stage_dir.mkdir(parents=True, exist_ok=True)
-    stage_records = stage_cases(stage_dir)
-    contracts = validate_stage(stage_dir)
+    if args.corpus:
+        stage_records = stage_corpus_cases(stage_dir)
+        contracts = validate_corpus_stage(stage_dir)
+    else:
+        stage_records = stage_cases(stage_dir)
+        contracts = validate_stage(stage_dir)
 
     target = hw.parse_target(args.target)
     lease = hw.validate_lease(args.lease)
@@ -641,14 +828,19 @@ def main(argv=None):
         'cable': hw.check_cable(), 'lease': lease,
     }
     report = {
-        'schema': 1, 'kind': 'unified_hardware_suite', 'status': 'FAIL',
-        'hardware_accessed': False, 'started_utc': utc_now(),
+        'schema': 1,
+        'kind': 'unified_hardware_corpus' if args.corpus else 'unified_hardware_suite',
+        'status': 'FAIL', 'hardware_accessed': False, 'started_utc': utc_now(),
         'authorization': args.authorization_note, 'image': image,
         'target': target, 'lease': lease, 'preflight': preflight,
         'stage_dir': str(stage_dir), 'stage': stage_records,
-        'contracts': {k: contracts[k] for k in ('counts',)},
+        'contracts': ({'counts': contracts['counts'], 'cases': contracts['cases']}
+                      if args.corpus else {'counts': contracts['counts']}),
         'source_tag': args.source_tag,
     }
+    if args.corpus:
+        report['sequence'] = ([f'gemm:{case}' for case in CORPUS_GEMM_CASES] +
+                              [f'ew-int:{case}' for case in CORPUS_EWINT_CASES])
     fd = hw.acquire_lease(args.lease)
     context = None
     session = None
@@ -667,7 +859,9 @@ def main(argv=None):
         report['tools'] = context['tools']
         session = hw.MailboxSession(context['link'])
         report['attach'] = session.attach()
-        suite = Suite(session, stage_dir, out, job_timeout=args.job_timeout)
+        suite = (CorpusSuite(session, stage_dir, out, job_timeout=args.job_timeout)
+                 if args.corpus else
+                 Suite(session, stage_dir, out, job_timeout=args.job_timeout))
         report['suite'] = suite
         results = suite.run()
         report.update(results)
@@ -692,7 +886,8 @@ def main(argv=None):
         hw.release_lease(fd, args.lease)
         report['finished_utc'] = utc_now()
         hw.write_json(out / 'report.json', report)
-    print(f"{report['status']}: unified hardware suite; report={out / 'report.json'}")
+    label = 'corpus' if args.corpus else 'suite'
+    print(f"{report['status']}: unified hardware {label}; report={out / 'report.json'}")
     return 0 if report['status'] == 'PASS' else 1
 
 

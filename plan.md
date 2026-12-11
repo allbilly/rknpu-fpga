@@ -1838,3 +1838,16 @@ evidence after source changes). Pre-launch `make generated-check` PASS
   - Cleanup: bridge clean quit, owned `hw_server` stopped, `fabric_programmed=false`, `fabric_reset=false`, `flash_written=false`.
 - **Reload:** `load5/program.tsv` (content-identical to `load4`, SHA-256 `2db96cc8…`): `USR_ACCESS=6cb94dc6`, `INIT/DONE=1`, DNA `004E544714C705C`, IDCODE `23751093`, `PASS=1`. The sticky EW page is cleared; the card is left on the fixed `805738b6…` image.
 - **Remaining:** the full 57-case hardware corpus and the tracked long-term PCIe/tinygrad RTL work package. The conv rearm fix, six-op acceptance, and the dispatcher error-path negative are closed.
+
+## Section 6h — GEMM + ew-int corpus on hardware PASS — 2026-12-11
+
+**Scope:** extend `tools/host/run_unified_hardware.py` with a `--corpus` replay of the four GEMM and fifteen READY ew-int cases, full 4096-byte BO readbacks, same oracles as the dispatcher corpus.
+
+- **Offline gate:** `--check --corpus` PASS — 4 GEMM + 15 ew-int contracts validated (GEMM command 100 words, amount 45, banks 0x1000/0x2000/0x3000, surfaces 128/256/256/512; ew-int amounts 18/31/44, command 36/62/88 words, asserted bytes 8–36). Tool unit tests now **6/6 OK** (case lists bound to the READY manifests and `GEMM_TOL`).
+- **First hardware run (honest finding):** `build/board-prep/20261211T150011Z-unified-corpus` failed at `gemm_m1_n16_k32` because the gate used the fixture manifest's bit-exact mode; the hardware produced 21/32 bit-exact, worst |delta| 1.907e-06. The proven dispatcher corpus uses `GEMM_TOL=0.1` for this case, so the gate was corrected to `corpus.GEMM_TOL` (0.0 only for `gemm_m2_n2_k1`). No RTL change.
+- **Second hardware run PASS:** `build/board-prep/20261211T150258Z-unified-corpus2/report.json`, SHA-256 `ea603c79d4d282fb0ce8bff5a6ad1c6560a519f1159ea7748dae18ba2276d9b8`; `status PASS`, **45 checks**, **19/19 comparisons PASS**.
+  - GEMM: `m2_n2_k1` 64/64 bit-exact; `m1_n16_k32` 21/32 bit-exact, worst 1.907e-06 ≤ 0.1; `m2_n16_k32` 43/64, worst 1.907e-06 ≤ 0.1; `m4_n32_k64` 3/128, worst 1.268e-04 ≤ 0.1; all 3968/3840/3584-byte output tails exactly preserve the canary.
+  - ew-int: all 15 READY cases PASS the complete-BO mask (8–36 asserted bytes, 0 mismatches): int8 add/max/min/mul, int16 add/minus/mul, int32 add/max/mul-int16, the four c9 layouts, and int16→int32.
+  - Bridge clean, owned `hw_server` stopped, `fabric_programmed/reset/flash_written=false`.
+- **Remaining:** conv-simple corpus cases; the pooling band's pages 1–18 are not routable by the current fixed page-0 descriptor contract (page 0 is already covered by the six-op suite); PCIe/tinygrad M2–M6.
+- **Next (exactly one):** extend `--corpus` to the READY conv-simple cases with per-case command bases/BO extents and complete-BO compares; record pooling pages 1–18 as explicitly unsupported rather than silently skipped.

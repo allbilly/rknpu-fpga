@@ -97,6 +97,23 @@ class FakeRkop:
             self.regs[runner.PAGE_RKOP + runner.RKOP_RES_ENGINE] = 2
 
 
+class UnifiedHardwareCorpusContract(unittest.TestCase):
+    def test_corpus_lists_match_the_ready_manifests(self):
+        import json
+        gemm = json.loads((ROOT / 'build/rk3588-example-captures/conv-gemm-vendor/'
+                           'manifest.json').read_text())
+        gemm_cases = {row['case'] for row in gemm['cases']
+                      if row['case'].startswith('gemm_')}
+        self.assertEqual(set(runner.CORPUS_GEMM_CASES), gemm_cases)
+        ewint = json.loads((ROOT / 'build/rk3588-example-captures/ew-int/'
+                            'manifest.json').read_text())
+        ready = {row['case'] for row in ewint['cases']
+                 if row.get('status') == 'READY'}
+        self.assertEqual(set(runner.CORPUS_EWINT_CASES), ready)
+        for case in runner.CORPUS_GEMM_CASES:
+            self.assertIn(case, runner.corpus.GEMM_TOL)
+
+
 class UnifiedHardwareSubmitContract(unittest.TestCase):
     def test_task_count_is_checked_only_where_the_bench_checks_it(self):
         fake = FakeRkop(tasks=0)
