@@ -118,6 +118,12 @@ class UnifiedHardwareCorpusContract(unittest.TestCase):
                            if row.get('status') == 'READY' and
                            row['case'].startswith('conv_simple_fp16')}
         self.assertEqual(set(runner.CONV_CORPUS_CASES), conv_fp16_ready)
+        conv_int8_ready = {row['case'] for row in conv['cases']
+                           if row.get('status') == 'READY' and
+                           row['case'].startswith('simple_conv_int8')}
+        self.assertEqual(set(runner.CONV_INT8_CASES), conv_int8_ready)
+        self.assertEqual(runner.CONV_INT8_COMMAND & 0x7, 0)
+        self.assertLessEqual(runner.CONV_INT8_COMMAND + 140 * 4, 0x10000)
         pool = json.loads((ROOT / 'build/rk3588-example-captures/pooling/'
                            'manifest.json').read_text())
         pool_ready = {row['case'] for row in pool['cases']

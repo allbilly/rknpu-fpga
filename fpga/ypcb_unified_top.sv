@@ -638,7 +638,12 @@ module ypcb_unified_top #(
 
     wire dispatch_awvalid = (write_state_q == W_DISPATCH) && !aw_sent_q;
 
-    rk_op_dispatch #(.NENGINES(NENG_DISP)) op_dispatch (
+    // The INT8 conv engine is a sequential byte-serial MAC: the captured 5x5
+    // C8/OC32 shape needs roughly 0.6-0.9 M shared-memory transactions after
+    // the page handshake. Keep the dispatcher watchdog above that (4 M cycles =
+    // 84 ms at 50 MHz) while the host-side 30 s job timeout remains the outer
+    // bound. FP16/GEMM/pool jobs finish far earlier.
+    rk_op_dispatch #(.NENGINES(NENG_DISP), .JOB_TIMEOUT_CYCLES(1 << 22)) op_dispatch (
         .clk(clk), .rst_n(reset_n),
         .s_axil_awaddr({20'd0, write_addr_q[11:0]}), .s_axil_awprot(write_prot_q),
         .s_axil_awvalid((write_state_q == W_DISPATCH) && !aw_sent_q && (write_target_q == T_DISPATCH)),

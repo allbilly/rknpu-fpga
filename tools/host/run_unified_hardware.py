@@ -129,6 +129,16 @@ CONV_CORPUS_CASES = (
     'conv_simple_fp16_3x3_c16_h8_w8_oc32',
     'conv_simple_fp16_3x3_c32_h14_w14_oc16',
 )
+# The two READY quantized captures. They use the 70-QWORD INT8 stream and the
+# gated host bias bank; the page selects the family from that declared length.
+CONV_INT8_CASES = (
+    'simple_conv_int8_5x5_c8_h8_w8_oc32',
+    'simple_conv_int8_depthwise_3x3_c64_h8_w8_oc64_g64',
+)
+# The 5x5 INT8 weight BO occupies 0x2000..0xe800, so the usual 0x9000 command
+# slot would overlap it. 0xe900..0xeb30 is free for both captured cases.
+CONV_INT8_COMMAND = 0x0000_E900
+CONV_INT8_CANARY = 0xA5A5_A5A5
 POOL_CORPUS_CASE = 'fp16_avg_global_k3x5_valid_c8_h3w5'
 STAGER = 'tools/merged/stage_ew_page_case.py'
 EW_ADD_CMD = 'tests/ew_page_cmd_for_integration.hex'
@@ -318,13 +328,14 @@ def stage_corpus_cases(stage_dir):
     stage_dir = Path(stage_dir)
     stage_dir.mkdir(parents=True, exist_ok=True)
     records = []
-    for family, cases in (('gemm', CORPUS_GEMM_CASES),
-                          ('ew-int', CORPUS_EWINT_CASES),
-                          ('conv-simple', CONV_CORPUS_CASES),
-                          ('pooling', (POOL_CORPUS_CASE,))):
+    for family, cases, extra in (('gemm', CORPUS_GEMM_CASES, []),
+                                 ('ew-int', CORPUS_EWINT_CASES, []),
+                                 ('conv-simple', CONV_CORPUS_CASES, []),
+                                 ('conv-simple', CONV_INT8_CASES, ['--int8-bias']),
+                                 ('pooling', (POOL_CORPUS_CASE,), [])):
         for case in cases:
             cmd = [sys.executable, str(ROOT / STAGER), '--family', family,
-                   '--case', case, '--out-dir', str(stage_dir)]
+                   '--case', case, '--out-dir', str(stage_dir)] + extra
             started = time.monotonic()
             result = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True,
                                     timeout=900)
@@ -430,6 +441,40 @@ def validate_corpus_stage(stage_dir):
              f'{case}: conv device oracle missing/changed')
         cases[f'conv:{case}'] = {'amount': 52, 'command_words': command_words,
                                  'out_bytes': out_bytes, 'tolerance': 0.001}
+    for case in CONV_INT8_CASES:
+        meta = json.loads((stage_dir / f'{case}_meta.json').read_text())
+        buffers = {row['name']: row for row in meta['buffers']}
+        amount = int(meta['start_amount_qwords'])
+        command_words = len(read_words(stage_dir / f'{case}_cmd_words.hex'))
+        out_bytes = int(buffers['out']['bytes'])
+        bias_bytes = int(buffers['bias']['bytes'])
+        capture = ROOT / 'build/rk3588-example-captures/conv-simple/cases' / case
+        expected = (capture / 'expected.bin').read_bytes()
+        need(amount == 70, f'{case}: INT8 amount changed')
+        need(command_words == 140, f'{case}: INT8 command words changed')
+        need(expected and len(expected) <= out_bytes and
+             int(buffers['out']['bank'], 16) % 64 == 0,
+             f'{case}: INT8 output extent/oracle changed')
+        need(bias_bytes in (128, 256) and
+             int(buffers['bias']['bank'], 16) in (0xF400, 0x5200),
+             f'{case}: INT8 bias bank/extent changed')
+        need(CONV_INT8_COMMAND + command_words * 4 <= 0x10000,
+             f'{case}: INT8 command leaves the window')
+        for name in ('input', 'weight', 'bias', 'out'):
+            start = int(buffers[name]['bank'], 16)
+            end = start + int(buffers[name]['bytes'])
+            need(end <= 0x10000,
+                 f'{case}: INT8 {name} leaves the 64 KiB window')
+            need(end <= CONV_INT8_COMMAND or
+                 start >= CONV_INT8_COMMAND + command_words * 4,
+                 f'{case}: INT8 command overlaps the {name} BO')
+        cases[f'conv:{case}'] = {
+            'amount': 70, 'command_words': command_words,
+            'command_base': CONV_INT8_COMMAND, 'out_bytes': out_bytes,
+            'oracle_bytes': len(expected), 'int8': True,
+            'bias_base': int(buffers['bias']['bank'], 16),
+            'tolerance': 0,
+        }
     meta = json.loads((stage_dir / f'{POOL_CORPUS_CASE}_meta.json').read_text())
     buffers = {row['name']: row for row in meta['buffers']}
     amount = int(meta['start_amount_qwords'])
@@ -449,10 +494,11 @@ def validate_corpus_stage(stage_dir):
     conv_manifest = json.loads((ROOT / 'build/rk3588-example-captures/conv-simple/'
                                 'manifest.json').read_text())
     for row in conv_manifest['cases']:
-        if row['case'] not in CONV_CORPUS_CASES:
+        if (row['case'] not in CONV_CORPUS_CASES and
+                row['case'] not in CONV_INT8_CASES):
             skipped.append({'family': 'conv-simple', 'case': row['case'],
                             'status': row.get('status'),
-                            'reason': 'unsupported status/engine-refused or INT8 bias staging gap'})
+                            'reason': 'unsupported status or engine-refused geometry'})
     pool_manifest = json.loads((ROOT / 'build/rk3588-example-captures/pooling/'
                                 'manifest.json').read_text())
     for row in pool_manifest['cases']:
@@ -463,7 +509,8 @@ def validate_corpus_stage(stage_dir):
     return {'cases': cases, 'skipped': skipped,
             'counts': {'gemm_cases': len(CORPUS_GEMM_CASES),
                        'ew_int_cases': len(CORPUS_EWINT_CASES),
-                       'conv_cases': len(CONV_CORPUS_CASES),
+                       'conv_cases': len(CONV_CORPUS_CASES) + len(CONV_INT8_CASES),
+                       'conv_int8_cases': len(CONV_INT8_CASES),
                        'pool_cases': 1, 'skipped': len(skipped)}}
 
 
@@ -762,6 +809,8 @@ class CorpusSuite(Suite):
             self.ewint_case(case, 0xE1A7_0000 + index)
         for index, case in enumerate(CONV_CORPUS_CASES):
             self.conv_case(case, 0xC0DE_1000 + index)
+        for index, case in enumerate(CONV_INT8_CASES):
+            self.conv_case(case, 0xC0DE_2000 + index)
         self.pool_case(POOL_CORPUS_CASE, 0xB001_1000)
         return {'checks': self.checks, 'comparisons': self.comparisons,
                 'dumps': self.dumps}
@@ -816,16 +865,42 @@ class CorpusSuite(Suite):
     def conv_case(self, case, tag):
         meta = self._case_meta(case)
         buffers = {row['name']: row for row in meta['buffers']}
+        int8 = case in CONV_INT8_CASES
         input_bank = int(buffers['input']['bank'], 16)
         weight_bank = int(buffers['weight']['bank'], 16)
         out_bank = int(buffers['out']['bank'], 16)
+        out_bytes = int(buffers['out']['bytes'])
+        command_base = CONV_INT8_COMMAND if int8 else MIX_CONV_COMMAND
         self.stage_words(input_bank, read_words(self.stage / f'{case}_input_words.hex'))
         self.stage_words(weight_bank, read_words(self.stage / f'{case}_weight_words.hex'))
-        self.stage_words(MIX_CONV_COMMAND, read_words(self.stage / f'{case}_cmd_words.hex'))
-        self.submit(0, MIX_CONV_COMMAND, int(meta['start_amount_qwords']), tag, 0,
+        if int8:
+            self.stage_words(int(buffers['bias']['bank'], 16),
+                             read_words(self.stage / f'{case}_bias_words.hex'))
+            self.fill_canary(out_bank, CONV_INT8_CANARY, out_bytes)
+        self.stage_words(command_base,
+                         read_words(self.stage / f'{case}_cmd_words.hex'))
+        self.submit(0, command_base, int(meta['start_amount_qwords']), tag, 0,
                     f'conv:{case}')
-        path = self.dump(out_bank, int(buffers['out']['bytes']), f'{case}_output.hex')
-        ok, message, record = corpus.compare('conv-simple', case, path)
+        path = self.dump(out_bank, out_bytes, f'{case}_output.hex')
+        if int8:
+            expected = (ROOT / 'build/rk3588-example-captures/conv-simple/cases' /
+                        case / 'expected.bin').read_bytes()
+            words = corpus.dump_words_to_bytes(corpus.parse_dump(path))
+            need(all(value is not None for value in words),
+                 f'{case}: output dump contains x/z')
+            raw = bytes(words)
+            bad = [i for i, (got, want) in
+                   enumerate(zip(raw[:len(expected)], expected)) if got != want]
+            tail_bad = sum(1 for value in raw[len(expected):]
+                           if value != (CONV_INT8_CANARY & 0xFF))
+            ok = not bad and tail_bad == 0
+            message = (f'{len(expected)} raw uint8 bytes vs device capture, '
+                       f'failures={len(bad)}, untouched-tail byte mismatches={tail_bad}')
+            record = {'elements': len(expected), 'failures': len(bad),
+                      'untouched_tail_byte_mismatches': tail_bad,
+                      'oracle': 'device-captured-BO'}
+        else:
+            ok, message, record = corpus.compare('conv-simple', case, path)
         self.comparisons[f'conv:{case}'] = {'passed': ok, 'message': message, **record}
         self.check(f'conv:{case}:complete_bo', passed=ok, message=message)
 
@@ -862,6 +937,7 @@ def plan_check(args):
         sequence = ([f'gemm:{case}' for case in CORPUS_GEMM_CASES] +
                     [f'ew-int:{case}' for case in CORPUS_EWINT_CASES] +
                     [f'conv:{case}' for case in CONV_CORPUS_CASES] +
+                    [f'conv:{case}' for case in CONV_INT8_CASES] +
                     [f'pool:{POOL_CORPUS_CASE}'])
         contract_summary = {'counts': contracts['counts'], 'cases': contracts['cases'],
                             'skipped': contracts['skipped']}

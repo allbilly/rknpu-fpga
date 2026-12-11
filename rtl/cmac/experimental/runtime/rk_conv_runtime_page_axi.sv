@@ -8,6 +8,11 @@
 // window through its memory master and drives them unchanged into
 // cmd_valid/cmd_data/cmd_last; no field rewriting and no CPU fix-ups.
 //
+// Family selection: 52/54-QWORD streams feed the FP16 runtime core; the
+// 70-QWORD INT8 layout feeds rk_conv_int8_decode + rk_conv_int8_engine. The
+// selected decoder validates every raw word and field; the inactive path sees
+// no valid beats.
+//
 // ABI (byte offsets, AXI4-Lite):
 //   0x000 R  DEVICE_ID     0x524B4356 ("RKCV")
 //   0x004 R  ABI_VERSION   0x00010000
@@ -16,7 +21,8 @@
 //   0x00C W  COMMAND       bit0 = start (ignored while busy);
 //                          bit1 = acknowledge/clear (DONE/ERR -> IDLE)
 //   0x010 RW START_ADDRESS shared-window byte address of the QWORD stream
-//   0x014 RW START_AMOUNT  number of 64-bit command words (1..54)
+//   0x014 RW START_AMOUNT  number of 64-bit command words: 52/54 (FP16
+//                          conv-simple) or 70 (the INT8 layout)
 //   0x018 RW JOB_TAG
 //   0x01C R  RESULT        [0] done [1] error [7:2] status_code
 //                          [15:8] completed_tasks
@@ -88,6 +94,7 @@ module rk_conv_runtime_page_axi (
     // ---- engine -------------------------------------------------------
     logic        eng_rst_n;
     logic        cmd_valid, cmd_ready, cmd_last;
+    logic        core_cmd_ready, int8_cmd_ready;
     logic [63:0] cmd_data;
     logic        core_busy, core_ack, core_frame_done, core_done, core_error;
     logic [7:0]  core_error_code;
@@ -103,6 +110,35 @@ module rk_conv_runtime_page_axi (
     logic [7:0]  d_taps;
     logic        d_fp16;
 
+    // ---- INT8 family (Stage 3b) --------------------------------------
+    // The family is selected by the declared stream length: the FP16
+    // conv-simple sources are 52 or 54 QWORDs, the quantized captures are the
+    // 70-QWORD INT8 layout. The selected decoder still validates every raw
+    // word, tag, field and the cmd_last position; no field is rewritten here.
+    logic        int8_family_q;
+    logic        int8_launched_q;
+    logic        int8_start;
+    logic        int8_cfg_valid, int8_cfg_ready;
+    logic        int8_dec_error;
+    logic [7:0]  int8_dec_code;
+    logic        int8_depthwise;
+    logic [5:0]  int8_in_h, int8_in_w, int8_out_h, int8_out_w;
+    logic [6:0]  int8_in_c, int8_out_c, int8_groups;
+    logic [2:0]  int8_kernel;
+    logic [31:0] int8_input_base, int8_weight_base, int8_bias_base;
+    logic [31:0] int8_output_base;
+    logic [31:0] int8_cvt_offset, int8_cvt_scale, int8_cvt_shift;
+    logic [31:0] int8_bs_cfg, int8_bs_ow, int8_surface_add, int8_dst_stride;
+    logic [31:0] int8_rdma_mode;
+    logic [7:0]  int8_pc_op;
+    logic        int8_busy, int8_done, int8_error;
+    logic [7:0]  int8_error_code;
+    logic        int8_mem_req_valid, int8_mem_req_ready, int8_mem_req_write;
+    logic [31:0] int8_mem_req_addr;
+    logic [15:0] int8_mem_req_wdata;
+    logic        int8_mem_rsp_valid, int8_mem_rsp_ready;
+    logic [15:0] int8_mem_rsp_rdata;
+
     // The unified conv page keeps the C32 input-reduction width (the READY C32
     // corpus case needs IC=32) with the K dimension right-sized to 8: d_kernels
     // maxes at 8 for OC<=32 (4 c1-blocks x 8), both output stages consume
@@ -111,7 +147,8 @@ module rk_conv_runtime_page_axi (
     // permanently-masked lanes (~145K LUTs) that made the page miss K480.
     rk_conv_runtime_core #(.ATOMIC_C(32), .ATOMIC_K(8)) core (
         .clk, .rst_n(eng_rst_n),
-        .cmd_valid, .cmd_ready, .cmd_data, .cmd_last,
+        .cmd_valid(cmd_valid && !int8_family_q), .cmd_ready(core_cmd_ready),
+        .cmd_data, .cmd_last,
         .busy(core_busy), .acknowledged(core_ack),
         .frame_done(core_frame_done), .done(core_done), .error(core_error),
         .error_code(core_error_code),
@@ -127,6 +164,53 @@ module rk_conv_runtime_page_axi (
         .output_bytes(d_out_bytes),
         .obs_total_atoms(d_atoms), .obs_taps(d_taps),
         .obs_output_fp16(d_fp16));
+
+    // INT8 command decoder: the same raw QWORD stream is the boundary; this
+    // decoder validates the 70-word canonical layout and yields the geometry,
+    // bias pointer and requant fields for the integer engine.
+    rk_conv_int8_decode int8_decoder (
+        .clk, .rst_n(eng_rst_n),
+        .cmd_valid(cmd_valid && int8_family_q), .cmd_ready(int8_cmd_ready),
+        .cmd_data, .cmd_last,
+        .config_valid(int8_cfg_valid), .config_ready(int8_cfg_ready),
+        .error(int8_dec_error), .error_code(int8_dec_code),
+        .cfg_depthwise(int8_depthwise),
+        .cfg_in_h(int8_in_h), .cfg_in_w(int8_in_w), .cfg_in_c(int8_in_c),
+        .cfg_out_h(int8_out_h), .cfg_out_w(int8_out_w),
+        .cfg_out_c(int8_out_c),
+        .cfg_kernel(int8_kernel), .cfg_groups(int8_groups),
+        .cfg_input_base(int8_input_base), .cfg_weight_base(int8_weight_base),
+        .cfg_bias_base(int8_bias_base), .cfg_output_base(int8_output_base),
+        .cfg_out_cvt_offset(int8_cvt_offset),
+        .cfg_out_cvt_scale(int8_cvt_scale),
+        .cfg_out_cvt_shift(int8_cvt_shift),
+        .cfg_bs_cfg(int8_bs_cfg), .cfg_bs_ow_cfg(int8_bs_ow),
+        .cfg_surface_add(int8_surface_add),
+        .cfg_dst_stride(int8_dst_stride),
+        .cfg_rdma_feature_mode(int8_rdma_mode),
+        .cfg_pc_op_enable(int8_pc_op)
+    );
+
+    // Integer MAC/bias/requant engine behind the page's 16-bit handshake.
+    rk_conv_int8_engine int8_engine (
+        .clk, .rst_n(eng_rst_n), .start(int8_start),
+        .cfg_depthwise(int8_depthwise),
+        .cfg_in_h(int8_in_h), .cfg_in_w(int8_in_w), .cfg_in_c(int8_in_c),
+        .cfg_out_h(int8_out_h), .cfg_out_w(int8_out_w),
+        .cfg_out_c(int8_out_c), .cfg_kernel(int8_kernel),
+        .cfg_input_base(int8_input_base), .cfg_weight_base(int8_weight_base),
+        .cfg_bias_base(int8_bias_base), .cfg_output_base(int8_output_base),
+        .busy(int8_busy), .done(int8_done), .error(int8_error),
+        .error_code(int8_error_code),
+        .mem_req_valid(int8_mem_req_valid),
+        .mem_req_ready(int8_mem_req_ready),
+        .mem_req_write(int8_mem_req_write),
+        .mem_req_addr(int8_mem_req_addr),
+        .mem_req_wdata(int8_mem_req_wdata),
+        .mem_rsp_valid(int8_mem_rsp_valid),
+        .mem_rsp_ready(int8_mem_rsp_ready),
+        .mem_rsp_rdata(int8_mem_rsp_rdata)
+    );
 
     // ---- page registers ----------------------------------------------
     logic [31:0] reg_start_address, reg_start_amount, reg_job_tag;
@@ -155,27 +239,85 @@ module rk_conv_runtime_page_axi (
     assign page_busy = (st_q == FETCH_REQ) || (st_q == FETCH_RSP) ||
                        (st_q == STREAM) || (st_q == RUN);
     assign page_done  = (st_q == DONE);
-    assign page_error = (st_q == ERR) || core_error || page_cancel;
+
+    // Job-level status for either family. The selected engine owns the done /
+    // error meaning; the INT8 decoder's own error is a job error as well.
+    wire        job_busy;
+    wire        job_done;
+    wire        job_error;
+    wire [7:0]  job_error_code;
+    assign job_busy  = int8_family_q ? int8_busy : core_busy;
+    assign job_done  = int8_family_q ? int8_done : core_done;
+    assign job_error = int8_family_q ? (int8_error || int8_dec_error)
+                                     : core_error;
+    assign job_error_code = int8_family_q
+        ? (int8_error ? int8_error_code : int8_dec_code) : core_error_code;
+
+    assign page_error = (st_q == ERR) || job_error || page_cancel;
     // FINDING 6: expose the already-latched task count.
     assign completed_tasks = {24'd0, result_q[15:8]};
 
     assign page_error_code = page_cancel ? 8'd6 :
-                             core_error  ? core_error_code : 8'd0;
+                             job_error   ? job_error_code : 8'd0;
+
+    // The selected family receives the raw stream; the inactive decoder sees
+    // no valid beats and cannot mutate state.
+    assign cmd_ready = int8_family_q ? int8_cmd_ready : core_cmd_ready;
+    // The INT8 decoder fires config_valid after the final QWORD. Latch the
+    // one-cycle launch into the engine; config_ready then clears the decoder's
+    // pending flag.
+    assign int8_cfg_ready = (st_q == RUN) && int8_family_q &&
+                            int8_cfg_valid && !int8_launched_q;
+    assign int8_start = int8_cfg_ready;
 
     wire fetch_owns_mem = (st_q == FETCH_REQ);
-    wire core_owns_mem  = (st_q == STREAM) || (st_q == RUN);
+    wire fp16_owns_mem  = !int8_family_q && ((st_q == STREAM) || (st_q == RUN));
+    wire int8_owns_mem  = int8_family_q && (st_q == RUN);
 
     assign mem_req_valid = page_cancel ? 1'b0 :
                            fetch_owns_mem ? 1'b1 :
-                           core_owns_mem ? core_mem_req_valid : 1'b0;
-    assign mem_req_write = fetch_owns_mem ? 1'b0 : core_mem_req_write;
-    assign mem_req_addr  = fetch_owns_mem ? fetch_addr : core_mem_req_addr;
-    assign mem_req_wdata = core_mem_req_wdata;
-    assign core_mem_req_ready = core_owns_mem && mem_req_ready;
-    assign mem_rsp_ready = 1'b1;
-    assign core_mem_rsp_valid = core_owns_mem && mem_rsp_valid;
+                           fp16_owns_mem  ? core_mem_req_valid :
+                           int8_owns_mem  ? int8_mem_req_valid : 1'b0;
+    assign mem_req_write = fetch_owns_mem ? 1'b0 :
+                           fp16_owns_mem  ? core_mem_req_write :
+                                            int8_mem_req_write;
+    assign mem_req_addr  = fetch_owns_mem ? fetch_addr :
+                           fp16_owns_mem  ? core_mem_req_addr :
+                                            int8_mem_req_addr;
+    assign mem_req_wdata = fp16_owns_mem ? core_mem_req_wdata :
+                                           int8_mem_req_wdata;
+    assign core_mem_req_ready = fp16_owns_mem && mem_req_ready;
+    assign int8_mem_req_ready = int8_owns_mem && mem_req_ready;
+    assign mem_rsp_ready = int8_owns_mem ? int8_mem_rsp_ready : 1'b1;
+    assign core_mem_rsp_valid = fp16_owns_mem && mem_rsp_valid;
     assign core_mem_rsp_rdata = mem_rsp_rdata;
     assign core_mem_rsp_error = mem_rsp_error;
+    assign int8_mem_rsp_valid = int8_owns_mem && mem_rsp_valid;
+    assign int8_mem_rsp_rdata = mem_rsp_rdata;
+
+    // INT8 observation values: logical operand/result extents in the packed
+    // byte layouts the engine reads and writes (the capture buffers themselves
+    // are over-allocated; these are the extents the datapath touches).
+    wire [31:0] int8_input_bytes =
+        32'(int8_in_h) * 32'(int8_in_w) * 32'(int8_in_c);
+    wire [31:0] int8_weight_bytes = int8_depthwise
+        ? 32'(int8_kernel) * 32'(int8_kernel) *
+          32'((int8_out_c + 7'd15) >> 4) * 32'd16
+        : 32'((int8_out_c + 7'd31) >> 5) * 32'(int8_kernel) *
+          32'(int8_kernel) * 32'd512;
+    wire [31:0] int8_output_bytes =
+        32'(int8_groups) * 32'(int8_out_w) * 32'(int8_out_h) * 32'd16;
+    wire [31:0] obs_in_bytes =
+        int8_family_q ? int8_input_bytes : d_in_bytes;
+    wire [31:0] obs_w_bytes =
+        int8_family_q ? int8_weight_bytes : d_w_bytes;
+    wire [31:0] obs_out_bytes =
+        int8_family_q ? int8_output_bytes : d_out_bytes;
+    wire [8:0] obs_atoms = int8_family_q
+        ? 9'(int8_groups * int8_out_w * int8_out_h) : d_atoms;
+    wire [7:0] obs_taps = int8_family_q
+        ? 8'(int8_kernel * int8_kernel) : d_taps;
+    wire obs_fp16 = int8_family_q ? 1'b0 : d_fp16;
 
     // ---- AXI4-Lite slave ---------------------------------------------
     logic [15:0] awaddr_q, araddr_q;
@@ -195,15 +337,15 @@ module rk_conv_runtime_page_axi (
     // bench: STATUS read 0x381 while the page was idle with the port free).
     assign status_word = {
         8'd0,                                                // [31:24]
-        (st_q == ERR || core_error) ? core_error_code : 8'd0, // [23:16]
+        (st_q == ERR || job_error) ? job_error_code : 8'd0,   // [23:16]
         5'd0,                                                // [15:11]
         3'b111,                                              // [10:8]
         1'b0,                                                // [7]   reserved
-        core_busy,                                           // [6]
-        core_error,                                          // [5]
+        job_busy,                                            // [6]
+        job_error,                                           // [5]
         memory_ready,                                        // [4]
-        (st_q == ERR || core_error),                         // [3]
-        (st_q == DONE) && !core_error,                        // [2]
+        (st_q == ERR || job_error),                          // [3]
+        (st_q == DONE) && !job_error,                        // [2]
         page_busy,                                           // [1]
         (st_q == IDLE)                                       // [0]
     };
@@ -294,13 +436,14 @@ module rk_conv_runtime_page_axi (
             fetch_idx <= '0; stream_idx <= '0; fetch_addr <= '0;
             amount_q <= '0; fetch_beat <= 2'd0; fetch_acc <= '0;
             last_index_q <= '0;
+            int8_family_q <= 1'b0; int8_launched_q <= 1'b0;
             result_q <= '0; obs_q <= '0;
             input_bytes_q <= '0; weight_bytes_q <= '0; output_bytes_q <= '0;
         end else begin
-            obs_q <= {d_fp16, 7'd0, d_atoms, 8'd0, core_error_code, d_taps};
-            input_bytes_q  <= d_in_bytes;
-            weight_bytes_q <= d_w_bytes;
-            output_bytes_q <= d_out_bytes;
+            obs_q <= {obs_fp16, 6'd0, obs_atoms, job_error_code, obs_taps};
+            input_bytes_q  <= obs_in_bytes;
+            weight_bytes_q <= obs_w_bytes;
+            output_bytes_q <= obs_out_bytes;
             cmd_valid <= 1'b0;
 
             if (page_cancel) begin
@@ -311,8 +454,14 @@ module rk_conv_runtime_page_axi (
                     IDLE: begin
                         eng_rst_n <= 1'b0;
                         if (start_pulse) begin
-                            if ((reg_start_amount != 0) &&
-                                (reg_start_amount <= MAX_CMDS) &&
+                            // Family gate: the only legal conv-simple stream
+                            // lengths are 52/54 QWORDs (FP16) and 70 QWORDs
+                            // (the INT8 layout). Anything else is refused at
+                            // submit (code 6) instead of being handed to a
+                            // decoder that cannot match it.
+                            if (((reg_start_amount == 32'd52) ||
+                                 (reg_start_amount == 32'd54) ||
+                                 (reg_start_amount == 32'd70)) &&
                                 ((reg_start_address & 32'h7) == 32'd0) &&
                                 (reg_start_address[31:16] == 16'd0)) begin
                                 amount_q <= reg_start_amount;
@@ -326,6 +475,8 @@ module rk_conv_runtime_page_axi (
                                 last_index_q <= (reg_start_amount == 32'd52)
                                                 ? 7'd50
                                                 : (7'(reg_start_amount) - 7'd1);
+                                int8_family_q <= (reg_start_amount == 32'd70);
+                                int8_launched_q <= 1'b0;
                                 fetch_addr <= reg_start_address;
                                 fetch_idx <= '0; stream_idx <= '0;
                                 fetch_beat <= 2'd0; fetch_acc <= '0;
@@ -401,8 +552,13 @@ module rk_conv_runtime_page_axi (
                         // marker index (53) happens to be its final word.
                         //
                         // Correct condition: stream EVERY captured word and
-                        // leave STREAM after the last one is accepted.
-                        if (!cmd_valid && (stream_idx < amount_q)) begin
+                        // leave STREAM after the last one is accepted. A
+                        // decoder error (either family) terminates the stream
+                        // immediately and moves the page to its acknowledged
+                        // ERR state instead of leaving it in STREAM.
+                        if (job_error) begin
+                            st_q <= ERR;
+                        end else if (!cmd_valid && (stream_idx < amount_q)) begin
                             cmd_data <= capture[stream_idx];
                             cmd_last <= (stream_idx == last_index_q);
                             cmd_valid <= 1'b1;
@@ -412,14 +568,17 @@ module rk_conv_runtime_page_axi (
                             if ((stream_idx + 7'd1) == 7'(amount_q)) st_q <= RUN;
                         end
                     end
-                    RUN: if (core_done || core_error) begin
-                        result_q <= 32'd0;
-                        result_q[0] <= core_done;
-                        result_q[1] <= core_error;
-                        result_q[15:8] <= (core_done && !core_error)
-                                          ? 8'd1 : 8'd0;
-                        if (core_error) st_q <= ERR;
-                        else st_q <= DONE;
+                    RUN: begin
+                        if (int8_cfg_ready) int8_launched_q <= 1'b1;
+                        if (job_done || job_error) begin
+                            result_q <= 32'd0;
+                            result_q[0] <= job_done;
+                            result_q[1] <= job_error;
+                            result_q[15:8] <= (job_done && !job_error)
+                                              ? 8'd1 : 8'd0;
+                            if (job_error) st_q <= ERR;
+                            else st_q <= DONE;
+                        end
                     end
                     // COMMAND=2 is the generic acknowledge/clear used by
                     // the dispatcher sequencer (same ABI as rk_job_control /

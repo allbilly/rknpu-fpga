@@ -106,15 +106,26 @@ module rk_conv_int8_core (
     endfunction
 
     function automatic logic [7:0] requant(input integer value);
-        integer q, r;
+        // Exact floor(y/255) for 32-bit y without a variable divider:
+        // q = (y * 0x8080_8081) >> 39, with the standard -1 correction for the
+        // ceil reciprocal. The remainder then selects round-half-even, which
+        // for the odd divisor 255 has no exact tie (the donor's np.round still
+        // matches for every integer accumulator).
+        logic [31:0] y, q, r;
+        logic [63:0] product;
         begin
             if (value <= 0) requant = 8'd0;
             else begin
-                q = value / 255;
-                r = value % 255;
-                // round half to even, matching the donor np.round reference.
-                if ((2 * r > 255) || (2 * r == 255 && (q % 2) != 0)) q = q + 1;
-                if (q > 255) q = 255;
+                y = 32'(value);
+                product = 64'(y) * 64'h0000_0000_8080_8081;
+                q = 32'(product >> 39);
+                r = y - q * 32'd255;
+                if (r >= 32'd255) begin
+                    q = q + 32'd1;
+                    r = r - 32'd255;
+                end
+                if ((2 * r > 255) || (2 * r == 255 && (q[0] != 1'b0))) q = q + 32'd1;
+                if (q > 32'd255) q = 32'd255;
                 requant = 8'(q);
             end
         end
