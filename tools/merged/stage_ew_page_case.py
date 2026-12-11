@@ -132,6 +132,37 @@ def conv_bank_map(case_dir: Path) -> dict[str, int]:
     bank['command'] = bank['task'] = max(bank['command'], 0x0000_9000)
     return bank
 
+
+def int8_conv_bank_map(job: dict, case_dir: Path) -> dict[str, int]:
+    """Collision-free 64 KiB placement for a captured INT8 conv job.
+
+    Explicit staging half of the INT8 bias contract: input, weight, out and
+    bias are packed from 0x1000 with 4 KiB operand alignment; the command BO
+    is placed above them (never below 0x9000). The default conv_bank_map still
+    has no bias bank and refuses; callers must pass --int8-bias to opt in, and
+    the RTL requant/output path remains unsupported.
+    """
+    sizes = {row['name']: int(row['size']) for row in job['buffers']}
+    required = ('input', 'weight', 'bias', 'out')
+    if set(sizes) != set(required):
+        raise SystemExit(f'INT8 placement expects exactly {required}, got {sorted(sizes)}')
+    command_bytes = (case_dir / 'regcmd.bin').stat().st_size
+    bank: dict[str, int] = {}
+    cursor = 0x0000_1000
+    for name in ('input', 'weight', 'out', 'bias'):
+        align = 0x1000 if name in ('input', 'weight', 'out') else 64
+        cursor = (cursor + align - 1) // align * align
+        bank[name] = cursor
+        cursor += sizes[name]
+    command = (cursor + 63) // 64 * 64
+    command = max(command, 0x0000_9000)
+    if command + command_bytes > 0x0001_0000:
+        raise SystemExit(f'INT8 placement leaves the 64 KiB window: command 0x{command:04x} '
+                         f'+ {command_bytes} bytes')
+    bank['command'] = bank['task'] = command
+    return bank
+
+
 BANK_GEMM = {
     'input': 0x0000_1000,
     'a': 0x0000_1000,
@@ -252,6 +283,9 @@ def main(argv: list[str]) -> int:
     ap.add_argument('--case', required=True)
     ap.add_argument('--out-dir', required=True)
     ap.add_argument('--tag', default=None, help='hex filename prefix (default: case)')
+    ap.add_argument('--int8-bias', action='store_true',
+                    help='stage the captured INT8 bias BO at a collision-free bank '
+                         '(offline; RTL requant/output remains unsupported)')
     args = ap.parse_args(argv)
 
     case_dir = FAMILIES[args.family] / args.case
@@ -269,6 +303,12 @@ def main(argv: list[str]) -> int:
     else:
         bank_map = BANK
     job = json.loads((case_dir / 'job.json').read_text())
+    if args.int8_bias:
+        if args.family != 'conv-simple':
+            raise SystemExit('--int8-bias is only defined for conv-simple captures')
+        if not any(row['name'] == 'bias' for row in job['buffers']):
+            raise SystemExit('--int8-bias requires a declared bias buffer')
+        bank_map = int8_conv_bank_map(job, case_dir)
     out = Path(args.out_dir)
     out.mkdir(parents=True, exist_ok=True)
     tag = args.tag or args.case

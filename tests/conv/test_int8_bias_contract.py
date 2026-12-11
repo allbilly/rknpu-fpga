@@ -225,6 +225,44 @@ class Int8BiasContract(unittest.TestCase):
                 self.assertEqual(word & 0xFFFF, 0x5020)
                 self.assertEqual((word >> 16) & 0xFFFFFFFF, 0x4000)
 
+    def test_gated_int8_bias_bank_and_qword_61(self):
+        from tools.merged.stage_ew_page_case import int8_conv_bank_map
+        for case in CASES:
+            with self.subTest(case=case), tempfile.TemporaryDirectory(prefix='int8-bank-') as tmp:
+                result = subprocess.run(
+                    [sys.executable, str(ROOT / 'tools/merged/stage_ew_page_case.py'),
+                     '--family', 'conv-simple', '--case', case,
+                     '--out-dir', tmp, '--int8-bias'],
+                    cwd=ROOT, capture_output=True, text=True, timeout=120)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                meta = json.loads((pathlib.Path(tmp) / f'{case}_meta.json').read_text())
+                buffers = {row['name']: row for row in meta['buffers']}
+                self.assertEqual(set(buffers), {'input', 'weight', 'bias', 'out'})
+                self.assertEqual(meta['start_amount_qwords'], 70)
+                self.assertEqual(meta['raw_bo_qwords'], 70)
+                words = [int(x, 16) for x in
+                         (pathlib.Path(tmp) / f'{case}_cmd_words.hex').read_text().split()]
+                self.assertEqual(len(words), 140)
+                word = words[122] | (words[123] << 32)
+                bias_bank = int(buffers['bias']['bank'], 16)
+                self.assertEqual(word >> 48, 0x2001)
+                self.assertEqual(word & 0xFFFF, 0x5020)
+                self.assertEqual((word >> 16) & 0xFFFFFFFF, bias_bank)
+                self.assertTrue((pathlib.Path(tmp) / f'{case}_bias_words.hex').is_file())
+                self.assertEqual(len(meta['patches_applied']), 4)
+                bank = int8_conv_bank_map(
+                    json.loads((case_dir(case) / 'job.json').read_text()), case_dir(case))
+                self.assertGreaterEqual(bank['command'], 0x9000)
+                ranges = [(int(row['bank'], 16),
+                           int(row['bank'], 16) + int(row['bytes']))
+                          for row in meta['buffers']]
+                ranges.append((bank['command'], bank['command'] + 560))
+                for i in range(len(ranges)):
+                    for j in range(i + 1, len(ranges)):
+                        s1, e1 = ranges[i]
+                        s2, e2 = ranges[j]
+                        self.assertFalse(s1 < e2 and s2 < e1)
+
     def test_conv_bank_map_has_no_bias_bank(self):
         from tools.merged.stage_ew_page_case import conv_bank_map
         bank = conv_bank_map(case_dir(CASES[0]))

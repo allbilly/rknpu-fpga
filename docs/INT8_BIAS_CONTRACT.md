@@ -84,8 +84,23 @@ QWORD 61 with target/register `0x2001:0x5020` unchanged.
 binding, stager refusal, no-bias bank, decoder rejection, captured requant
 fields, exact device oracle, QWORD-61 relocation).
 
-The RTL bias-read/requant/output path is still **not implemented**; the two
-cases remain explicitly skipped until it is.
+## Host staging (gated)
+
+`tools/merged/stage_ew_page_case.py --family conv-simple --case <case> --int8-bias`
+now computes a collision-free 64 KiB placement for input/weight/out/bias, stages
+the 128 B / 256 B bias BO, resolves QWORD 61 to `0x2001:0x5020`, and emits the
+70-word command with `START_AMOUNT=70`. The placement for the two captures:
+5x5 bias `0xf400`, command above it; depthwise bias `0x5200`, command `0x9000`.
+The **default** stager still refuses `buffer 'bias' has no aperture bank mapping`;
+the opt-in is required until the RTL can consume the bias.
+
+`tests/conv/test_int8_bias_contract.py` now has **8/8 PASS**, including the gated
+bank/QWORD-61 staging and no-overlap checks. This proves the host relocation,
+not execution.
+
+The RTL bias-read/requant/output path is still **not implemented**; the 70-QWORD
+decoder still rejects the family and the two cases remain explicitly skipped
+until the RTL lands.
 
 ## Current fail-closed behaviour (verified)
 
