@@ -59,6 +59,34 @@ interpret them as an INT8 bias/requant contract.
 `tests/conv/test_int8_bias_contract.py` binds these values, the bias pointer,
 the stager refusal and the decoder rejection (5/5 tests).
 
+## Donor evidence (exact)
+
+`/home/fedora/rk3588/examples/kernel_6_18/simple_conv.py` (and the archived
+`build/reference/rk3588/...` copy) defines:
+
+- `reg.RDMA_BS_BASE_ADDR = 0x5020` (line 169) — the QWORD-61 target/register.
+- `pack_biases()` (lines 463-475): `packed = bias - correction`,
+  `correction = Σ (weight - WEIGHT_ZERO_POINT) * (INPUT_ZERO_POINT - 0x80)`;
+  with the source constants `INPUT/WEIGHT_ZERO_POINT=0`, this is
+  `packed_bias = bias + 128·Σ logical_weight`.
+- `expected_output()` (lines 705-727): `acc = bias + Σ input·weight`;
+  `logical = clip(round(acc * (INPUT_SCALE·WEIGHT_SCALE/OUTPUT_SCALE)), 0, 255)`
+  with all scales `1/255`; output raw `(logical-0x80)&0xff` in `[g][x][y][16]`.
+
+The effective packed arithmetic is therefore
+`acc = packed_bias + Σ (input_raw_signed)·(weight_raw+128)`, which equals
+`bias + Σ logical_input·logical_weight`. The new oracle test reproduces both
+device `expected.bin` streams **byte-exactly**: 0/512 and 0/2304 mismatches.
+The host `apply_patches()` relocation also writes the resolved bias address into
+QWORD 61 with target/register `0x2001:0x5020` unchanged.
+
+`tests/conv/test_int8_bias_contract.py` now has **7/7 PASS** (capture/patch
+binding, stager refusal, no-bias bank, decoder rejection, captured requant
+fields, exact device oracle, QWORD-61 relocation).
+
+The RTL bias-read/requant/output path is still **not implemented**; the two
+cases remain explicitly skipped until it is.
+
 ## Current fail-closed behaviour (verified)
 
 - `tools/merged/stage_ew_page_case.py --family conv-simple` refuses both cases:

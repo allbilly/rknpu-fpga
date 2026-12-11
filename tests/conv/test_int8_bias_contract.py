@@ -123,6 +123,108 @@ class Int8BiasContract(unittest.TestCase):
                     self.assertEqual(word & 0xFFFF, register, index)
                     self.assertEqual((word >> 16) & 0xFFFFFFFF, value, index)
 
+    def test_device_oracle_is_reproduced_exactly(self):
+        # Donor effective arithmetic: packed_bias + sum(input_raw_signed *
+        # (weight_raw+128)) == bias + sum(logical_input*logical_weight);
+        # logical = round(acc/255) clipped, raw = (logical-0x80)&0xff.
+        # This reproduces both device expected.bin streams byte-exactly.
+        for case, shape in (
+                ('simple_conv_int8_5x5_c8_h8_w8_oc32',
+                 dict(in_c=8, in_h=8, in_w=8, out_c=32, kh=5, kw=5, depth=False)),
+                ('simple_conv_int8_depthwise_3x3_c64_h8_w8_oc64_g64',
+                 dict(in_c=64, in_h=8, in_w=8, out_c=64, kh=3, kw=3, depth=True))):
+            with self.subTest(case=case):
+                got = self._donor_raw(case, **shape)
+                expected = (case_dir(case) / 'expected.bin').read_bytes()
+                self.assertEqual(len(got), len(expected))
+                mismatches = [i for i, (a, b) in enumerate(zip(got, expected)) if a != b]
+                self.assertEqual(mismatches, [], f'{case}: {mismatches[:5]}')
+
+    def _donor_raw(self, case, *, in_c, in_h, in_w, out_c, kh, kw, depth):
+        directory = case_dir(case)
+        inp = (directory / 'input.bin').read_bytes()
+        wt = (directory / 'weight.bin').read_bytes()
+        bp = (directory / 'bias.bin').read_bytes()
+        rin = [[[0] * in_c for _ in range(in_h)] for _ in range(in_w)]
+        n = 0
+        for u in range((in_c + 15) // 16):
+            for x in range(in_w):
+                for y in range(in_h):
+                    for c in range(16):
+                        ic = c + u * 16
+                        raw = inp[n]
+                        n += 1
+                        if ic < in_c:
+                            rin[x][y][ic] = raw - 256 if raw >= 128 else raw
+        if not depth:
+            valid_ic = min(max(in_c, 16), 32)
+            oc = ((out_c + 1) // 2) * 2
+            weights = [[[[0] * in_c for _ in range(kh)] for _ in range(kw)]
+                       for _ in range(out_c)]
+            n = 0
+            for oo in range((oc + 31) // 32):
+                for x in range(kw):
+                    for y in range(kh):
+                        for oi in range(min(oc - oo * 32, 32)):
+                            for ij in range(valid_ic):
+                                raw = wt[n]
+                                n += 1
+                                oi2, ic2 = oo * 32 + oi, ij
+                                if oi2 < out_c and ic2 < in_c:
+                                    weights[oi2][x][y][ic2] = (raw + 128) & 0xFF
+        else:
+            weights = [[[0] * out_c for _ in range(kh)] for _ in range(kw)]
+            n = 0
+            for x in range(kw):
+                for y in range(kh):
+                    for ij in range(64):
+                        raw = wt[n]
+                        n += 1
+                        if ij < out_c:
+                            weights[x][y][ij] = (raw + 128) & 0xFF
+        bias = [int.from_bytes(bp[i * 4:i * 4 + 4], 'little', signed=True)
+                for i in range(out_c)]
+        out_h, out_w = in_h - kh + 1, in_w - kw + 1
+        logical = [[[0] * out_c for _ in range(out_w)] for _ in range(out_h)]
+        for oc_idx in range(out_c):
+            for oy in range(out_h):
+                for ox in range(out_w):
+                    acc = bias[oc_idx]
+                    for ky in range(kh):
+                        for kx in range(kw):
+                            if depth:
+                                acc += rin[ox + kx][oy + ky][oc_idx] *                                        weights[kx][ky][oc_idx]
+                            else:
+                                for ic in range(in_c):
+                                    acc += rin[ox + kx][oy + ky][ic] *                                            weights[oc_idx][kx][ky][ic]
+                    logical[oy][ox][oc_idx] = max(0, min(255, round(acc / 255.0)))
+        raw = bytearray()
+        for group in range((out_c + 15) // 16):
+            for x in range(out_w):
+                for y in range(out_h):
+                    for c in range(16):
+                        oc_idx = group * 16 + c
+                        raw.append(((logical[y][x][oc_idx] - 128) & 0xFF)
+                                   if oc_idx < out_c else 0)
+        return bytes(raw)
+
+    def test_qword_61_value32_relocation_writes_the_bias_address(self):
+        from tools.merged.stage_ew_page_case import apply_patches
+        for case in CASES:
+            with self.subTest(case=case):
+                job = json.loads((case_dir(case) / 'job.json').read_text())
+                raw = (case_dir(case) / 'regcmd.bin').read_bytes()
+                resolved = {'input': 0x1000, 'weight': 0x2000,
+                            'out': 0x3000, 'bias': 0x4000}
+                patched, record = apply_patches(raw, job, resolved)
+                bias_records = [row for row in record if row['buffer'] == 'bias']
+                self.assertEqual(len(bias_records), 1)
+                self.assertEqual(bias_records[0]['regcmd_index'], 61)
+                word = qword(patched, 61)
+                self.assertEqual(word >> 48, 0x2001)
+                self.assertEqual(word & 0xFFFF, 0x5020)
+                self.assertEqual((word >> 16) & 0xFFFFFFFF, 0x4000)
+
     def test_conv_bank_map_has_no_bias_bank(self):
         from tools.merged.stage_ew_page_case import conv_bank_map
         bank = conv_bank_map(case_dir(CASES[0]))
