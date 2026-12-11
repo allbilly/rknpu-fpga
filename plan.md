@@ -804,6 +804,7 @@ bounded compatibility, not full RK3588 equivalence.
 | Corpus reporting | Final-source Verilator sweep `build/unified-image/dispatcher-corpus-pool-selector-final-20261114/corpus-report.json` finishes 45/57 manifest entries (45/47 runnable, 10 skipped); status `INCOMPLETE_OR_FAILED_SWEEP`. All runnable conv-simple FP16 cases, 15 EW-int, 4 GEMM and 19 pooling cases pass. Two READY INT8 cases explicitly fail staging because bias has no aperture mapping; ten entries remain skipped/blocked. The report records source revision `054a3a3b4043556515773ed8afe6e747c0f8522b`, Verilator 5.055 devel, Python 3.12.3, source hashes, per-case seed 42 where applicable, and no source changes during the run. This sweep does not cover all 116 ledger cases; corpus acceptance remains false |
 | Unified bitstream | Prior disp9 package exists but predates current fixes | Fresh build and timing/DRC/route evidence for final sources |
 | FPGA execution | No final-image corpus qualification | Authorized volatile load and complete corpus run on the same image |
+| PCIe / tinygrad backend | **NOT STARTED (long-term; not blocking the current conv rearm fix).** PCIe RTL pieces exist (`rtl/host/rk_axil_frame_mailbox.sv`, `rk_pcie_jtag_frame_frontend.sv`, reset/epoch/owner mux, `fpga/ypcb_pcie.xdc`) and a native RTL replay of JTAG-stage/PCIe-execute retained BOs passed, but `ypcb_unified_top` is JTAG-only: no XDMA/hard PCIe endpoint, qualified CDC/reset, MIG/DDR, host driver or tinygrad backend. `~/tinygrad/tinygrad/runtime/ops_rockchip.py` targets the RK3588 DRM/IOMMU/CNA-DPU ABI, not the FPGA raw-frame mailbox | Define PCIe memory/queue/IRQ/ownership; integrate endpoint+BAR+DMA into a PCIe/JTAG unified image; qualify CDC/reset/link; add DDR/MIG for >64 KiB; implement a tinygrad `Device`/`Allocator`/`Program` against the FPGA raw-frame/RKOP ABI; validate one op end-to-end, then the supported subset. Do not emulate the RKNPU DRM ABI unless separately justified |
 
 Evidence starting points: `docs/CONV_RUNTIME_ENGINE.md`,
 `tests/conv/test_conv_runtime_fp32_pack_contract.py`,
@@ -828,6 +829,19 @@ The historical 104/114 result is not current acceptance. Older statements in
 `tools/merged/README.md` describe earlier stages; reconcile them with current
 sources as milestones close. `docs/REVIEW_AND_PLAN.md` also contains a separate
 older inference/maintenance program; it does not replace this delivery goal.
+
+### PCIe / tinygrad RTL — tracked TODO (long-term; not blocking section 6)
+
+This is a recorded work package, not a current acceptance gate. The conv rearm
+fix and the section-6 hardware suite do not depend on it.
+
+- [ ] **Contract:** BAR map, command/completion queues, IRQ vs poll, ownership/epoch, 32/64-bit policy, timeouts, reset/recovery; keep JTAG usable.
+- [ ] **PCIe endpoint RTL:** integrate 7-series PCIe hard IP/XDMA + BAR + DMA + asynchronous PCIe↔UI crossing into a unified top; actual IP/CDC/reset qualification, not just the native replay.
+- [ ] **Memory:** DDR/MIG (or a larger on-card buffer) so BOs exceed the 64 KiB BRAM window; allocator/address translation.
+- [ ] **Host runtime:** device node, mmap/DMA, doorbell/queue, IRQ; do not claim the raw-frame mailbox is a complete runtime.
+- [ ] **tinygrad backend:** a new `Device`/`Allocator`/`Buffer`/`Program` path (e.g. `RKNPU_FPGA`) that stages raw command QWORDs + BOs, submits RKOP descriptors, polls/reads back, and fails closed on unsupported shapes.
+- [ ] **Qualification:** one op (GEMM or conv) with complete-BO comparison over PCIe on hardware, then the supported six-family subset; record timing/thermal/perf.
+- [ ] **Explicit non-goal for now:** emulating `/dev/dri/card1` + `DRM_IOCTL_RKNPU_SUBMIT` + IOMMU domains; only revisit if a concrete compatibility requirement justifies the shim.
 
 ## 1. Freeze the actual coverage target
 
