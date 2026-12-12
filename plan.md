@@ -1930,3 +1930,5 @@ render: source tag **`eca069d1`**, manifest
 `eca069d1efc20ee38096f42c74d977e7d0d8bbb6ee9c834247e0009a69c0cceb`. Rebuild
 `build/merged-image/synth-20261212T005026Z` is running; the loaded
 `a1bb2caf…` image is **not** INT8 acceptance and will be replaced.
+
+**Rebuild status:** the fixed-source build `build/merged-image/synth-20261212T005026Z` reached the 7200 s wrapper cap with Vivado still running (same established finalize path). A background finalizer waits for Vivado to exit, re-hashes the 97 sources, parses timing/DRC/routing and accepts the bitstream. The card remains on the previous `a1bb2caf…` image; no further hardware run is claimed until the fixed image is loaded.
