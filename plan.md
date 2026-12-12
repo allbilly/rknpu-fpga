@@ -1962,3 +1962,5 @@ render: source tag **`eca069d1`**, manifest
 - **Build:** source tag **`d0a10dc4`**, manifest `d0a10dc4a8f3eb2d01b40e2122d7d8d516c93fe1346ebb2568a3e0aded9a4591`; `build/merged-image/synth-20261212T080259Z` is running. The loaded `60c87e5f…` image still supports only pool page 0; the hardware 19-page corpus must run on the new image.
 
 **Pool-selector effect on the skip list:** the 20 pooling skips drop to **2** (the two `BLOCKED` zero-write cases `fp32_max_k2s2_zero_write_c4_h2w2` and `int32_max_k2s2_zero_write_c4_h2w2`). The remaining explicit skips are therefore **8**: those 2 pooling BLOCKED cases and the 6 conv skips (5 BLOCKED geometries + 1 engine-refused). The 19 READY pooling pages are now staged and routed through RKOP `PAGE_INDEX`; the hardware comparison is pending on the `d0a10dc4` image.
+
+**Build status (d0a10dc4):** `synth-20261212T080259Z` reached the 7200 s wrapper cap with Vivado still in opt/place. A background finalizer waits for Vivado to exit, re-hashes the 97 sources and applies the timing/DRC/bitstream gates. The card remains on `60c87e5f…` (INT8 accepted, pool page 0 only); no 19-page hardware claim until the new image is loaded.
