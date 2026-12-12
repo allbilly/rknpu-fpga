@@ -37,6 +37,7 @@ module rk_ppu_pool_corpus_dma #(
     output logic        done,
     output logic        error,
     output logic [7:0]  error_code,
+    output logic [31:0] debug_state,
     input  logic        result_ready,
     // Elaboration constants the page publishes as read-only registers.
     output logic [31:0] device_id,
@@ -180,6 +181,20 @@ module rk_ppu_pool_corpus_dma #(
     assign done = rst_n && state_q == ST_FINISH && result_ready;
     assign busy = rst_n && state_q != ST_IDLE && state_q != ST_FINISH &&
                   state_q != ST_FAILED;
+    // Read-only hardware debug snapshot (AXI 0x30). It is diagnostic only and
+    // does not participate in the job. Fields: [3:0] state, [4] leaf_in_ready,
+    // [5] leaf_out_valid, [6] leaf_out_last, [7] in_pending, [8] out_pending,
+    // [9] leaf_rst_n, [10] gate_rst_n, [15:11] in_atom_q, [20:16]
+    // out_atom_q_done, [21] profile_valid, [22] profile_error, [23] error,
+    // [24] done, [25] start_ready, [26] busy, [31:27] zero.
+    assign debug_state = {
+        5'b0, busy, start_ready, done, error,
+        profile_error, profile_valid,
+        out_atom_q_done, in_atom_q,
+        gate_rst_n, leaf_rst_n,
+        out_pending_q, in_pending_q,
+        leaf_out_last, leaf_out_valid, leaf_in_ready,
+        state_q};
 
     function automatic logic in_aperture(
         input logic [31:0] address,
@@ -559,6 +574,7 @@ module rk_ppu_pool_corpus_axi #(
     logic [7:0]  engine_error_code;
     logic [31:0] device_id, fixture_crc32;
     logic [4:0]  fixture_index;
+    logic [31:0] engine_debug;
 
     assign writable = !active && !launch_pending && !result_valid &&
                       !engine_error && !engine_busy;
@@ -639,7 +655,7 @@ module rk_ppu_pool_corpus_axi #(
                     // Read-only: explicit SLVERR, never a silent accept. The new
                     // identity registers are read-only as well.
                     32'h00, 32'h04, 32'h08, 32'h1c, 32'h20, 32'h24,
-                    32'h28, 32'h2c: s_axil_bresp <= 2'b10;
+                    32'h28, 32'h2c, 32'h30: s_axil_bresp <= 2'b10;
                     default: s_axil_bresp <= 2'b11;
                 endcase
             end
@@ -660,6 +676,7 @@ module rk_ppu_pool_corpus_axi #(
                     32'h24: s_axil_rdata <= {24'd0, result_code};
                     32'h28: s_axil_rdata <= {27'd0, fixture_index};
                     32'h2c: s_axil_rdata <= fixture_crc32;
+                    32'h30: s_axil_rdata <= engine_debug;
                     default: s_axil_rresp <= 2'b11;
                 endcase
             end
@@ -686,6 +703,7 @@ module rk_ppu_pool_corpus_axi #(
         .quiescent(), .idle_quiet(),
         .busy(engine_busy), .done(engine_done),
         .error(engine_error), .error_code(engine_error_code),
+        .debug_state(engine_debug),
         .result_ready(1'b1),
         .device_id, .fixture_crc32, .fixture_index,
         .mem_req_valid, .mem_req_ready, .mem_req_write, .mem_req_addr,
