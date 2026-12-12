@@ -1,11 +1,13 @@
 # INT8 conv RTL plan — 70-QWORD decode, integer MAC, bias/requant
 
-Status: **Stages 1-3 implemented.** The host bias bank, QWORD-61 relocation and
-exact device oracle are done (`docs/INT8_BIAS_CONTRACT.md`, 8/8 tests). The
-70-QWORD decoder, integer MAC/bias/requant core and page/top integration pass
-their directed simulation gates. The fresh bitstream and hardware complete-BO
-comparisons are Stage 4 and are not claimed until they run. The two READY
-cases remain skipped on hardware until then.
+Status: **Stages 1-4 complete; both READY INT8 cases are hardware-accepted.**
+The host bias bank, QWORD-61 relocation and exact device oracle are done
+(`docs/INT8_BIAS_CONTRACT.md`, 8/8 tests). The 70-QWORD decoder, integer
+MAC/bias/requant core and page/top integration pass their directed simulation
+gates. On the fixed `eca069d1` image, the 5x5 case is **512/512** bytes and the
+depthwise case **2304/2304** bytes byte-exact against the device captures, with
+the output tails untouched. The six-op FP16 suite and the 28-case corpus both
+PASS. No other hardware capability is claimed.
 
 ## Fixed contract (from the captures and donor)
 
@@ -137,3 +139,22 @@ Simulation after the fix: core+engine **4/4 PASS in Icarus and Verilator**
 **PASS captured=54**. New source tag `eca069d1`; rebuild
 `build/merged-image/synth-20261212T005026Z` is pending. The loaded `a1bb2caf…`
 image is not INT8 acceptance.
+
+
+## Stage 4 acceptance — fixed image on the card
+
+The first hardware image (`a1bb2caf…`) exposed the halfword-alignment defect
+above. The fixed image (`60c87e5f…`, tag `eca069d1`) was built, finalized PASS
+(WNS +1.006 ns, 257,204 LUTs, 0 routing/DRC errors) and volatile-loaded
+(`USR_ACCESS=eca069d1`). Results:
+
+- Six-op FP16 suite **PASS**, 41 checks.
+- Corpus **PASS**, 63 checks, **28/28 comparisons**.
+- `simple_conv_int8_5x5_c8_h8_w8_oc32`: **512/512 byte-exact**, tail canary untouched.
+- `simple_conv_int8_depthwise_3x3_c64_h8_w8_oc64_g64`: **2304/2304 byte-exact**, tail canary untouched.
+- No flash, no fabric reset; bridge clean exit; no `hw_server`/lease left.
+
+The two INT8 cases are removed from the hardware skip list. The remaining 26
+skips are the 5 BLOCKED conv geometries, the engine-refused conv case and the
+20 pooling manifest cases outside the fixed page-0 descriptor; none is an INT8
+case.
