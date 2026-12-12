@@ -36,7 +36,8 @@ integrity inputs, not Verilog compilation inputs.
 
 ## Descriptor-to-page matrix
 
-Every descriptor carries the raw `CMD_ADDR`, `CMD_AMOUNT` and `TAG`. The
+Every descriptor carries the raw `CMD_ADDR`, `CMD_AMOUNT` and `TAG`, plus the
+optional RKOP `PAGE_INDEX` register at `0x34` (OP_POOL only, 0..18). The
 dispatcher forwards address/amount unchanged to the selected slot; the
 sequencer writes ACK, address, amount, tag and launch to the selected engine
 page. Page-specific decoders remain responsible for stricter alignment,
@@ -45,16 +46,18 @@ length, command grammar and BO bounds.
 | OP / slot | Page and base | Raw command/data memory | Completion, error and task count |
 |---|---|---|---|
 | `0` CONV / 0 | Runtime conv control page `0x0001_0000` | Command BO and operands in shared BRAM `0x0000_0000..0x0000_FFFF`. The accepted raw families are 52-QWORD conv-simple and 54-QWORD vendor streams; 70 is only the fetch-capacity ceiling, not an admitted INT8 format. Address must be 8-byte aligned and fit the page's low-address limit. | `page_done`, `page_error`, `page_error_code`; count comes from the held result QWORD. The page's COMMAND=2 is an idle-valued write, not a sticky result ACK; the final COMMAND=1 pulse releases DONE/ERR for the next launch. |
-| `1` POOL / 4 | Pool band at `0x0004_0000`, 19 × 4 KiB | Command BO and operands in shared BRAM. The dispatch test case uses command `0`, input `0x1000`, output `0x2000`, and 28 QWORDs. **The top selects result page 0 only** (`POOL_DISPATCH_PAGE_INDEX=0`); command address is not a page selector. | The band snapshots its separate dispatch page selector, then forwards the selected child's IRQ/error/code/task count. Host AW/AR selection is independent. |
+| `1` POOL / 4 | Pool band at `0x0004_0000`, 19 × 4 KiB | Command BO and operands in shared BRAM (the proven runners use command `0`, input `0x1000`, output `0x2000`; amounts are 26 or 28 QWORDs). The RKOP `PAGE_INDEX` register (`0x34`) selects 0..18; `CMD_ADDR` remains the raw command-BO address and is **not** a page selector. The sequencer base is `0x0004_0000 + page*4096`. | The band snapshots the dispatcher's latched `job_page_index` at start, then forwards that child's IRQ/error/code/task count. Host AW/AR selection is independent. Out-of-range pages are refused with code `0x09`; a nonzero page on a non-pool OP is refused with `0x0a`. |
 | `2` GEMM / 1 | GEMM page `0x0001_1000` | Shared BRAM. `START_AMOUNT=45` is the body count, not the 50-QWORD/400-byte BO extent. The DMA fetches body plus four tail QWORDs (0–48); QWORD 49 is zero padding. It checks the stricter 16-byte command alignment and bound. | Completion uses held page IRQ; real latched error/code and held result-task count are wired to the dispatcher. |
 | `3` EW-FP16 / 2 | EW page `0x0002_3000`; sparse EW aperture `0x1000_0000..0x100F_FFFF` | Raw command BO and operands use the sparse aperture (stager banks include A `0x1000_1000`, B `0x1002_0000`, output `0x1004_0000`, command `0x100E_0000`). Initial amount includes the terminal framing; linked-task semantics are decoded by `rk_ew_dma`. | EW page busy is forwarded directly to slot 2 even though the aggregate `page_busy[PG_EW]` is deliberately tied low. Held page IRQ, error/code and completed-task count are used. |
 | `4` EW-INT / 3 | EW-INT page `0x0002_4000`; sparse aperture `0x1100_0000..0x110F_FFFF` | Stager banks include A `0x1100_1000`, B `0x1100_2000`, output `0x1100_3000`, command `0x1100_4000`. Page admits only its captured 18/31/44-QWORD forms and bounds the command BO. | Real page busy/done/error/code and success-only task count are wired. |
 | `5` FDIV / 5 | Same EW page and aperture as OP 3 | Same raw EW DMA framing/bounds; the unchanged EW command stream selects FDIV through its encoded operation/configuration. | Same page IRQ/error/code/task count as OP 3; real EW busy is also forwarded to slot 5. |
 
-The base of the sequencer launch writes is selected by a fixed slot-to-page
-table. Pool slot 4 uses the band base; there is no descriptor field for choosing
-one of its 19 pages. GEMM's amount/BO distinction is deliberate and source
-checked by `docs/GEMM_FP32_AXI_PAGE.md` and the runner.
+The base of the sequencer launch writes is selected by the slot-to-page table.
+For pool slot 4 the base is `POOL_BAND_BASE + job_page_index*4096`; the same
+latched index drives the band's result selector. `docs/POOL_PAGE_SELECTOR.md`
+records the register/range contract and the 19-page mapping. GEMM's amount/BO
+distinction is deliberate and source checked by
+`docs/GEMM_FP32_AXI_PAGE.md` and the runner.
 
 ## Page map and bus wiring
 

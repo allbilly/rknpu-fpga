@@ -28,12 +28,19 @@ class UnifiedTopMixedContractTests(unittest.TestCase):
         descriptor_write = BENCH.index('write_word(PAGE_RKOP + 32\'h10, op);', ack)
         self.assertLess(ack, descriptor_write)
 
-    def test_pooling_is_fixed_to_the_generated_page_zero_case(self):
+    def test_mixed_smoke_uses_page_zero_and_the_rkop_selector_is_wired(self):
+        # The mixed simulation smoke still runs pool page 0; the hardware corpus
+        # exercises all 19 READY pages through the same RKOP PAGE_INDEX selector.
         self.assertIn('fp16_avg_global_k3x5_valid_c8_h3w5', RUNNER)
         self.assertIn('pool_table.corpus_cases()[0] != POOL_CASE', RUNNER)
         top = (ROOT / 'fpga/ypcb_unified_top.sv').read_text()
-        self.assertIn('POOL_DISPATCH_PAGE_INDEX = 0', top)
-        self.assertIn('.dispatch_page_index(32\'(POOL_DISPATCH_PAGE_INDEX))', top)
+        op = (ROOT / 'rtl/rk_op_dispatch.sv').read_text()
+        self.assertIn("R_PAGE_INDEX = 32'h34", op)
+        self.assertIn('output logic [31:0] job_page_index', op)
+        self.assertIn('.job_page_index(disp_job_page_index)', top)
+        self.assertIn('.dispatch_page_index(disp_job_page_index)', top)
+        self.assertIn('disp_job_page_index << 12', top)
+        self.assertNotIn('POOL_DISPATCH_PAGE_INDEX', top)
         self.assertIn('MIX_POOL_COMMAND = 32\'h0000_0000', BENCH)
         self.assertIn('MIX_POOL_INPUT  = 32\'h0000_1000', BENCH)
         self.assertIn('MIX_POOL_OUTPUT = 32\'h0000_2000', BENCH)

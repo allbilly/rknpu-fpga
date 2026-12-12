@@ -20,6 +20,10 @@
 //   word 1  CMD_ADDR    address of the RAW command BO (passed through verbatim)
 //   word 2  CMD_AMOUNT  exact QWORD count of that command BO (verbatim)
 //   word 3  TAG         echoed on completion
+//   word 4  PAGE_INDEX  OP_POOL only: 0..N_POOL_PAGES-1 band page selector.
+//                       It is a SEPARATE register (0x34), not part of CMD_ADDR;
+//                       the raw command address remains verbatim. It must be 0
+//                       for every non-pool OP (0x0a otherwise).
 //
 // BINDING RULES (AGENTS.md), enforced here rather than documented and hoped for:
 //   * The descriptor carries the RAW command BO address and QWORD count
@@ -46,6 +50,8 @@
 //   0x07  selected engine/page path failed (ENG_CODE forwards the engine or
 //         launch-sequencer reason)
 //   0x08  completion watchdog: engine claimed busy but never done/error
+//   0x09  PAGE_INDEX out of range for OP_POOL
+//   0x0a  PAGE_INDEX nonzero for a non-pool OP (fail-closed, not ignored)
 //
 // The selected path's detailed code is NOT overwritten by 0x07; it is forwarded
 // in ENG_CODE so an engine fault or refused page-launch write stays diagnosable.
@@ -57,6 +63,9 @@
 module rk_op_dispatch #(
     // Engine instance count: each entry is one routable engine slot.
     parameter int unsigned NENGINES = 6,
+    // Number of pooling-band corpus pages (one 4 KiB page each). The pool OP
+    // range-checks PAGE_INDEX against this; the top passes the band's N_PAGES.
+    parameter int unsigned POOL_PAGES = 19,
     // "No engine can accept a job for this long" -> explicit refusal.
     parameter int unsigned START_TIMEOUT_CYCLES = 4096,
     // "Engine claims busy but never finishes" -> explicit timeout.
@@ -108,7 +117,11 @@ module rk_op_dispatch #(
     output logic [7:0]  engine_error_code,  // detailed engine/page-path reason
     output logic [31:0] result_tag,
     output logic [31:0] result_tasks,
-    output logic [7:0]  result_engine   // which engine (index) ran, for proof
+    output logic [7:0]  result_engine,  // which engine (index) ran, for proof
+    // Latched PAGE_INDEX for the running descriptor. It is stable from the
+    // dispatcher's start pulse through completion; the top uses it both for the
+    // sequencer's pool-band page base and the band's result selector.
+    output logic [31:0] job_page_index
 );
     // OP encoding. Values are ABI: they are part of the contract the host and
     // the receipts agree on, so they must never be renumbered casually.
@@ -139,6 +152,7 @@ module rk_op_dispatch #(
     localparam logic [31:0] R_RES_CODE   = 32'h28;
     localparam logic [31:0] R_RES_ENGINE = 32'h2c;
     localparam logic [31:0] R_ENG_CODE   = 32'h30;
+    localparam logic [31:0] R_PAGE_INDEX = 32'h34;
 
     localparam logic [31:0] DEVICE_ID = 32'h524b4f50;  // "RKOP" -- op dispatch page
     localparam logic [31:0] ABI_VERSION = 32'h0001_0000;
@@ -150,6 +164,7 @@ module rk_op_dispatch #(
     logic [3:0]  write_strobe;
     logic [7:0]  op_q;
     logic [31:0] cmd_addr_q, cmd_amount_q, tag_q;
+    logic [31:0] page_index_q, job_page_index_q;
     logic        have_op_q, have_addr_q, have_amount_q;
 
     logic        busy_q;
@@ -244,6 +259,7 @@ module rk_op_dispatch #(
             write_address <= '0; write_data <= '0; write_prot <= '0; write_strobe <= '0;
             s_axil_bresp <= 2'b00; s_axil_rresp <= 2'b00; s_axil_rdata <= 32'h0;
             op_q <= 8'd0; cmd_addr_q <= 32'd0; cmd_amount_q <= 32'd0; tag_q <= 32'd0;
+            page_index_q <= 32'd0; job_page_index_q <= 32'd0;
             have_op_q <= 1'b0; have_addr_q <= 1'b0; have_amount_q <= 1'b0;
             busy_q <= 1'b0; eng_sel_q <= 3'd0; op_q_running <= 8'd0;
             launch_pending_q <= 1'b0;
@@ -290,6 +306,12 @@ module rk_op_dispatch #(
                                     err_q <= 1'b1; err_code_q <= 8'd3;
                                 end else if (!slot_is_present(sel_slot)) begin
                                     err_q <= 1'b1; err_code_q <= 8'd4;
+                                end else if ((op_q == OP_POOL) &&
+                                             (page_index_q >= 32'(POOL_PAGES))) begin
+                                    err_q <= 1'b1; err_code_q <= 8'd9;
+                                end else if ((op_q != OP_POOL) &&
+                                             (page_index_q != 32'd0)) begin
+                                    err_q <= 1'b1; err_code_q <= 8'd10;
                                 end else if (eng_busy[3'(sel_slot)]) begin
                                     // The engine is already running someone
                                     // else's job: this build allows one job at
@@ -300,6 +322,7 @@ module rk_op_dispatch #(
                                     busy_q <= 1'b1;
                                     eng_sel_q <= 3'(sel_slot);
                                     op_q_running <= op_q;
+                                    job_page_index_q <= page_index_q;
                                     launch_pending_q <= 1'b1;
                                     err_q <= 1'b0; err_code_q <= 8'd0;
                                     eng_code_q <= 8'd0; done_q <= 1'b0;
@@ -322,6 +345,7 @@ module rk_op_dispatch #(
                                     have_amount_q <= 1'b0;
                                     op_q <= 8'd0; cmd_addr_q <= 32'd0;
                                     cmd_amount_q <= 32'd0; tag_q <= 32'd0;
+                                    page_index_q <= 32'd0; job_page_index_q <= 32'd0;
                                 end
                             end else begin
                                 // Any other COMMAND value is an explicit refusal,
@@ -353,6 +377,10 @@ module rk_op_dispatch #(
                             if (writable) tag_q <= write_data;
                             else s_axil_bresp <= 2'b10;
                         end
+                        R_PAGE_INDEX: begin
+                            if (writable) page_index_q <= write_data;
+                            else s_axil_bresp <= 2'b10;
+                        end
                         R_DEVICE_ID, R_ABI, R_STATUS, R_RES_TAG, R_RES_TASKS,
                         R_RES_CODE, R_RES_ENGINE, R_ENG_CODE: begin
                             s_axil_bresp <= 2'b10;   // read-only
@@ -379,6 +407,7 @@ module rk_op_dispatch #(
                     R_RES_CODE:   s_axil_rdata <= {24'b0, err_code_q};
                     R_RES_ENGINE: s_axil_rdata <= {24'b0, res_engine_q};
                     R_ENG_CODE:   s_axil_rdata <= {24'b0, eng_code_q};
+                    R_PAGE_INDEX: s_axil_rdata <= page_index_q;
                     R_COMMAND:    s_axil_rresp <= 2'b10;   // write-only
                     default:      s_axil_rresp <= 2'b11;
                 endcase
@@ -440,5 +469,6 @@ module rk_op_dispatch #(
     assign result_tag = res_tag_q;
     assign result_tasks = res_tasks_q;
     assign result_engine = res_engine_q;
+    assign job_page_index = job_page_index_q;
     assign irq = rst_n && (done_q || err_q);
 endmodule

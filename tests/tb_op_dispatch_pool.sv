@@ -81,7 +81,10 @@ module tb_op_dispatch_pool;
     // Icarus rejects a use-before-declaration of a port expression, so the
     // declaration must precede the instance in BOTH simulators.
     integer page_idx;
-    logic [31:0] page_base;
+    wire [31:0] disp_job_page_index;
+    // The RKOP 0x34 PAGE_INDEX register drives both the sequencer page base and
+    // the band result selector. No separate bench-side page_base is used.
+    wire [31:0] page_base = POOL_BAND + (disp_job_page_index << 12);
 
     rk_op_dispatch #(.NENGINES(NENG), .START_TIMEOUT_CYCLES(64),
                      .JOB_TIMEOUT_CYCLES(800000)) disp (
@@ -103,7 +106,8 @@ module tb_op_dispatch_pool;
         .irq(irq), .busy(disp_busy), .done(disp_done), .error(disp_error),
         .error_code(disp_error_code), .engine_error_code(disp_engine_code),
         .result_tag(disp_result_tag), .result_tasks(disp_result_tasks),
-        .result_engine(disp_result_engine)
+        .result_engine(disp_result_engine),
+        .job_page_index(disp_job_page_index)
     );
 
     // ---- sequencer: descriptor -> the band page's launch registers ------
@@ -329,7 +333,7 @@ module tb_op_dispatch_pool;
     rk_ppu_pool_band_axi #(.N_PAGES(N_PAGES), .BAND_BASE(POOL_BAND)) band (
         .clk(clk), .rst_n(rst_n),
         .dispatch_start_valid(eng_start_valid[4]),
-        .dispatch_page_index(32'(page_idx)),
+        .dispatch_page_index(disp_job_page_index),
         // memory_ready must NOT depend on this band's own busy (circular: the
         // child's can_submit requires it, and busy only rises after a start).
         // The unified top gates it on the HOST bridge and the other engines --
@@ -601,7 +605,6 @@ module tb_op_dispatch_pool;
             expected_engine_code = 0;
         if (!$value$plusargs("EXPECTED_TASKS=%d", expected_tasks)) expected_tasks = 1;
         if (!$value$plusargs("PAGE=%d", page_idx)) page_idx = 0;
-        page_base = POOL_BAND + 32'(page_idx) * POOL_PAGE_STRIDE;
         for (i = 0; i < 8192; i = i + 1) begin
             c_img[i] = 0; in_img[i] = 0; oi_img[i] = 0;
         end
@@ -643,6 +646,8 @@ module tb_op_dispatch_pool;
         check(ok, "descriptor CMD_AMOUNT accepted");
         pg_write(32'h1c, 32'hF001_9A11, ok);
         check(ok, "descriptor TAG accepted");
+        pg_write(32'h34, 32'(page_idx), ok);
+        check(ok, $sformatf("descriptor PAGE_INDEX=%0d accepted", page_idx));
         pg_write(32'h0c, 32'd1, ok);
         check(ok, "descriptor SUBMIT accepted");
 

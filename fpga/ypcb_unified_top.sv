@@ -139,9 +139,10 @@ module ypcb_unified_top #(
     localparam logic [31:0] POOL_BAND_BASE       = 32'h0004_0000;
     localparam int unsigned POOL_BAND_PAGES      = 19;
     localparam int unsigned POOL_BAND_PAGE_BYTES = 4096;
-    // No raw descriptor field selects among corpus pages yet; unified dispatch
-    // is deliberately fixed to the generated sorted READY page 0.
-    localparam int unsigned POOL_DISPATCH_PAGE_INDEX = 0;
+    // The RKOP 0x34 PAGE_INDEX register selects the pool-band corpus page
+    // (0..POOL_BAND_PAGES-1). It is latched by the dispatcher for the running
+    // descriptor and used both for the sequencer's page base and the band's
+    // result selector. Non-pool OPs must leave it at 0 (dispatcher code 0x0a).
     localparam int unsigned POOL_BAND_BYTES      = POOL_BAND_PAGES * POOL_BAND_PAGE_BYTES;
     localparam logic [31:0] EW_APERTURE_BASE     = 32'h1000_0000;
     localparam logic [31:0] EWINT_APERTURE_BASE  = 32'h1100_0000;
@@ -454,6 +455,7 @@ module ypcb_unified_top #(
     wire        disp_irq, disp_busy, disp_done, disp_error;
     wire [7:0]  disp_error_code, disp_engine_code;
     wire [31:0] disp_result_tag, disp_result_tasks;
+    wire [31:0] disp_job_page_index;
     wire [7:0]  disp_result_engine;
 
     // Sequencer AXI master
@@ -529,7 +531,11 @@ module ypcb_unified_top #(
             endcase
         end
     endfunction
-    wire [31:0] seq_page_base = page_base_of(seq_active_slot);
+    // Pool slot 4 is a BAND: the descriptor's latched PAGE_INDEX selects the
+    // 4 KiB child window the sequencer writes (and the band's result selector).
+    // job_page_index is stable from the dispatcher start pulse through the job.
+    wire [31:0] seq_page_base = page_base_of(seq_active_slot) +
+        ((seq_active_slot == 4'd4) ? (disp_job_page_index << 12) : 32'd0);
 
     rk_op_dispatch_sequencer op_dispatch_seq (
         .clk(clk), .rst_n(reset_n),
@@ -643,7 +649,8 @@ module ypcb_unified_top #(
     // the page handshake. Keep the dispatcher watchdog above that (4 M cycles =
     // 84 ms at 50 MHz) while the host-side 30 s job timeout remains the outer
     // bound. FP16/GEMM/pool jobs finish far earlier.
-    rk_op_dispatch #(.NENGINES(NENG_DISP), .JOB_TIMEOUT_CYCLES(1 << 22)) op_dispatch (
+    rk_op_dispatch #(.NENGINES(NENG_DISP), .POOL_PAGES(POOL_BAND_PAGES),
+                     .JOB_TIMEOUT_CYCLES(1 << 22)) op_dispatch (
         .clk(clk), .rst_n(reset_n),
         .s_axil_awaddr({20'd0, write_addr_q[11:0]}), .s_axil_awprot(write_prot_q),
         .s_axil_awvalid((write_state_q == W_DISPATCH) && !aw_sent_q && (write_target_q == T_DISPATCH)),
@@ -672,7 +679,8 @@ module ypcb_unified_top #(
         .irq(disp_irq), .busy(disp_busy), .done(disp_done), .error(disp_error),
         .error_code(disp_error_code), .engine_error_code(disp_engine_code),
         .result_tag(disp_result_tag), .result_tasks(disp_result_tasks),
-        .result_engine(disp_result_engine)
+        .result_engine(disp_result_engine),
+        .job_page_index(disp_job_page_index)
     );
 
 
@@ -1059,10 +1067,10 @@ module ypcb_unified_top #(
     // (rtl/ppu/rk_ppu_pool_band_axi.sv:78-83).
     //
     // The band selects on the absolute address, then subtracts BAND_BASE and
-    // supplies a page-relative 12-bit child offset. RKOP currently fixes its
-    // pool slot to page 0; no raw descriptor page selector is claimed. The
-    // result selector is supplied separately because descriptor CMD_ADDR is
-    // the raw command-BO address, not a pooling page index.
+    // supplies a page-relative 12-bit child offset. The RKOP PAGE_INDEX register
+    // (0x34) is latched by the dispatcher and used both for the sequencer's
+    // page base and this result selector; CMD_ADDR remains the raw command-BO
+    // address and is never overloaded as a page index.
     wire pool_dispatch_irq, pool_dispatch_error;
     wire [7:0] pool_dispatch_error_code;
     wire [31:0] pool_dispatch_completed_tasks;
@@ -1076,7 +1084,7 @@ module ypcb_unified_top #(
     ) pool_band_page (
         .clk(clk), .rst_n(reset_n), .memory_ready(pool_band_memory_ready),
         .dispatch_start_valid(eng_start_valid[4]),
-        .dispatch_page_index(32'(POOL_DISPATCH_PAGE_INDEX)),
+        .dispatch_page_index(disp_job_page_index),
         .s_axil_awaddr(write_addr_q), .s_axil_awprot(write_prot_q),
         .s_axil_awvalid(page_awvalid[PG_BAND]), .s_axil_awready(page_awready[PG_BAND]),
         .s_axil_wdata(write_data_q), .s_axil_wstrb(write_strb_q),

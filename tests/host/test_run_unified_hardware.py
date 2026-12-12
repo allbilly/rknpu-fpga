@@ -55,6 +55,7 @@ class UnifiedHardwareSourceContract(unittest.TestCase):
             runner.RKOP_RES_CODE: "32'h28",
             runner.RKOP_RES_ENGINE: "32'h2c",
             runner.RKOP_ENG_CODE: "32'h30",
+            runner.RKOP_PAGE_INDEX: "32'h34",
         }
         for offset, literal in pairs.items():
             self.assertIn(literal, text, literal)
@@ -126,9 +127,10 @@ class UnifiedHardwareCorpusContract(unittest.TestCase):
         self.assertLessEqual(runner.CONV_INT8_COMMAND + 140 * 4, 0x10000)
         pool = json.loads((ROOT / 'build/rk3588-example-captures/pooling/'
                            'manifest.json').read_text())
-        pool_ready = {row['case'] for row in pool['cases']
-                      if row.get('status') == 'READY'}
-        self.assertIn(runner.POOL_CORPUS_CASE, pool_ready)
+        pool_ready = sorted(pool['ready_cases'])
+        self.assertEqual(list(runner.POOL_CORPUS_CASES), pool_ready)
+        self.assertEqual(len(runner.POOL_CORPUS_CASES), 19)
+        self.assertEqual(runner.POOL_CORPUS_CASE, pool_ready[0])
 
 
 class UnifiedHardwareSubmitContract(unittest.TestCase):

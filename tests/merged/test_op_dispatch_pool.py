@@ -278,7 +278,10 @@ class OpDispatchPoolTests(unittest.TestCase):
         self.assertNotIn('pg_irq[aw_page_q]', band)
         self.assertNotIn('pg_result_error[aw_page_q]', band)
         self.assertIn('.dispatch_start_valid(eng_start_valid[4])', src)
-        self.assertIn('.dispatch_page_index(32\'(page_idx))', src)
+        self.assertIn('.dispatch_page_index(disp_job_page_index)', src)
+        self.assertIn('.job_page_index(disp_job_page_index)', src)
+        self.assertIn('wire [31:0] page_base = POOL_BAND + (disp_job_page_index << 12);', src)
+        self.assertIn("pg_write(32'h34, 32'(page_idx), ok);", src)
         self.assertIn('host AW traffic moved the AXI transaction selector to a sibling', src)
         self.assertIn('sibling host AW traffic cannot redirect RKOP completion/error/task status', src)
 

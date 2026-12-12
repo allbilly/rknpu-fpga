@@ -100,6 +100,7 @@ RKOP_RES_TASKS = 0x24
 RKOP_RES_CODE = 0x28
 RKOP_RES_ENGINE = 0x2C
 RKOP_ENG_CODE = 0x30
+RKOP_PAGE_INDEX = 0x34
 
 ST_BUSY = 1 << 4
 ST_DONE = 1 << 5
@@ -139,7 +140,12 @@ CONV_INT8_CASES = (
 # slot would overlap it. 0xe900..0xeb30 is free for both captured cases.
 CONV_INT8_COMMAND = 0x0000_E900
 CONV_INT8_CANARY = 0xA5A5_A5A5
+_POOL_MANIFEST = json.loads(
+    (ROOT / 'build/rk3588-example-captures/pooling/manifest.json').read_text())
+POOL_CORPUS_CASES = tuple(sorted(_POOL_MANIFEST['ready_cases']))
 POOL_CORPUS_CASE = 'fp16_avg_global_k3x5_valid_c8_h3w5'
+if POOL_CORPUS_CASE != POOL_CORPUS_CASES[0]:
+    raise ValueError('pool page 0 changed')
 STAGER = 'tools/merged/stage_ew_page_case.py'
 EW_ADD_CMD = 'tests/ew_page_cmd_for_integration.hex'
 GEMM_CANARY = 0xA5C3_5A3C
@@ -332,7 +338,7 @@ def stage_corpus_cases(stage_dir):
                                  ('ew-int', CORPUS_EWINT_CASES, []),
                                  ('conv-simple', CONV_CORPUS_CASES, []),
                                  ('conv-simple', CONV_INT8_CASES, ['--int8-bias']),
-                                 ('pooling', (POOL_CORPUS_CASE,), [])):
+                                 ('pooling', POOL_CORPUS_CASES, [])):
         for case in cases:
             cmd = [sys.executable, str(ROOT / STAGER), '--family', family,
                    '--case', case, '--out-dir', str(stage_dir)] + extra
@@ -475,21 +481,26 @@ def validate_corpus_stage(stage_dir):
             'bias_base': int(buffers['bias']['bank'], 16),
             'tolerance': 0,
         }
-    meta = json.loads((stage_dir / f'{POOL_CORPUS_CASE}_meta.json').read_text())
-    buffers = {row['name']: row for row in meta['buffers']}
-    amount = int(meta['start_amount_qwords'])
-    command_words = len(read_words(stage_dir / f'{POOL_CORPUS_CASE}_cmd_words.hex'))
-    need(amount == 28 and command_words == 56, f'{POOL_CORPUS_CASE}: pool contract changed')
-    need(int(buffers['in']['bank'], 16) == MIX_POOL_INPUT and
-         int(buffers['out']['bank'], 16) == MIX_POOL_OUTPUT,
-         f'{POOL_CORPUS_CASE}: pool banks changed')
-    need(int(buffers['in']['bytes']) == 4096 and int(buffers['out']['bytes']) == 4096,
-         f'{POOL_CORPUS_CASE}: pool extents changed')
-    pool_oracle = ROOT / 'tests/ppu_pooling/fixtures' / POOL_CORPUS_CASE / 'device_out.bin'
-    need(pool_oracle.is_file() and pool_oracle.stat().st_size == 4096,
-         f'{POOL_CORPUS_CASE}: pool oracle missing/changed')
-    cases[f'pool:{POOL_CORPUS_CASE}'] = {'amount': 28, 'command_words': 56,
-                                         'out_bytes': 4096}
+    for page_index, case in enumerate(POOL_CORPUS_CASES):
+        meta = json.loads((stage_dir / f'{case}_meta.json').read_text())
+        buffers = {row['name']: row for row in meta['buffers']}
+        amount = int(meta['start_amount_qwords'])
+        command_words = len(read_words(stage_dir / f'{case}_cmd_words.hex'))
+        need(0 < amount <= 64 and command_words == 2 * amount,
+             f'{case}: pool amount/command length changed')
+        need(int(buffers['in']['bank'], 16) == MIX_POOL_INPUT and
+             int(buffers['out']['bank'], 16) == MIX_POOL_OUTPUT,
+             f'{case}: pool banks changed')
+        need(int(buffers['in']['bytes']) == 4096 and
+             int(buffers['out']['bytes']) == 4096,
+             f'{case}: pool extents changed')
+        pool_oracle = (ROOT / 'tests/ppu_pooling/fixtures' / case /
+                       'device_out.bin')
+        need(pool_oracle.is_file() and pool_oracle.stat().st_size == 4096,
+             f'{case}: pool oracle missing/changed')
+        need(page_index < 19, f'{case}: pool page index out of range')
+        cases[f'pool:{case}'] = {'amount': amount, 'command_words': command_words,
+                                 'out_bytes': 4096, 'page_index': page_index}
     skipped = []
     conv_manifest = json.loads((ROOT / 'build/rk3588-example-captures/conv-simple/'
                                 'manifest.json').read_text())
@@ -502,16 +513,17 @@ def validate_corpus_stage(stage_dir):
     pool_manifest = json.loads((ROOT / 'build/rk3588-example-captures/pooling/'
                                 'manifest.json').read_text())
     for row in pool_manifest['cases']:
-        if row['case'] != POOL_CORPUS_CASE:
+        if row['case'] not in POOL_CORPUS_CASES:
             skipped.append({'family': 'pooling', 'case': row['case'],
                             'status': row.get('status'),
-                            'reason': 'unified dispatcher fixed to pool page 0'})
+                            'reason': 'BLOCKED pooling manifest case'})
     return {'cases': cases, 'skipped': skipped,
             'counts': {'gemm_cases': len(CORPUS_GEMM_CASES),
                        'ew_int_cases': len(CORPUS_EWINT_CASES),
                        'conv_cases': len(CONV_CORPUS_CASES) + len(CONV_INT8_CASES),
                        'conv_int8_cases': len(CONV_INT8_CASES),
-                       'pool_cases': 1, 'skipped': len(skipped)}}
+                       'pool_cases': len(POOL_CORPUS_CASES),
+                       'skipped': len(skipped)}}
 
 
 class SuiteFailure(RuntimeError):
@@ -580,17 +592,18 @@ class Suite:
             time.sleep(0.002)
 
     def submit(self, op, command_base, qwords, tag, slot, what, *, expect_ok=True,
-               expect_tasks=1):
+               expect_tasks=1, page_index=0):
         self.wr(PAGE_RKOP + RKOP_COMMAND, 2)          # ACK prior result, if any
         self.wr(PAGE_RKOP + RKOP_OP, op)
         self.wr(PAGE_RKOP + RKOP_CMD_ADDR, command_base)
         self.wr(PAGE_RKOP + RKOP_CMD_AMOUNT, qwords)
         self.wr(PAGE_RKOP + RKOP_TAG, tag)
+        self.wr(PAGE_RKOP + RKOP_PAGE_INDEX, page_index)
         self.wr(PAGE_RKOP + RKOP_COMMAND, 1)          # SUBMIT
         status = self.poll_done(what)
         result = {
             'what': what, 'op': op, 'command_base': command_base, 'qwords': qwords,
-            'tag': tag, 'status': status,
+            'tag': tag, 'page_index': page_index, 'status': status,
             'result_code': self.rd(PAGE_RKOP + RKOP_RES_CODE),
             'result_tag': self.rd(PAGE_RKOP + RKOP_RES_TAG),
             'result_tasks': self.rd(PAGE_RKOP + RKOP_RES_TASKS),
@@ -811,7 +824,8 @@ class CorpusSuite(Suite):
             self.conv_case(case, 0xC0DE_1000 + index)
         for index, case in enumerate(CONV_INT8_CASES):
             self.conv_case(case, 0xC0DE_2000 + index)
-        self.pool_case(POOL_CORPUS_CASE, 0xB001_1000)
+        for index, case in enumerate(POOL_CORPUS_CASES):
+            self.pool_case(case, 0xB001_1000 + index)
         return {'checks': self.checks, 'comparisons': self.comparisons,
                 'dumps': self.dumps}
 
@@ -913,7 +927,7 @@ class CorpusSuite(Suite):
         self.stage_words(out_bank, read_words(self.stage / f'{case}_out_init_words.hex'))
         self.stage_words(MIX_POOL_COMMAND, read_words(self.stage / f'{case}_cmd_words.hex'))
         self.submit(1, MIX_POOL_COMMAND, int(meta['start_amount_qwords']), tag, 4,
-                    f'pool:{case}')
+                    f'pool:{case}', page_index=POOL_CORPUS_CASES.index(case))
         path = self.dump(out_bank, 4096, f'{case}_output.hex')
         ok, message, record = corpus.compare('pooling', case, path)
         self.comparisons[f'pool:{case}'] = {'passed': ok, 'message': message, **record}
@@ -938,7 +952,7 @@ def plan_check(args):
                     [f'ew-int:{case}' for case in CORPUS_EWINT_CASES] +
                     [f'conv:{case}' for case in CONV_CORPUS_CASES] +
                     [f'conv:{case}' for case in CONV_INT8_CASES] +
-                    [f'pool:{POOL_CORPUS_CASE}'])
+                    [f'pool:{case}' for case in POOL_CORPUS_CASES])
         contract_summary = {'counts': contracts['counts'], 'cases': contracts['cases'],
                             'skipped': contracts['skipped']}
     else:
@@ -1031,7 +1045,7 @@ def main(argv=None):
                               [f'ew-int:{case}' for case in CORPUS_EWINT_CASES] +
                               [f'conv:{case}' for case in CONV_CORPUS_CASES] +
                               [f'conv:{case}' for case in CONV_INT8_CASES] +
-                              [f'pool:{POOL_CORPUS_CASE}'])
+                              [f'pool:{case}' for case in POOL_CORPUS_CASES])
         report['skipped'] = contracts['skipped']
     fd = hw.acquire_lease(args.lease)
     context = None
