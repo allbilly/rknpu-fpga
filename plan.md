@@ -1918,3 +1918,15 @@ evidence after source changes). Pre-launch `make generated-check` PASS
 **Root cause (confirmed by exact reproduction):** the shared window is `rk_bram`, which is halfword-addressed and **rejects odd byte addresses** (`addr_ok = ... && !req_addr[0]`); on an odd read it returns the previous halfword and sets `rsp_error` (and the INT8 engine was ignoring `mem_rsp_error`). The INT8 core reads one byte per request, so its high-byte reads (odd addresses) returned stale data. A Python model of the core's read order with "odd read returns the previous halfword" reproduces the hardware dump **byte-for-byte (0/512 differences)**; the correct halfword-addressed model reproduces `expected.bin` exactly (0/512). The older INT8 test models ignored `addr[0]` and therefore could not catch this.
 
 **Fix (this revision):** `rk_conv_int8_engine.sv` now issues `{core_addr[31:1], 1'b0}` to the memory; the core still selects the byte using its own unmasked address. The engine now latches `mem_rsp_error` as error code 5 instead of ignoring it. The engine/page test memory models now enforce even addresses (`$fatal` on odd) and the engine model returns the previous halfword. `rk_conv_runtime_page_axi.sv` connects `mem_rsp_error` to the engine. This requires a fresh build/load; the loaded `a1bb2caf…` image must not be cited as INT8 acceptance.
+
+**Fix verification and rebuild:** `rk_conv_int8_engine.sv` now issues
+`{core_addr[31:1], 1'b0}` to the shared memory and latches
+`mem_rsp_error` as error code 5; the page connects the error. The engine and
+page test models now enforce even addresses (the engine model returns the
+previous halfword on odd, the page model `$fatal`s on odd). Simulation:
+core+engine **4/4 PASS (141.938 s)**, page stub gate **2/2 PASS (109.338 s)**
+in Icarus and Verilator, real-core page contract **PASS captured=54**. New
+render: source tag **`eca069d1`**, manifest
+`eca069d1efc20ee38096f42c74d977e7d0d8bbb6ee9c834247e0009a69c0cceb`. Rebuild
+`build/merged-image/synth-20261212T005026Z` is running; the loaded
+`a1bb2caf…` image is **not** INT8 acceptance and will be replaced.
