@@ -27,9 +27,9 @@ module tb_conv_int8_engine;
     logic [15:0] mem [0:32767];
     logic pending, rsp_valid;
     logic [2:0] delay;
-    logic req_write_q;
+    logic req_write_q, req_error_q;
     logic [31:0] req_addr_q;
-    logic [15:0] req_wdata_q;
+    logic [15:0] req_wdata_q, last_data;
     logic [63:0] cmds [0:69];
     integer out_bytes, checks = 0;
     string mem_file, cmd_file, out_file;
@@ -38,17 +38,24 @@ module tb_conv_int8_engine;
 
     assign mem_req_ready = !pending && !rsp_valid;
     assign mem_rsp_valid = rsp_valid;
-    assign mem_rsp_rdata = req_write_q ? 16'd0 : mem[req_addr_q[15:1]];
+    // rk_bram model: odd addresses are rejected and the previous halfword is
+    // retained. The engine must never issue one; the check below enforces it.
+    assign mem_rsp_rdata = last_data;
+    assign mem_rsp_error = req_error_q;
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             pending <= 1'b0; rsp_valid <= 1'b0; delay <= 3'd0;
-            req_write_q <= 1'b0; req_addr_q <= 32'd0; req_wdata_q <= 16'd0;
+            req_write_q <= 1'b0; req_error_q <= 1'b0;
+            req_addr_q <= 32'd0; req_wdata_q <= 16'd0; last_data <= 16'd0;
         end else begin
             if (mem_req_valid && mem_req_ready) begin
+                if (mem_req_addr[0])
+                    $fatal(1, "FAIL_CONV_INT8_ENGINE odd memory address %08x",
+                           mem_req_addr);
                 pending <= 1'b1; delay <= 3'd3;
-                req_write_q <= mem_req_write;
-                req_addr_q <= mem_req_addr;
-                req_wdata_q <= mem_req_wdata;
+                req_write_q <= mem_req_write; req_error_q <= 1'b0;
+                req_addr_q <= mem_req_addr; req_wdata_q <= mem_req_wdata;
+                last_data <= mem[mem_req_addr[15:1]];
             end else if (pending) begin
                 if (delay != 3'd0) delay <= delay - 3'd1;
                 else begin
@@ -95,7 +102,7 @@ module tb_conv_int8_engine;
         .mem_req_write(mem_req_write), .mem_req_addr(mem_req_addr),
         .mem_req_wdata(mem_req_wdata),
         .mem_rsp_valid(mem_rsp_valid), .mem_rsp_ready(mem_rsp_ready),
-        .mem_rsp_rdata(mem_rsp_rdata)
+        .mem_rsp_rdata(mem_rsp_rdata), .mem_rsp_error(mem_rsp_error)
     );
 
     task automatic ck(input logic condition, input string what);

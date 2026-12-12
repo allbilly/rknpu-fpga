@@ -209,7 +209,8 @@ module rk_conv_runtime_page_axi (
         .mem_req_wdata(int8_mem_req_wdata),
         .mem_rsp_valid(int8_mem_rsp_valid),
         .mem_rsp_ready(int8_mem_rsp_ready),
-        .mem_rsp_rdata(int8_mem_rsp_rdata)
+        .mem_rsp_rdata(int8_mem_rsp_rdata),
+        .mem_rsp_error(mem_rsp_error)
     );
 
     // ---- page registers ----------------------------------------------

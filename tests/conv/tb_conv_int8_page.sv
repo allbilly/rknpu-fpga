@@ -76,10 +76,13 @@ module tb_conv_int8_page;
             addr_q <= 32'd0; rd_q <= 16'd0; wr_q <= 16'd0; beats <= 0;
         end else begin
             if (mem_req_valid && mem_req_ready) begin
+                if (mem_req_addr[0])
+                    $fatal(1, "FAIL_CONV_INT8_PAGE odd memory address %08x",
+                           mem_req_addr);
                 pending_q <= 1'b1; write_q <= mem_req_write;
                 addr_q <= mem_req_addr; wr_q <= mem_req_wdata;
                 rd_q <= memory[mem_req_addr[15:1]];
-                error_q <= mem_req_addr[0];
+                error_q <= 1'b0;
                 beats <= beats + 1;
                 if (mem_req_write) begin
                     memory[mem_req_addr[15:1]] <= mem_req_wdata;
