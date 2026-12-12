@@ -110,3 +110,30 @@ real-core page contract **PASS PAGE_AXI_CONTRACT captured=54** (Icarus).
 - Weight orientation/lane order: use the exact oracle test, not the naive loop.
 - No host arithmetic/layout fixups in the FPGA path; raw command boundary.
 - No hardware action without the existing authorization/lease/target gates.
+
+## Stage 4 — first hardware run and halfword-alignment fix
+
+The first fresh image (`a1bb2caf…`, tag `e23ac8ec`) passed the six-op FP16
+suite, and the 5x5 INT8 job completed cleanly (`result_code=0`, tasks=1,
+engine_code=0), but all 512 output bytes were wrong while the tail canary was
+untouched. Root cause: the shared window is `rk_bram`, which rejects odd byte
+addresses and returns the previous halfword; the INT8 core issued one byte per
+request, so high-byte reads were stale. A Python stale-halfword model reproduced
+the hardware dump **exactly (0/512 differences)**, while the correct model
+reproduced `expected.bin` exactly.
+
+Fix in this revision:
+
+- `rk_conv_int8_engine.sv` aligns every memory request to
+  `{core_addr[31:1], 1'b0}`; the core still selects the byte from the returned
+  halfword using its own unmasked address.
+- The engine now latches `mem_rsp_error` as error code 5 instead of ignoring it;
+  the page connects the error.
+- The engine/page test memory models enforce even addresses and reproduce the
+  stale-halfword rule; a regression cannot pass by ignoring `addr[0]`.
+
+Simulation after the fix: core+engine **4/4 PASS in Icarus and Verilator**
+(141.938 s), page stub gate **2/2 PASS** (109.338 s), page contract
+**PASS captured=54**. New source tag `eca069d1`; rebuild
+`build/merged-image/synth-20261212T005026Z` is pending. The loaded `a1bb2caf…`
+image is not INT8 acceptance.
