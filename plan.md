@@ -1949,3 +1949,14 @@ render: source tag **`eca069d1`**, manifest
 **Conclusion:** the two READY INT8 conv cases are **hardware-accepted and removed from the skip list**. The corpus is now **28 supported cases / 26 explicitly skipped** (6 conv: 5 BLOCKED + 1 engine-refused; 20 pooling pages 1–18 outside the fixed page-0 descriptor). No flash, no fabric reset; bridge clean exit; no `hw_server`/lease left.
 
 **Remaining separate work:** PCIe/tinygrad M3–M6 (actual endpoint/IP/CDC/DDR/driver/backend; `physical_pcie_verified=false`) and the 26 explicit skips, both blocked on hardware/design or donor/device evidence rather than the INT8 unit.
+
+## Section 6m — pooling-band page selector (19 READY pages) — 2026-12-12
+
+**Scope:** remove the fixed page-0 pooling dispatch without overloading `CMD_ADDR`. A new RKOP register selects the band page; the sequencer page base and the band result selector use the same latched value.
+
+- **ABI:** RKOP `0x34 PAGE_INDEX` (RW, reset 0). `OP_POOL` accepts 0..18; out-of-range -> error **0x09**. A nonzero value on a non-pool OP -> error **0x0a**. `COMMAND=2` clears it. `CMD_ADDR` remains the raw command-BO address and is never a page selector. Contract: `docs/POOL_PAGE_SELECTOR.md`.
+- **Routing:** `rk_op_dispatch.job_page_index` is latched at submit. The top computes the sequencer base as `0x0004_0000 + page*4096` and drives the band's `dispatch_page_index` from the same value. The band snapshots it at the slot-4 start pulse for result IRQ/error/tasks.
+- **Directed gate:** `tests/tb_op_dispatch_page.sv` + `tests/merged/test_op_dispatch_page_selector.py` — page 18 accepted and routed, page 19 refused 0x09, conv page 1 refused 0x0a, ACK clears; **2/2 PASS in Icarus and Verilator (30.864 s)**.
+- **Pool dispatcher replay:** `tests/tb_op_dispatch_pool.sv` now writes RKOP 0x34 and derives `page_base`/band selector from `job_page_index`. Page 0 numeric test **PASS** (8/8 lanes, tail byte-exact, 361 memory transactions); page 18 manual replay **PASS** with sequencer writes at `0x0005_200c/10/14/18` and `RESULT_ENGINE=4`, `RESULT_TASKS=1`.
+- **Hardware runner:** `tools/host/run_unified_hardware.py` stages **19 READY pooling pages** and submits each with its sorted page index; `--check --corpus` is **PASS_CHECK for 46 cases / 8 skipped** (the 8 are 6 conv skips + 2 BLOCKED pooling zero-write cases).
+- **Build:** source tag **`d0a10dc4`**, manifest `d0a10dc4a8f3eb2d01b40e2122d7d8d516c93fe1346ebb2568a3e0aded9a4591`; `build/merged-image/synth-20261212T080259Z` is running. The loaded `60c87e5f…` image still supports only pool page 0; the hardware 19-page corpus must run on the new image.
