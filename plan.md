@@ -1964,3 +1964,13 @@ render: source tag **`eca069d1`**, manifest
 **Pool-selector effect on the skip list:** the 20 pooling skips drop to **2** (the two `BLOCKED` zero-write cases `fp32_max_k2s2_zero_write_c4_h2w2` and `int32_max_k2s2_zero_write_c4_h2w2`). The remaining explicit skips are therefore **8**: those 2 pooling BLOCKED cases and the 6 conv skips (5 BLOCKED geometries + 1 engine-refused). The 19 READY pooling pages are now staged and routed through RKOP `PAGE_INDEX`; the hardware comparison is pending on the `d0a10dc4` image.
 
 **Build status (d0a10dc4):** `synth-20261212T080259Z` reached the 7200 s wrapper cap with Vivado still in opt/place. A background finalizer waits for Vivado to exit, re-hashes the 97 sources and applies the timing/DRC/bitstream gates. The card remains on `60c87e5f…` (INT8 accepted, pool page 0 only); no 19-page hardware claim until the new image is loaded.
+
+### Section 6m.1 — 19-page image build/load; first corpus run finds pool page-2 hang
+
+**Build:** `synth-20261212T080259Z` PASS after the 7200 s finalize path; bitstream **`af006f45adcb521e522d1ce1c0b6e1f58cbce33f982891c9c9e50c572df8db76`**, 18,735,213 B, source tag **`d0a10dc4`**, WNS **+0.487 ns**, WHS **+0.027 ns**, **257,242** Slice LUTs (86.15%), 0 routing errors, DRC 0 errors.
+
+**Load:** `build/board-prep/20261213T002800Z-pool-sel-load2/load/program.tsv` — `USR_ACCESS=d0a10dc4`, INIT/DONE=1, DNA/IDCODE unchanged, `PASS=1`. An earlier load attempt failed because an unrelated `openFPGALoader` process (`neko_matmul_2+1.bit`, 500 kHz) held the Xilinx cable **outside the shared lease**; it was not killed. After it exited, the retry succeeded.
+
+**Six-op FP16 regression:** `build/board-prep/20261212T163133Z-pool-sel-sixop/report.json` (SHA-256 `f3b817c737110b98d5d13acea074a903d2a63b8b2320c21fbb3102739b3b9c7a`) — **PASS**, 41 checks, 4/4 comparisons.
+
+**First 46-case corpus:** `build/board-prep/20261212T163503Z-pool-sel-corpus/report.json` (SHA-256 `3783d7a20b546ae1d2b9bb5dd10fe70acd02904bd91bc867e5536e74f358d39d`) — **FAIL** at pool page 2 (`fp16_avg_k2s1_pad1_use_cnt7_c8_h1w1`). All 29 earlier comparisons passed, including both INT8 cases and pool pages 0–1. Page 2 completed neither normally nor with a page error; the dispatcher hit its completion watchdog (`STATUS=0x000008ee`, `RESULT_CODE=8`). A read-only probe of the band showed page 2 `STATUS=0x752` (`active=1`, `engine_busy=1`, `result_valid=0`, `engine_error=0`), while pages 0/1 held results and page 3 was idle. The page is reloaded and the corpus is being rerun to distinguish a deterministic page-2 defect from stale state left by pages 0–1.
