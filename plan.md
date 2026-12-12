@@ -1932,3 +1932,20 @@ render: source tag **`eca069d1`**, manifest
 `a1bb2caf…` image is **not** INT8 acceptance and will be replaced.
 
 **Rebuild status:** the fixed-source build `build/merged-image/synth-20261212T005026Z` reached the 7200 s wrapper cap with Vivado still running (same established finalize path). A background finalizer waits for Vivado to exit, re-hashes the 97 sources, parses timing/DRC/routing and accepts the bitstream. The card remains on the previous `a1bb2caf…` image; no further hardware run is claimed until the fixed image is loaded.
+
+### Section 6l.2 — fixed image: both INT8 cases PASS on hardware (complete)
+
+**Build:** `build/merged-image/synth-20261212T005026Z` **PASS** after the wrapper's 7200 s cap (`finalize`); bitstream **`60c87e5fd72a6c897b91bddde90e1cd6fe251193540375db8d526dbe588bcd4d`**, 18,735,213 B, source tag **`eca069d1`**, WNS **+1.006 ns**, WHS **+0.026 ns**, **257,204** Slice LUTs (86.14%), 41 DSPs, 57 RAMB36, **0 routing errors**, DRC 7 warning classes / **0 errors**, `source_match=true`. The earlier unconnected `mem_rsp_error` warning is gone.
+
+**Load:** `build/board-prep/20261212T144500Z-int8-fix-load/load/program.tsv` — `PROGRAMMED=1`, `INIT_COMPLETE=1`, `DONE=1`, `USR_ACCESS=eca069d1`, `IDCODE_BEFORE/AFTER=23751093`, DNA `004E544714C705C`, `CLEANUP=1`, `PASS=1`, marker `PASS_HOST_USER2_VOLATILE_SRAM_PROGRAM`. No flash; owned server stopped; lease free.
+
+**Six-op FP16 regression:** `build/board-prep/20261212T065155Z-int8-fix-sixop/report.json` (SHA-256 `1ebbd84cf4e720be0e5541bdd94a2dc01fa5aec92e674a020c74b1e972c7c39b`) — **PASS**, **41 checks**, 4/4 comparisons (conv 1024 fp32, 961 bit-exact/worst 4.768e-07; GEMM/repeat 64/64 exact + canary; pool 8 lanes exact + tail).
+
+**Corpus with INT8:** `build/board-prep/20261212T065501Z-int8-fix-corpus/report.json` (SHA-256 `019e35264a9ad75a3b04a6304fbbf263ce2603d9715dd2242cc1fcdd740d9bb0`) — **PASS**, **63 checks**, **28/28 comparisons**:
+- `simple_conv_int8_5x5_c8_h8_w8_oc32`: **512/512 raw uint8 bytes byte-exact**, 0 failures, 512-byte tail canary untouched.
+- `simple_conv_int8_depthwise_3x3_c64_h8_w8_oc64_g64`: **2304/2304 raw uint8 bytes byte-exact**, 0 failures, 2304-byte tail canary untouched.
+- The six FP16 conv cases, 4 GEMM, 15 ew-int and the pool page-0 case all pass.
+
+**Conclusion:** the two READY INT8 conv cases are **hardware-accepted and removed from the skip list**. The corpus is now **28 supported cases / 26 explicitly skipped** (6 conv: 5 BLOCKED + 1 engine-refused; 20 pooling pages 1–18 outside the fixed page-0 descriptor). No flash, no fabric reset; bridge clean exit; no `hw_server`/lease left.
+
+**Remaining separate work:** PCIe/tinygrad M3–M6 (actual endpoint/IP/CDC/DDR/driver/backend; `physical_pcie_verified=false`) and the 26 explicit skips, both blocked on hardware/design or donor/device evidence rather than the INT8 unit.
