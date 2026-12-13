@@ -79,6 +79,8 @@ module rk_ppu_pool_corpus_dma #(
     logic [31:0] case_index_offset;
     logic        gate_rst_n, leaf_rst_n;
     logic        leaf_in_valid, leaf_in_ready;
+    logic        case_in_valid, case_in_ready;
+    logic [127:0] case_in_atom;
     logic [127:0] leaf_in_atom;
     logic        leaf_out_valid, leaf_out_ready, leaf_out_last;
     logic [127:0] leaf_out_atom;
@@ -94,8 +96,20 @@ module rk_ppu_pool_corpus_dma #(
         .out_atoms(case_out_atoms), .index_en(case_index_en),
         .index_atom(case_index_atom), .index_offset(case_index_offset),
         .device_id, .fixture_crc32, .fixture_index,
-        .leaf_in_valid, .leaf_in_ready, .leaf_in_atom,
+        .leaf_in_valid(case_in_valid), .leaf_in_ready(case_in_ready),
+        .leaf_in_atom(case_in_atom),
         .leaf_out_valid, .leaf_out_ready, .leaf_out_atom, .leaf_out_last);
+
+    // One-entry atom skid between the DMA source and the captured leaf. The
+    // source counts an atom only when the skid accepts it; the leaf sees a
+    // registered, stable valid/data. This removes the remaining combinational
+    // valid/ready path that lost an atom on the int8-average page.
+    rk_ppu_pool_atom_skid u_in_skid (
+        .clk, .rst_n,
+        .s_valid(leaf_in_valid), .s_ready(leaf_in_ready),
+        .s_data(leaf_in_atom),
+        .m_valid(case_in_valid), .m_ready(case_in_ready),
+        .m_data(case_in_atom));
 
     // Command stream buffer: the full unchanged stream is fetched before the
     // strict gate is released, exactly like the existing raw engines.
@@ -775,6 +789,38 @@ module rk_ppu_pool_corpus_index_leaf (
                 S_INDEX: if (out_ready) state_q <= S_IDLE;
                 default: state_q <= S_IDLE;
             endcase
+        end
+    end
+endmodule
+
+
+// One-entry valid/ready skid for the 128-bit pool input atom.
+module rk_ppu_pool_atom_skid (
+    input  logic         clk,
+    input  logic         rst_n,
+    input  logic         s_valid,
+    output logic         s_ready,
+    input  logic [127:0] s_data,
+    output logic         m_valid,
+    input  logic         m_ready,
+    output logic [127:0] m_data
+);
+    logic full_q;
+    logic [127:0] data_q;
+
+    assign s_ready = !full_q;
+    assign m_valid = full_q;
+    assign m_data  = data_q;
+
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            full_q <= 1'b0;
+            data_q <= 128'b0;
+        end else if (!full_q && s_valid) begin
+            full_q <= 1'b1;
+            data_q <= s_data;
+        end else if (full_q && m_ready) begin
+            full_q <= 1'b0;
         end
     end
 endmodule
