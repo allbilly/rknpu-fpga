@@ -1984,3 +1984,13 @@ render: source tag **`eca069d1`**, manifest
 **Page-2 handshake fix:** the debug snapshot at `0x42030` showed page 2 in `ST_RUN` with `in_atom_q=1`, `leaf_in_ready=1`, `leaf_out_valid=0`: the DMA counted an input transfer that the leaf never latched. The input valid was combinational from the DMA state. It is now a registered valid (`leaf_in_valid_q`) set on entering `ST_IN_SEND`, held until the leaf asserts `in_ready`, cleared after exactly one accepted atom, and backed by an explicit `ST_IN_SEND` ready timeout. This preserves one-transfer-per-atom streaming (`page 0` numeric replay PASS: 8/8 lanes, tail exact) while giving the page-2 leaf a stable valid cycle. Source tag **`3d5671ff`**; build `synth-20261213T...` is running.
 
 **Registered-valid build status:** `synth-20261213T013620Z` reached the 7200 s wrapper cap with Vivado still in place/route. A background finalizer waits for Vivado to exit, then re-hashes and applies timing/DRC/bitstream gates. The card remains on `3f658782…` / `2d44d81c`; no page-2 acceptance claim until the fixed image is loaded.
+
+### Section 6m.2 — page-2 registered-valid fix PASS; corpus rerun
+
+**Debug image (`3f658782…`, tag `2d44d81c`)** read page 2 at `0x42030`: `state=ST_RUN`, `in_atom_q=1`, `leaf_in_ready=1`, `leaf_out_valid=0`, i.e. the DMA counted a transfer the leaf never latched. The input valid was combinational from the DMA state.
+
+**Fix (source tag `3d5671ff`):** registered `leaf_in_valid_q`, set on entering `ST_IN_SEND`, held until `leaf_in_ready`, cleared after exactly one accepted atom; explicit ready timeout. Streaming page‑0 replay still passes (8/8 lanes, tail exact, 361 memory transactions).
+
+**Build/load:** `synth-20261213T013620Z` **PASS**, bitstream **`1442bbab374fe1e1d658899e02808fc9e16ddd0ea194d70635fca330bf5c99d6`**, tag `3d5671ff`, WNS **+0.417 ns**, WHS **+0.048 ns**, 257,416 LUTs, 0 routing/DRC errors. Volatile load `USR_ACCESS=3d5671ff`, INIT/DONE=1, PASS.
+
+**Page 2 alone:** **PASS** — `fp16_avg_k2s1_pad1_use_cnt7_c8_h1w1`, 32 lanes, worst 0, failures 0, oracle 4096 B. Page status `0x714` (result valid, no error), RKOP `RESULT_CODE=0`, `RESULT_ENGINE=4`. The full 46‑case corpus is rerunning.
