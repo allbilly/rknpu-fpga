@@ -15,6 +15,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = ROOT / 'tests/ppu_pooling/fixtures'
 AVG_CORE = ROOT / 'rtl/ppu/rk_ppu_pool_int_avg.sv'
+I8_AVG = ROOT / 'rtl/ppu/rk_ppu_pool_i8_avg.sv'
 AVG_WRAPPERS = (
     ROOT / 'rtl/ppu/rk_ppu_pool_avg_q16_i8_c16_k2s2.sv',
     ROOT / 'rtl/ppu/rk_ppu_pool_avg_q16_i8_c16_k3x3.sv',
@@ -52,13 +53,25 @@ class IntegerAverageContractTests(unittest.TestCase):
 
     def test_wrappers_select_the_captured_geometry(self) -> None:
         expected = {
-            AVG_WRAPPERS[0]: '#(.ELEM_W(8), .LANES(16), .KH(2), .KW(2))',
-            AVG_WRAPPERS[1]: '#(.ELEM_W(8), .LANES(16), .KH(3), .KW(3))',
+            AVG_WRAPPERS[0]: 'rk_ppu_pool_i8_avg #(.KH(2), .KW(2))',
+            AVG_WRAPPERS[1]: 'rk_ppu_pool_i8_avg #(.KH(3), .KW(3))',
             AVG_WRAPPERS[2]: '#(.ELEM_W(16), .LANES(8), .KH(2), .KW(2))',
             AVG_WRAPPERS[3]: '#(.ELEM_W(16), .LANES(8), .KH(3), .KW(3))',
         }
         for path, parameters in expected.items():
             self.assertIn(parameters, path.read_text(), path.name)
+
+    def test_dedicated_int8_leaf_uses_a_signed_divisor(self) -> None:
+        code = code_only(I8_AVG)
+        self.assertIn('localparam logic signed [SUM_W-1:0] AREA', code)
+        self.assertIn('sum / AREA', code)
+        self.assertNotIn("sum / SUM_W'(ATOMS)", code)
+
+    def test_dedicated_int8_leaf_is_buffered_not_an_emit_loop(self) -> None:
+        text = I8_AVG.read_text().lower()
+        self.assertIn('collecting_q', text)
+        self.assertIn('atom_average', text)
+        self.assertNotIn('state_q <= emit', text)
 
     def test_fixture_sums_are_exact_multiples_of_the_area(self) -> None:
         """This is why the captures cannot distinguish truncation from floor.
@@ -100,6 +113,10 @@ class IntegerAverageContractTests(unittest.TestCase):
         # The rejected reciprocal form must not appear in the datapath.
         code = code_only(AVG_CORE)
         self.assertNotIn('recip', code.lower())
+        i8 = I8_AVG.read_text().lower()
+        self.assertIn('candidate', i8)
+        self.assertIn('truncation', i8)
+        self.assertNotIn('recip', code_only(I8_AVG).lower())
 
 
 class IdentityProfileContractTests(unittest.TestCase):

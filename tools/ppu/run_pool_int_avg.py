@@ -31,6 +31,7 @@ RUNNER = Path(__file__).resolve()
 TB = ROOT / 'tests/ppu_pooling/tb_ppu_pool_int_avg.sv'
 LEAVES = [
     ROOT / 'rtl/ppu/rk_ppu_pool_int_avg.sv',
+    ROOT / 'rtl/ppu/rk_ppu_pool_i8_avg.sv',
     ROOT / 'rtl/ppu/rk_ppu_pool_avg_q16_i8_c16_k2s2.sv',
     ROOT / 'rtl/ppu/rk_ppu_pool_avg_q16_i8_c16_k3x3.sv',
     ROOT / 'rtl/ppu/rk_ppu_pool_avg_q16_i16_c8_k2s2.sv',
