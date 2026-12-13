@@ -13,7 +13,7 @@ module rk_ppu_pool_avg_q16_i8_c16_k3x3 (
     output logic [127:0] out_atom,
     output logic         out_last
 );
-    rk_ppu_pool_int_avg #(.ELEM_W(8), .LANES(16), .KH(3), .KW(3)) core (
+    rk_ppu_pool_i8_avg #(.KH(3), .KW(3)) core (
         .clk(clk), .rst_n(rst_n),
         .in_valid(in_valid), .in_ready(in_ready), .in_atom(in_atom),
         .out_valid(out_valid), .out_ready(out_ready),

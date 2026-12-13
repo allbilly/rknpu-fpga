@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: MIT
+`timescale 1ns/1ps
+// Dedicated INT8 Q16 average leaf for the captured C16 2x2/stride-2 and
+// 3x3/stride-3 profiles.
+//
+// Semantics are the frozen captures: one surface is KH*KW atoms of 16 signed
+// INT8 lanes; every lane output is sum(window) / (KH*KW), signed truncation
+// toward zero. The capture sums are exact multiples of the area, so truncation
+// and floor agree; this leaf keeps the int_avg truncation rule and records it
+// as candidate behaviour.
+//
+// Why a separate leaf: the parameterised rk_ppu_pool_int_avg accumulator path
+// reproduced the int16 captures on hardware but the int8 instance lost an input
+// atom / never presented its single output (page 14). This implementation
+// stores the whole surface in a small register array, computes the average once
+// on the final handshake, and then holds one output atom until out_ready. There
+// is no EMIT self-loop and no combinational valid/ready feedback.
+module rk_ppu_pool_i8_avg #(
+    parameter integer KH = 2,
+    parameter integer KW = 2
+) (
+    input  logic         clk,
+    input  logic         rst_n,
+    input  logic         in_valid,
+    output logic         in_ready,
+    input  logic [127:0] in_atom,
+    output logic         out_valid,
+    input  logic         out_ready,
+    output logic [127:0] out_atom,
+    output logic         out_last
+);
+    localparam int unsigned ELEM_W = 8;
+    localparam int unsigned LANES = 16;
+    localparam int unsigned ATOMS = KH * KW;
+    localparam int unsigned SUM_W = ELEM_W + $clog2(ATOMS + 1);
+    localparam int unsigned COUNT_BITS = (ATOMS <= 1) ? 1 : $clog2(ATOMS);
+    localparam logic signed [SUM_W-1:0] AREA = SUM_W'(ATOMS);
+
+    logic [127:0] atoms [0:ATOMS-1];
+    logic [COUNT_BITS-1:0] count_q;
+    logic collecting_q, out_valid_q;
+    logic [127:0] out_atom_q;
+
+    assign in_ready  = rst_n && collecting_q && !out_valid_q;
+    assign out_valid = out_valid_q;
+    assign out_atom  = out_atom_q;
+    assign out_last  = out_valid_q;
+
+    // Average the ATOMS-1 previously stored atoms plus the current final atom.
+    // Only called on the final handshake, so `atoms[ATOMS-1]` is not read here.
+    function automatic logic [127:0] atom_average(input logic [127:0] current);
+        logic signed [SUM_W-1:0] sum;
+        logic signed [SUM_W-1:0] quotient;
+        begin
+            for (int lane = 0; lane < LANES; lane = lane + 1) begin
+                sum = '0;
+                for (int a = 0; a < ATOMS - 1; a = a + 1)
+                    sum = sum + $signed(atoms[a][lane*ELEM_W +: ELEM_W]);
+                sum = sum + $signed(current[lane*ELEM_W +: ELEM_W]);
+                quotient = sum / AREA;
+                atom_average[lane*ELEM_W +: ELEM_W] = quotient[ELEM_W-1:0];
+            end
+        end
+    endfunction
+
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            count_q <= '0;
+            collecting_q <= 1'b1;
+            out_valid_q <= 1'b0;
+            out_atom_q <= 128'b0;
+        end else begin
+            if (out_valid_q && out_ready)
+                out_valid_q <= 1'b0;
+
+            if (collecting_q && in_valid && in_ready) begin
+                atoms[count_q] <= in_atom;
+                if (count_q == COUNT_BITS'(ATOMS - 1)) begin
+                    collecting_q <= 1'b0;
+                    count_q <= '0;
+                    out_atom_q <= atom_average(in_atom);
+                    out_valid_q <= 1'b1;
+                end else begin
+                    count_q <= count_q + 1'b1;
+                end
+            end
+        end
+    end
+endmodule
