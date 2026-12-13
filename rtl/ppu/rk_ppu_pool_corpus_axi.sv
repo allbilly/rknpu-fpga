@@ -119,6 +119,7 @@ module rk_ppu_pool_corpus_dma #(
     logic [31:0] mem_req_addr_q;
     logic [15:0] mem_req_wdata_q;
     logic [31:0] wait_cycles_q;
+    logic [31:0] in_valid_wait_q;
     logic [7:0]  error_code_q;
     logic        protocol_fault_q;
     logic [7:0]  protocol_code_q;
@@ -159,7 +160,13 @@ module rk_ppu_pool_corpus_dma #(
     assign case_cmd_last = gate_qword_q == 6'(case_qwords - 1);
 
     // ---- captured leaf atom stream ---------------------------------------
-    assign leaf_in_valid = rst_n && state_q == ST_IN_SEND;
+    // Registered valid: stable for a full cycle before the leaf samples it,
+    // held until the leaf asserts in_ready, then cleared after exactly one
+    // accepted atom. This is a normal valid/ready pulse, so streaming leaves
+    // do not see a second transfer while single-frame leaves get a stable
+    // valid even if the combinational state-to-valid path is timing-marginal.
+    logic leaf_in_valid_q;
+    assign leaf_in_valid = rst_n && leaf_in_valid_q;
     assign leaf_in_atom = input_atom_q;
     assign leaf_out_ready = rst_n && !out_pending_q &&
                             state_q != ST_IDLE && state_q != ST_FAILED &&
@@ -283,6 +290,8 @@ module rk_ppu_pool_corpus_dma #(
             mem_req_addr_q <= 32'd0;
             mem_req_wdata_q <= 16'd0;
             wait_cycles_q <= 32'd0;
+            in_valid_wait_q <= 32'd0;
+            leaf_in_valid_q <= 1'b0;
             error_code_q <= 8'd0;
         end else if (state_q != ST_FAILED) begin
             if (request_fire) begin
@@ -319,12 +328,15 @@ module rk_ppu_pool_corpus_dma #(
             end else if (waiting_memory && !request_fire && !response_fire &&
                          wait_cycles_q >= TIMEOUT_CYCLES - 1) begin
                 fail(8'd8);
+            end else if ((state_q == ST_IN_SEND) && leaf_in_valid_q &&
+                         !leaf_in_ready &&
+                         (in_valid_wait_q >= TIMEOUT_CYCLES - 1)) begin
+                fail(8'd8);
             end else begin
                 if (!waiting_memory || request_fire || response_fire)
                     wait_cycles_q <= 32'd0;
                 else
                     wait_cycles_q <= wait_cycles_q + 1'b1;
-
                 case (state_q)
                     ST_IDLE: if (start_valid && start_ready) begin
                         gate_rst_n_q <= 1'b0;
@@ -440,6 +452,7 @@ module rk_ppu_pool_corpus_dma #(
                             out_halfword_q <= 3'd0;
                             state_q <= ST_OUT_REQUEST;
                         end else if (in_pending_q) begin
+                            leaf_in_valid_q <= 1'b1;
                             state_q <= ST_IN_SEND;
                         end else if (in_atom_q < case_in_atoms) begin
                             in_halfword_q <= 3'd0;
@@ -472,7 +485,8 @@ module rk_ppu_pool_corpus_dma #(
                         // A leaf that is still busy while it holds an output
                         // result gets the result drained first; the atom stays
                         // pending and is sent afterwards.
-                        if (leaf_in_ready) begin
+                        if (leaf_in_valid_q && leaf_in_ready) begin
+                            leaf_in_valid_q <= 1'b0;
                             in_atom_q <= in_atom_q + 1'b1;
                             in_pending_q <= 1'b0;
                             state_q <= ST_RUN;
