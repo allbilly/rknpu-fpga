@@ -2014,3 +2014,5 @@ Explicit wrapper ports did not fix page 14; the int8 accumulator path still lost
 Simulation: page 14 (`int8_avg_q16_k2s2_valid_c16_h2w2`) and page 15 (`int8_avg_q16_k3x3_valid_c16_h3w3`) both **PASS** the full pool dispatcher dump comparison (8 lanes, worst 0, failures 0). Source tag **`2a14c1ae`**; build `synth-20261214T...` is running. The card remains on `f971f036…` / `4f5a8eb3`; page‑14/15 and 19-page hardware acceptance are pending.
 
 **INT8 leaf source binding:** the dedicated leaf is now in `fpga/unified`, `fpga/ppu/corpus_sources` and `fpga/image_b` source lists, the standalone `tools/ppu/run_pool_int_avg.py` leaf list, and the updated average contract test (7/7 PASS). The unified build `synth-20261213T202143Z` (tag `2a14c1ae`) is running; the card remains on `f971f036…` / `4f5a8eb3`.
+
+**Dedicated INT8 leaf build status:** `synth-20261213T202143Z` reached the 7200 s wrapper cap with Vivado still in place/route. A background finalizer waits for Vivado to exit, then re-hashes and applies timing/DRC/bitstream gates. The card remains on `f971f036…` / `4f5a8eb3`; page‑14/15 and 19-page acceptance are pending.
