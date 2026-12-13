@@ -1994,3 +1994,9 @@ render: source tag **`eca069d1`**, manifest
 **Build/load:** `synth-20261213T013620Z` **PASS**, bitstream **`1442bbab374fe1e1d658899e02808fc9e16ddd0ea194d70635fca330bf5c99d6`**, tag `3d5671ff`, WNS **+0.417 ns**, WHS **+0.048 ns**, 257,416 LUTs, 0 routing/DRC errors. Volatile load `USR_ACCESS=3d5671ff`, INIT/DONE=1, PASS.
 
 **Page 2 alone:** **PASS** — `fp16_avg_k2s1_pad1_use_cnt7_c8_h1w1`, 32 lanes, worst 0, failures 0, oracle 4096 B. Page status `0x714` (result valid, no error), RKOP `RESULT_CODE=0`, `RESULT_ENGINE=4`. The full 46‑case corpus is rerunning.
+
+### Section 6m.3 — page-14 int8 leaf handshake; one-entry atom skid
+
+Pages 0–13 passed the registered-valid image; page 14 (`int8_avg_q16_k2s2_valid_c16_h2w2`) still lost one of its four input atoms (`in_atom_q=4`, leaf `in_ready=1`, `out_valid=0`) and hit the dispatcher watchdog. Page 14 also failed alone after a clean reload, so it is page-local. The int8-average leaf uses the same `rk_ppu_pool_int_avg` state machine as the passing int16 pages, so the remaining fault is the combinational valid/ready path.
+
+**Fix:** a one-entry 128-bit atom skid between the pool DMA and every captured leaf. The DMA counts an atom only when the skid accepts it; the leaf sees registered `m_valid`/`m_data`, and the skid holds the atom until the leaf's `in_ready`. Page-0 streaming replay **PASS** (8/8 lanes, tail exact, 360 memory transactions); page-14 int8 simulation **PASS** (`RESULT_CODE=0`, tasks=1, 228 memory transactions). Source tag **`45c6f923`**; `synth-20261213T...` is running. The card remains on `1442bbab…` / `3d5671ff`; page-14 hardware acceptance is pending the skid image.
