@@ -2006,3 +2006,9 @@ Pages 0–13 passed the registered-valid image; page 14 (`int8_avg_q16_k2s2_vali
 **Page-14 follow-up:** the skid image still hung page 14 with the same DMA fingerprint (`in_atom_q=4`, skid empty, leaf `out_valid=0`), so the loss is inside the int8-average leaf path, not the DMA/skid. The int8/int16 average wrappers used implicit `core (.*)` connections; they are now explicit (clk/rst/valid/ready/atom/last). Page-14 simulation remains **PASS**. Source tag **`4f5a8eb3`**; build `synth-20261213T...` is running. If page 14 still fails with explicit ports, the remaining suspect is the int8 `rk_ppu_pool_int_avg` synthesis/division path, not the page selector, DMA, skid or wrapper wiring.
 
 **Explicit-wrapper build status:** `synth-20261213T141040Z` reached the 7200 s wrapper cap with Vivado still in place/route. A background finalizer waits for Vivado to exit, then re-hashes and applies timing/DRC/bitstream gates. The card remains on `c0d2b9f5…` / `45c6f923`; page‑14 and 19-page acceptance are pending.
+
+### Section 6m.4 — dedicated INT8 average leaf
+
+Explicit wrapper ports did not fix page 14; the int8 accumulator path still lost the input/output handshake. Replaced the two INT8 average wrappers (pages 14/15) with a dedicated buffered leaf, `rtl/ppu/rk_ppu_pool_i8_avg.sv`: collect all KH*KW atoms in a register array, compute the signed sum/area once on the final handshake, hold one output atom until `out_ready`, and provide no EMIT self-loop or combinational valid/ready feedback.
+
+Simulation: page 14 (`int8_avg_q16_k2s2_valid_c16_h2w2`) and page 15 (`int8_avg_q16_k3x3_valid_c16_h3w3`) both **PASS** the full pool dispatcher dump comparison (8 lanes, worst 0, failures 0). Source tag **`2a14c1ae`**; build `synth-20261214T...` is running. The card remains on `f971f036…` / `4f5a8eb3`; page‑14/15 and 19-page hardware acceptance are pending.
