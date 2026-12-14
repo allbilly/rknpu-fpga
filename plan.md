@@ -2089,3 +2089,5 @@ Promotion:
 - `tools/host/run_unified_hardware.py` `CONV_CORPUS_CASES` now includes the case.
 - `tests/merged/test_corpus_oracle.py` and `tests/host/test_run_unified_hardware.py` updated and passing (14/14 oracle tests, 1/1 host contract).
 - Host corpus is now **47 cases / 7 skips** (5 source-blocked conv-simple + 2 BLOCKED pooling zero-write probes); `--check --corpus` is `PASS_CHECK` with sequence 47.
+
+**19-page RTL corpus with the registered handshakes:** `build/ppu-pooling/hs-corpus-20261214T2245Z/report.json` is **PASS** with all 19 cases present and zero failures (fp16 0–9, int16 10–13, int8 14–18), including the two-cycle average ack and the registered max k1s1 output ready. This supplements the five unified dispatcher page tests (14–18) and the earlier pages 0–13/17/18 hardware results.

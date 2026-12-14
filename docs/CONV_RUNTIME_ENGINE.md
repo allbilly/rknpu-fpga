@@ -85,12 +85,27 @@ stream is refused with code 2, and RTL/model/store bounds match. This is not an
 RTL simulation result: the fresh decoder/dispatcher replay and area measurement
 remain pending, as does any new unified-image build.
 
+### 2026-12-14 C16/H18/W18 hardware promotion
+
+The runtime decoder (`MAX_INPUT_PIXELS = 324`) and the 324-pixel front store are
+present in the unified source. The staged `conv_simple_fp16_3x3_c16_h18_w18_oc16`
+case was replayed through the unified conv page on image
+**`547b949d…` / tag `39becf93`**: **4096/4096 float16 elements bit-exact**
+against the captured device BO, worst |delta| 0, failures 0, untouched-tail
+mismatches 0 (receipt
+`build/board-prep/20261214T223000Z-conv-h18/report.json`). The conv-simple
+manifest status is now `READY`; the old 320-pixel refusal is preserved as
+`previous_engine_status`, and the host corpus inventory is **47 cases / 7 skips**
+(5 source-blocked conv-simple + 2 BLOCKED pooling zero-write probes).
+
 Both this 18×18 case and the C32 1×1 case are present in the unified dispatcher's
 authored inventory. Device-free stager preflight passes for both, using their
 recorded bases and three address patches. The new C32 corpus-oracle contract
 passes 6/6 and confirms the corpus comparison selects `device_out.bin`; a
-synthetic host-oracle dump correctly fails that comparison. This is oracle and
-staging readiness only, not a dispatcher RTL run.
+synthetic host-oracle dump correctly fails that comparison. For the 18×18 case
+this staging readiness has now been followed by the hardware replay above; the
+C32 1×1 case remains at oracle/staging readiness (its own hardware replay is
+tracked separately).
 
 Direction chosen by the user on 2026-11-10: *"Make the conv engine geometry
 runtime-decoded is more like real NPU"*. Today every captured conv task needs a
