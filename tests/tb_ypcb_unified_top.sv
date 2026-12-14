@@ -62,9 +62,9 @@ module tb_ypcb_unified_top #(
     logic [31:0] ewint_mask_words [0:15];
     // Shared staging arrays for the optional raw conv -> pool -> GEMM sequence.
     // One array set is reused only after the previous engine has completed.
-    logic [31:0] mix_input_words [0:1023];
-    logic [31:0] mix_second_words [0:1023];
-    logic [31:0] mix_command_words [0:1023];
+    logic [32767:0] mix_input_words;
+    logic [32767:0] mix_second_words;
+    logic [32767:0] mix_command_words;
     initial $readmemh("tests/ew_page_cmd_for_integration.hex", ew_cmd_words);
     localparam logic [31:0] PAGE_RKCM       = 32'h0001_1000;
     localparam logic [31:0] PAGE_RKEW       = 32'h0002_3000;
@@ -217,15 +217,17 @@ module tb_ypcb_unified_top #(
 
     task automatic load_mix_words(input string filename,
                                   output integer count,
-                                  inout logic [31:0] words [0:1023]);
+                                  inout logic [32767:0] words);
         integer fd, got;
+        logic [31:0] word;
         begin
             count = 0;
             fd = $fopen(filename, "r");
             if (fd == 0) $fatal(1, "UNIFIED mix cannot open %s", filename);
             while (count < 1024) begin
-                got = $fscanf(fd, "%h\n", words[count]);
+                got = $fscanf(fd, "%h\n", word);
                 if (got != 1) break;
+                words[count*32 +: 32] = word;
                 count = count + 1;
             end
             $fclose(fd);
@@ -234,7 +236,7 @@ module tb_ypcb_unified_top #(
 
     task automatic stage_mix_words(input logic [31:0] base,
                                    input integer count,
-                                   input logic [31:0] words [0:1023]);
+                                   input logic [32767:0] words);
         integer first, lane, remaining;
         logic [511:0] block;
         begin
@@ -243,12 +245,12 @@ module tb_ypcb_unified_top #(
                 if (remaining >= 16) begin
                     block = '0;
                     for (lane = 0; lane < 16; lane = lane + 1)
-                        block[lane*32 +: 32] = words[first + lane];
+                        block[lane*32 +: 32] = words[(first + lane)*32 +: 32];
                     write_block(base + 32'(first * 4), block);
                 end else begin
                     for (lane = 0; lane < remaining; lane = lane + 1)
                         write_word(base + 32'((first + lane) * 4),
-                                   words[first + lane]);
+                                   words[(first + lane)*32 +: 32]);
                 end
             end
         end
