@@ -2048,3 +2048,5 @@ Validation so far:
 This confirms the cross-boundary rewrite is fixed before committing a full implementation build.
 
 **Full build launched:** source tag **`39becf93`**, manifest `39becf934b65f92fdc272b0586905bd3a00f181351db7d62c363a36878aa87b8`, package `build/merged-image/synth-20261214T060839Z` (4-core quota, `RK_EMIT_BITSTREAM=1`). A finalizer watcher waits for Vivado to exit, then re-hashes the sources and applies the timing/DRC/bitstream gates. The card remains on `e2d707f5…` / `2a14c1ae`; no page-14/15/16 hardware claim until the new image is loaded and tested.
+
+**Build in progress:** `synth-20261214T060839Z` started 2026-12-14 ~06:10Z (14:10 HKT) under the 4-core guard; the source tag is `39becf93`. The synthesis-only run took ~2h24m, so the 7200 s wrapper cap is expected to fire during implementation; the finalizer watcher is active and will apply the source re-hash, timing, DRC and bitstream gates. No RTL edits until this build finishes so the source manifest stays consistent. The post-load probe script is `/tmp/opencode/pool_page_probe.py` (pages 14/15/16, then the documented `--corpus` runner for all 46 cases / 8 skips).
