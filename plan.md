@@ -2016,3 +2016,13 @@ Simulation: page 14 (`int8_avg_q16_k2s2_valid_c16_h2w2`) and page 15 (`int8_avg_
 **INT8 leaf source binding:** the dedicated leaf is now in `fpga/unified`, `fpga/ppu/corpus_sources` and `fpga/image_b` source lists, the standalone `tools/ppu/run_pool_int_avg.py` leaf list, and the updated average contract test (7/7 PASS). The unified build `synth-20261213T202143Z` (tag `2a14c1ae`) is running; the card remains on `f971f036…` / `4f5a8eb3`.
 
 **Dedicated INT8 leaf build status:** `synth-20261213T202143Z` reached the 7200 s wrapper cap with Vivado still in place/route. A background finalizer waits for Vivado to exit, then re-hashes and applies timing/DRC/bitstream gates. The card remains on `f971f036…` / `4f5a8eb3`; page‑14/15 and 19-page acceptance are pending.
+
+### Section 6m.5 — int8-average hardware still hangs; page 16 exposes a second leaf bug
+
+Image **`e2d707f5…` / tag `2a14c1ae`** (dedicated `rk_ppu_pool_i8_avg`, WNS +0.448 ns, WHS +0.052 ns, 257,663 LUTs, 0 routing errors) loaded cleanly (`INIT/DONE=1`, USR_ACCESS `2a14c1ae`).
+
+- Page 14 (`int8_avg_q16_k2s2_valid_c16_h2w2`) **still hangs**: `STATUS=0x752`, `RESULT_CODE=8`, debug `0x04202615` (`ST_RUN`, `in_atom_q=4`, `leaf_in_ready=1`, `leaf_out_valid=0`). Identical DMA fingerprint to the old int_avg leaf.
+- Page 15 (`int8_avg_q16_k3x3_valid_c16_h3w3`), tested after a clean reload, **hangs identically**: debug `0x04204e15` (`ST_RUN`, `in_atom_q=9`, `leaf_in_ready=1`, `leaf_out_valid=0`). Both int8-average pages fail with all input atoms delivered.
+- A second submit after a hung page is rejected by the mailbox (`USER2 opcode 4 … status 0x80`); each page must be tested after a reload.
+- Page 16 (`int8_max_k1s1_valid_c32_h1w1`) is a **different** failure: `RESULT_CODE=6`, debug `0x008111c` (`ST_FAILED`, `in_atom_q=2`, `out_atom_q_done=1`, `out_pending=1`), i.e. the second output atom's `out_last` check fails while the first write completed. So the skid/DMA do deliver atoms and the max leaf emits; the int8-average hangs are leaf-specific.
+- Leaf RTL is correct in Icarus, Verilator and **XSim** (4-atom and 9-atom atom-stream tests: all atoms accepted, one output emitted). The remaining suspect is the synthesized average leaf: Vivado flags `atoms_reg` with `Synth 8-7137` (Set/reset same priority) and `Synth 8-4767` (RAM not possible, async reset). A leaf-only synthesized-netlist simulation is running to distinguish a leaf netlist defect from an input-path defect.
