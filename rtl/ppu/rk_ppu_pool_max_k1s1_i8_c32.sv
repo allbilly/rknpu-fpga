@@ -12,7 +12,7 @@
 // simplification: the same leaf would be wrong for any kernel larger than 1x1.
 // A two-entry buffer presents the atoms back-to-back with independent
 // valid/ready on each beat.
-(* keep_hierarchy = "yes" *)
+(* keep_hierarchy = "yes", dont_touch = "true" *)
 module rk_ppu_pool_max_k1s1_i8_c32 (
     input  logic         clk,
     input  logic         rst_n,
@@ -30,6 +30,7 @@ module rk_ppu_pool_max_k1s1_i8_c32 (
     logic [1:0] beat_q;      // input beats accepted
     logic [1:0] emit_q;      // output beats accepted
     logic frame_done_q;
+    logic out_ready_q;       // registered handshake: one-cycle-delayed ready
 
     assign in_ready  = rst_n && !frame_done_q && beat_q < 2'd2;
     assign out_valid = rst_n && beat_q > emit_q;
@@ -41,6 +42,7 @@ module rk_ppu_pool_max_k1s1_i8_c32 (
             beat_q <= 2'd0;
             emit_q <= 2'd0;
             frame_done_q <= 1'b0;
+            out_ready_q <= 1'b0;
             atom_q[0] <= 128'b0;
             atom_q[1] <= 128'b0;
         end else begin
@@ -50,7 +52,11 @@ module rk_ppu_pool_max_k1s1_i8_c32 (
                 if (beat_q == 2'd1)
                     frame_done_q <= 1'b1;
             end
-            if (out_valid && out_ready)
+            out_ready_q <= out_ready;
+            // Advance on the registered ready. The corpus captures on the raw
+            // out_ready; the registered copy removes the same-edge hold race
+            // without changing the beat order or out_last semantics.
+            if (out_valid && out_ready_q)
                 emit_q <= emit_q + 2'd1;
         end
     end

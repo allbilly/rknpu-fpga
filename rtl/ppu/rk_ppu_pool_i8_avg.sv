@@ -15,7 +15,12 @@
 // stores the whole surface in a small register array, computes the average once
 // on the final handshake, and then holds one output atom until out_ready. There
 // is no EMIT self-loop and no combinational valid/ready feedback.
-(* keep_hierarchy = "yes" *)
+//
+// The atom handshake is deliberately two-cycle: the leaf latches a presented
+// atom into `pending_atom_q`, then acknowledges it on the next cycle. The
+// skid keeps `m_valid` high until that registered ack, so the count/array
+// update never samples a valid that changes on the same edge.
+(* keep_hierarchy = "yes", dont_touch = "true" *)
 module rk_ppu_pool_i8_avg #(
     parameter integer KH = 2,
     parameter integer KW = 2
@@ -41,11 +46,18 @@ module rk_ppu_pool_i8_avg #(
     logic [COUNT_BITS-1:0] count_q;
     logic collecting_q, out_valid_q;
     logic [127:0] out_atom_q;
+    logic accept_q;
+    logic [127:0] pending_atom_q;
 
-    assign in_ready  = rst_n && collecting_q && !out_valid_q;
+    // The skid's m_ready is the registered ack, not the raw capacity. This is
+    // what keeps the skid valid stable across the count-update edge.
+    assign in_ready  = rst_n && accept_q;
     assign out_valid = out_valid_q;
     assign out_atom  = out_atom_q;
     assign out_last  = out_valid_q;
+
+    wire accept_now = in_valid && rst_n && collecting_q && !out_valid_q &&
+                      !accept_q;
 
     // Average the ATOMS-1 previously stored atoms plus the current final atom.
     // Only called on the final handshake, so `atoms[ATOMS-1]` is not read here.
@@ -76,16 +88,28 @@ module rk_ppu_pool_i8_avg #(
             collecting_q <= 1'b1;
             out_valid_q <= 1'b0;
             out_atom_q <= 128'b0;
+            accept_q <= 1'b0;
+            pending_atom_q <= 128'b0;
         end else begin
             if (out_valid_q && out_ready)
                 out_valid_q <= 1'b0;
 
-            if (collecting_q && in_valid && in_ready) begin
-                atoms[count_q] <= in_atom;
+            // Latch the presented atom. The skid holds m_valid until the
+            // registered ack below is asserted, so this edge is race-free.
+            if (accept_now) begin
+                pending_atom_q <= in_atom;
+                accept_q <= 1'b1;
+            end
+
+            // One cycle later, consume the latched atom. Everything here is
+            // driven by leaf registers, never by a same-edge skid valid.
+            if (accept_q) begin
+                accept_q <= 1'b0;
+                atoms[count_q] <= pending_atom_q;
                 if (count_q == COUNT_BITS'(ATOMS - 1)) begin
                     collecting_q <= 1'b0;
                     count_q <= '0;
-                    out_atom_q <= atom_average(in_atom);
+                    out_atom_q <= atom_average(pending_atom_q);
                     out_valid_q <= 1'b1;
                 end else begin
                     count_q <= count_q + 1'b1;
