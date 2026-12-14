@@ -2099,3 +2099,13 @@ Promotion:
 **Build 645bdca6 routed timing:** WNS **+0.280 ns**, WHS **+0.052 ns**, 0 failing setup/hold endpoints, 0 routing errors, **257,768** Slice LUTs (86.33%). The registered-handshake/`dont_touch` changes reduced setup margin from +0.482 to +0.280 ns but remain met; hold improved to +0.052 ns. DRC and bitstream are finishing.
 
 **Icarus scaffold gate:** the portability fix compiles the unified TB under Icarus 13.0, but each `vvp` run exceeds the test's 1800 s cap under the current load (the two tests ran 14,520 s with 8 timeout errors). This is a simulation-time/toolchain limitation, not a compile or logic failure; the historical Icarus 14.0-devel pass remains the bench evidence. The corpus-oracle, host-contract, case-ledger (8/8) and 19-page pool corpus gates are green.
+
+### Section 6m.10 — 645bdca6 hardware: pages 15/16 PASS; page 7 index adapter exposed
+
+On **`46fad878…` / tag `645bdca6`** (WNS +0.280 ns, WHS +0.052 ns, 257,768 LUTs):
+- Page 15 (`int8_avg_q16_k3x3_valid_c16_h3w3`) **PASS**: 8 lanes, worst 0; `STATUS=0x714`.
+- Page 16 (`int8_max_k1s1_valid_c32_h1w1`) **PASS**: 16 lanes, worst 0; `STATUS=0x714`.
+- The full corpus reached **35/35 passing comparisons**, including the newly promoted C16/H18 conv case, then stopped at pool page 7 (`fp16_max_k2s2_index_c8_h2w2`): dispatcher `STATUS=0x8ee`, page debug `0x04212615` (`ST_RUN`, `in_atom_q=4`, `out_atom_q_done=1`, `out_valid=0`). Page 7 also failed **alone** after a clean reload, so this is build/placement, not cross-family state.
+- Root cause: the generic index adapter `rk_ppu_pool_corpus_index_leaf` advanced `S_VALUE -> S_INDEX` on the raw `out_ready` in the same cycle the corpus captured the value atom. A marginal ready path skipped the index beat. Fix: registered `ack_q <= out_valid && out_ready`; the FSM advances one cycle after the capture.
+- Extra `dont_touch` attributes were removed (keep_hierarchy + registered handshakes retained) to recover timing margin; the synthesis-only validation had already proved keep_hierarchy + explicit reset fixes the counter-clear rewrite. `make generated-check` passes.
+- Source tag **`185ca20a`** (manifest `185ca20a932a8bf24af88a8c839c9553b4fddcff3aa1589d448bfdef56561f98`); the 19-page RTL corpus is rerunning on the stable sources before the next build.
