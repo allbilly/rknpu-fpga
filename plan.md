@@ -2062,3 +2062,14 @@ Image **`547b949d…` / tag `39becf93`** loaded cleanly (`USR_ACCESS=39becf93`, 
 - **Page 16** (`int8_max_k1s1_valid_c32_h1w1`) still fails **alone after a clean reload**: `STATUS=0x73c`, `RESULT_CODE=6`, debug `0x008111c` (`ST_FAILED`, `in_atom_q=2`, `out_atom_q_done=1`, `out_pending=1`). Port query confirms `out_ready=leaf_out_ready`, `out_valid=engine_debug[5]`, `out_last=engine_debug[6]`, and `emit_q_reg[*]` are FDCE with CE `<const1>` (D-based). The failure is the second output's `out_last` check, consistent with the first capture not advancing `emit_q` (the corpus then captures the first output again with `out_last=0`).
 - **Pages 17/18** (`int8_max_k2s2`, `int8_min_k2s2`) **PASS** on the same image (8 lanes, worst 0; `STATUS=0x714`). All 19 pool pages pass RTL; the remaining hardware gaps are pages 15 and 16.
 - The worst reported hold path is in the mailbox bridge (`bridge/line_q_reg[68]` → `rsp_data_reg[68]`, +0.031 ns), not the pool leaves; an exact `report_timing` on the page-15 count CE and page-16 emit_q/beat_q paths is running to distinguish a marginal physical handshake from a logic bug. No RTL changes yet.
+
+### Section 6m.8 — registered handshakes to remove the page-15/16 same-edge margin
+
+The page-15/16 failures survived the clean `39becf93` image with correct netlists, ports, and positive exact hold slacks (~0.2 ns on the queried leaf paths; worst global hold +0.031 ns in the mailbox bridge). The remaining common factor is a same-edge valid/ready handshake sampled by a flop whose peer register changes on that same edge.
+
+RTL fix (tag pending):
+- `rk_ppu_pool_i8_avg`: two-cycle atom handshake. `in_ready` is now the **registered ack** (`accept_q`); the leaf latches `in_atom` into `pending_atom_q`, then consumes it on the next cycle from leaf registers. The skid holds `m_valid` until the ack, so the count/array update never samples a same-edge valid.
+- `rk_ppu_pool_max_k1s1_i8_c32`: `emit_q` advances on a **registered `out_ready_q`**; the corpus still captures on the raw out_ready, preserving beat order/out_last.
+- `dont_touch` added to the fragile int8 average leaf/wrappers and the max k1s1 leaf alongside `keep_hierarchy`, to stop boundary/retiming rewrites.
+
+RTL evidence: pages 14, 15, 16, 17 and 18 all **PASS** the full dispatcher comparison (worst 0, failures 0); average contract 7/7 PASS. Source tag **`645bdca6`** (manifest `645bdca6c194b73447ffb69f4108cc7a71010944ce71b6a8c8750ed920bc7f17`); full build `synth-20261214T131643Z` is running with the finalizer watcher. The card remains on `547b949d…` / `39becf93`.
