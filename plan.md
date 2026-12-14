@@ -2046,3 +2046,5 @@ Validation so far:
 - `atoms_reg[0][0]` is now `FDCE` with CE `atoms[0]` (explicit reset), not the set/reset-conflicted `FDRE`.
 - No `Synth 8-7137` for `atoms_reg`.
 This confirms the cross-boundary rewrite is fixed before committing a full implementation build.
+
+**Full build launched:** source tag **`39becf93`**, manifest `39becf934b65f92fdc272b0586905bd3a00f181351db7d62c363a36878aa87b8`, package `build/merged-image/synth-20261214T060839Z` (4-core quota, `RK_EMIT_BITSTREAM=1`). A finalizer watcher waits for Vivado to exit, then re-hashes the sources and applies the timing/DRC/bitstream gates. The card remains on `e2d707f5…` / `2a14c1ae`; no page-14/15/16 hardware claim until the new image is loaded and tested.
