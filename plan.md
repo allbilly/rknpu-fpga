@@ -2026,3 +2026,17 @@ Image **`e2d707f5…` / tag `2a14c1ae`** (dedicated `rk_ppu_pool_i8_avg`, WNS +0
 - A second submit after a hung page is rejected by the mailbox (`USER2 opcode 4 … status 0x80`); each page must be tested after a reload.
 - Page 16 (`int8_max_k1s1_valid_c32_h1w1`) is a **different** failure: `RESULT_CODE=6`, debug `0x008111c` (`ST_FAILED`, `in_atom_q=2`, `out_atom_q_done=1`, `out_pending=1`), i.e. the second output atom's `out_last` check fails while the first write completed. So the skid/DMA do deliver atoms and the max leaf emits; the int8-average hangs are leaf-specific.
 - Leaf RTL is correct in Icarus, Verilator and **XSim** (4-atom and 9-atom atom-stream tests: all atoms accepted, one output emitted). The remaining suspect is the synthesized average leaf: Vivado flags `atoms_reg` with `Synth 8-7137` (Set/reset same priority) and `Synth 8-4767` (RAM not possible, async reset). A leaf-only synthesized-netlist simulation is running to distinguish a leaf netlist defect from an input-path defect.
+
+### Section 6m.6 — synthesis-boundary root cause and fix
+
+The unified post-synthesis netlist explains the hardware-only failures: Vivado flattened the page-14 captured leaf into the corpus and rewrote `count_q_reg[0].CLR` as a LUT over corpus output data (`output_atom_q_reg[0][0..3]`) plus `rst_n` instead of `~rst_n`. The extracted leaf cone in `build/merged-image/synth-20261213T202143Z/implementation/post_synth.dcp` shows `count_q[1]_i_2` (INIT `0x0008FFFFFFFFFFFF`) driving the clear, so the counter is held cleared and the leaf drains all input atoms without ever emitting. The leaf RTL, XSim RTL and a **leaf-only synthesized netlist** all pass; the failure appears only in the unified synthesis context.
+
+Fix applied (RTL):
+- `(* keep_hierarchy = "yes" *)` on `rk_ppu_pool_i8_avg`, both int8-average wrappers, and the int8 max/min k1s1/k2s2 leaves.
+- Explicit async reset of the whole `atoms` array in `rk_ppu_pool_i8_avg`, removing the `Synth 8-7137` set/reset conflict that accompanied the rewrite.
+
+Validation so far:
+- Page 14 and page 15 full dispatcher dumps remain **PASS** (8 lanes, worst 0) after the explicit array reset.
+- Page 16 RTL **PASS** (16 lanes, worst 0); its hardware `out_last` failure is therefore also synthesis-only.
+- Pages 17/18 RTL **PASS** once run with their real 26 command qwords (the earlier 28-qword run was a harness error). All 19 pool pages now pass RTL simulation.
+- A synthesis-only unified build with the fix is running; it will print the page-14 `count_q_reg[0]/CLR` net and driver before any full implementation build is committed.

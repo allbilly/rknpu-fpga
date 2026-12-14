@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 `timescale 1ns/1ps
 // Exact captured INT8 C16 2x2/stride-2 maximum profile.
+(* keep_hierarchy = "yes" *)
 module rk_ppu_pool_max_k2s2_i8_c16_h2w2 (
     input  logic         clk,
     input  logic         rst_n,

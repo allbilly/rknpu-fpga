@@ -15,6 +15,7 @@
 // stores the whole surface in a small register array, computes the average once
 // on the final handshake, and then holds one output atom until out_ready. There
 // is no EMIT self-loop and no combinational valid/ready feedback.
+(* keep_hierarchy = "yes" *)
 module rk_ppu_pool_i8_avg #(
     parameter integer KH = 2,
     parameter integer KW = 2
@@ -65,6 +66,12 @@ module rk_ppu_pool_i8_avg #(
 
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
+            // Reset the whole stored surface explicitly. Leaving the array
+            // unreset inside an asynchronous-reset block let synthesis infer a
+            // shared set/reset topology and, in the unified hierarchy, rewrite
+            // count_q's clear with unrelated data terms (Synth 8-7137).
+            for (int a = 0; a < ATOMS; a = a + 1)
+                atoms[a] <= '0;
             count_q <= '0;
             collecting_q <= 1'b1;
             out_valid_q <= 1'b0;
