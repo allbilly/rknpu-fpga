@@ -2040,3 +2040,9 @@ Validation so far:
 - Page 16 RTL **PASS** (16 lanes, worst 0); its hardware `out_last` failure is therefore also synthesis-only.
 - Pages 17/18 RTL **PASS** once run with their real 26 command qwords (the earlier 28-qword run was a harness error). All 19 pool pages now pass RTL simulation.
 - A synthesis-only unified build with the fix is running; it will print the page-14 `count_q_reg[0]/CLR` net and driver before any full implementation build is committed.
+
+**Synthesis-only fix validation (PASS):** the unified `synth_design` with tag `4f5a8eb3`-era sources + the keep/reset fix completed with 0 errors and 0 critical warnings. The page-14 leaf is now a preserved `rk_ppu_pool_i8_avg` hierarchy:
+- `count_q_reg[0]/CLR` net is `out_valid_q_i_2_n_0`, whose only LUT input is `rst_n` (the previous data-dependent `output_atom_q_reg[...]` terms are gone).
+- `atoms_reg[0][0]` is now `FDCE` with CE `atoms[0]` (explicit reset), not the set/reset-conflicted `FDRE`.
+- No `Synth 8-7137` for `atoms_reg`.
+This confirms the cross-boundary rewrite is fixed before committing a full implementation build.
