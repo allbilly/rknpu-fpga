@@ -765,6 +765,7 @@ module rk_ppu_pool_corpus_index_leaf (
     state_t state_q;
     logic [127:0] value_q, index_q;
     logic last_q;
+    logic ack_q;
 
     assign leaf_ready = rst_n && (state_q == S_IDLE);
     assign out_valid = rst_n && (state_q != S_IDLE);
@@ -777,7 +778,13 @@ module rk_ppu_pool_corpus_index_leaf (
             value_q <= 128'd0;
             index_q <= 128'd0;
             last_q <= 1'b0;
+            ack_q <= 1'b0;
         end else begin
+            // Register the handshake pulse so the state machine advances one
+            // cycle after the corpus captures the beat. Advancing on the raw
+            // out_ready in the same cycle as the capture let a marginal ready
+            // path skip the index beat on page 7.
+            ack_q <= out_valid && out_ready;
             case (state_q)
                 S_IDLE: if (leaf_valid) begin
                     value_q <= leaf_value_atom;
@@ -785,8 +792,8 @@ module rk_ppu_pool_corpus_index_leaf (
                     last_q <= leaf_last;
                     state_q <= S_VALUE;
                 end
-                S_VALUE: if (out_ready) state_q <= S_INDEX;
-                S_INDEX: if (out_ready) state_q <= S_IDLE;
+                S_VALUE: if (ack_q) state_q <= S_INDEX;
+                S_INDEX: if (ack_q) state_q <= S_IDLE;
                 default: state_q <= S_IDLE;
             endcase
         end
