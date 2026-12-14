@@ -2073,3 +2073,19 @@ RTL fix (tag pending):
 - `dont_touch` added to the fragile int8 average leaf/wrappers and the max k1s1 leaf alongside `keep_hierarchy`, to stop boundary/retiming rewrites.
 
 RTL evidence: pages 14, 15, 16, 17 and 18 all **PASS** the full dispatcher comparison (worst 0, failures 0); average contract 7/7 PASS. Source tag **`645bdca6`** (manifest `645bdca6c194b73447ffb69f4108cc7a71010944ce71b6a8c8750ed920bc7f17`); full build `synth-20261214T131643Z` is running with the finalizer watcher. The card remains on `547b949d…` / `39becf93`.
+
+### Section 6m.9 — C16/H18/W18 conv case promoted (one skip removed)
+
+The C16/H18/W18 `conv-simple` capture was previously `READY_DEVICE_CAPTURED_ENGINE_REFUSED` because the runtime decoder's `MAX_INPUT_PIXELS` was 320; the current source has 324 (decoder and front store).
+
+Direct hardware replay on the loaded **`547b949d…` / `39becf93`** image:
+- staged `conv_simple_fp16_3x3_c16_h18_w18_oc16` through the conv page (slot 0, 104 command words, 3 address patches);
+- **PASS**: 4096/4096 float16 elements **bit-exact** against the device capture, worst |delta| 0, failures 0, untouched-tail mismatches 0;
+- receipt `build/board-prep/20261214T223000Z-conv-h18/report.json`, conv page `STATUS=0x714`, `RESULT_CODE=0`.
+No new bitstream was needed.
+
+Promotion:
+- `build/rk3588-example-captures/conv-simple/manifest.json` status is now `READY`; the old 320-pixel refusal is preserved as `previous_engine_status`, and the new `engine_status` binds the hardware receipt/image/tag.
+- `tools/host/run_unified_hardware.py` `CONV_CORPUS_CASES` now includes the case.
+- `tests/merged/test_corpus_oracle.py` and `tests/host/test_run_unified_hardware.py` updated and passing (14/14 oracle tests, 1/1 host contract).
+- Host corpus is now **47 cases / 7 skips** (5 source-blocked conv-simple + 2 BLOCKED pooling zero-write probes); `--check --corpus` is `PASS_CHECK` with sequence 47.

@@ -108,11 +108,13 @@ class CorpusOracleTests(unittest.TestCase):
         refused = inventory['conv_simple_fp16_3x3_c16_h18_w18_oc16']
         c32 = inventory['conv_simple_fp16_1x1_c32_h8_w8_oc32']
         self.assertEqual(blocked['status'], 'BLOCKED')
-        self.assertEqual(refused['status'], 'READY_DEVICE_CAPTURED_ENGINE_REFUSED')
+        self.assertEqual(refused['status'], 'READY')
         self.assertEqual(c32['status'], 'READY')
-        # The sweep must skip only the authored BLOCKED status. A captured case
-        # that the engine refuses remains runnable and therefore remains a fail
-        # until the engine actually supports it.
+        # The 324-pixel runtime decoder promotion moved this captured case from
+        # READY_DEVICE_CAPTURED_ENGINE_REFUSED to READY; the hardware replay on
+        # 39becf93 compared 4096/4096 elements bit-exact. The sweep still keeps
+        # the historical status in its accepted list for older manifests, but a
+        # BLOCKED entry is still the only authored skip.
         src = SWEEP.read_text()
         self.assertIn("row.get('status') == 'BLOCKED'", src)
         self.assertIn("'READY_DEVICE_CAPTURED_ENGINE_REFUSED'", src)

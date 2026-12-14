@@ -129,6 +129,10 @@ CONV_CORPUS_CASES = (
     'conv_simple_fp16_1x1_c32_h8_w8_oc32',
     'conv_simple_fp16_3x3_c16_h8_w8_oc32',
     'conv_simple_fp16_3x3_c32_h14_w14_oc16',
+    # Promoted after the 2026-12-14 hardware replay: the runtime decoder's
+    # 324-pixel bound accepts this captured H18/W18 geometry and the full
+    # 8192-byte device BO compares bit-exact (4096/4096 elements).
+    'conv_simple_fp16_3x3_c16_h18_w18_oc16',
 )
 # The two READY quantized captures. They use the 70-QWORD INT8 stream and the
 # gated host bias bank; the page selects the family from that declared length.

@@ -603,7 +603,11 @@
         "patched_regcmd_sha256": "efe390a3f1a31fe1d41fb4c4a9582974b28895c5713e08f288bfa0ffda69d744",
         "input_sha256": "48c124e86e56c9f76c366ffd7bf3bdac6beccacc8b9e94b9e0c67cd66a14ecb1",
         "weight_sha256": "83a788c633329656e5ba9e5f4e4fa6130d65373ec471e5221f3296be3897329a",
-        "only_patched_qwords": [18, 24, 32]
+        "only_patched_qwords": [
+          18,
+          24,
+          32
+        ]
       },
       "hashes": {
         "job.json": "7fe54a433361b87a1c8f772eba278db745faf1382f01f6a1ba1180de2e36a71d",
@@ -1189,7 +1193,7 @@
     },
     {
       "case": "conv_simple_fp16_3x3_c16_h18_w18_oc16",
-      "status": "READY_DEVICE_CAPTURED_ENGINE_REFUSED",
+      "status": "READY",
       "description": "FP16 3x3 valid conv, C16/H18/W18 -> OC16 (16 output channels = exactly one 16-channel plane, so the device plane stride cannot appear). AUTHORED from the donor LIST_SHAPES try-NONE entry; device-captured 2026-11-13.",
       "source_example": "/home/a/rk3588/examples/expt/conv_simple.py",
       "source_lines": {
@@ -1265,6 +1269,14 @@
         }
       ],
       "engine_status": {
+        "result_code": "0x00",
+        "reason": "Promoted 2026-12-14: the runtime decoder MAX_INPUT_PIXELS and front store are 324 pixels; the 18x18 geometry now decodes and executes. Hardware replay on image 547b949d.../tag 39becf93 compared 4096/4096 float16 elements bit-exact against the device BO (worst 0, failures 0, tail untouched).",
+        "capture_result": "OK submit_ret=0, host oracle and device BO agree 4096/4096",
+        "hardware_receipt": "build/board-prep/20261214T223000Z-conv-h18/report.json",
+        "image_sha256": "547b949dee5092c0bd2c4c02bcae9e6e4bc274912325833df3fe2731b34c1ab5",
+        "source_tag": "39becf93"
+      },
+      "previous_engine_status": {
         "result_code": "0x07",
         "core_error_code": "0x02",
         "reason": "18x18 = 324 input pixels > MAX_INPUT_PIXELS = 320 (rk_conv_runtime_decode.sv:89,555). The runtime conv engine refuses this shape; the device captures it fine, so this is an ENGINE envelope limit, not a capture or oracle problem.",
