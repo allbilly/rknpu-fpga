@@ -150,16 +150,21 @@ def _report_index(cases: set[str]) -> dict[str, list[dict]]:
             doc = json.loads(path.read_text())
         except (OSError, json.JSONDecodeError):
             continue
+        if not isinstance(doc, dict):
+            continue
         rows = []
-        if doc.get('case') in matches:
-            rows.append((str(doc['case']), doc))
+        case = doc.get('case') if isinstance(doc, dict) else None
+        if isinstance(case, str) and case in matches:
+            rows.append((case, doc))
         families = doc.get('families')
         if isinstance(families, dict):
             for family in families.values():
                 if not isinstance(family, dict):
                     continue
-                rows.extend((str(row['case']), row) for row in family.get('results', [])
-                            if isinstance(row, dict) and row.get('case') in matches)
+                rows.extend((row['case'], row) for row in family.get('results', [])
+                            if isinstance(row, dict) and
+                            isinstance(row.get('case'), str) and
+                            row.get('case') in matches)
         for case, row in rows:
             matches[case].append({
                 'path': str(path.relative_to(ROOT)),

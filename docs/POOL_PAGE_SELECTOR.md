@@ -47,4 +47,19 @@ TAG) are unchanged; `PAGE_INDEX` is an explicit fifth field.
   `RESULT_CODE=0`, `RESULT_ENGINE=4`, `RESULT_TASKS=1`, and the sequencer writes
   land at `0x0005_200c/10/14/18` (page 18 base).
 - `tools/host/run_unified_hardware.py --check --corpus` now stages and validates
-  **19 pooling pages** (46 cases total, 8 explicit skips).
+  **19 pooling pages** (47 cases total, 7 explicit skips after the C16/H18/W18
+  conv promotion; the remaining skips are 5 source-blocked conv-simple cases
+  and the 2 BLOCKED pooling zero-write probes).
+
+## Hardware status (intermediate)
+
+- Image `547b949d…` / tag `39becf93`: page 14
+  (`int8_avg_q16_k2s2_valid_c16_h2w2`) **PASS** (8 lanes, worst 0); pages 17/18
+  (`int8_max_k2s2`, `int8_min_k2s2`) **PASS** (8 lanes, worst 0). Page 15
+  (`int8_avg_q16_k3x3`) still hung and page 16 (`int8_max_k1s1`) still failed
+  its second-output `out_last` check on this image; both were page-local and
+  are addressed by the registered-handshake source tag `645bdca6`.
+- Pages 0–13 passed on the preceding registered-valid/skid image. The full
+  47-case hardware corpus is rerun on the `645bdca6` image after
+  `synth-20261214T131643Z` finalizes; this document will be updated with the
+  complete receipt.
