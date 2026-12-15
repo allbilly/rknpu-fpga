@@ -39,6 +39,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -657,19 +658,24 @@ def synth(spec: dict, out: Path, vivado: str, execute: bool, root: Path = ROOT,
     tcl = out / 'build.tcl'
     tcl.write_text(render_text(spec, out, source_sha, root, profile))
     record = new_record(spec, before, sha(tcl), 'synth', profile)
-    record.update(status='RUNNING', vivado_executed=True)
+    record.update(status='RUNNING', vivado_executed=True,
+                  bitstream_requested=os.environ.get('RK_EMIT_BITSTREAM') == '1')
     (out / 'inputs.json').write_text(json.dumps(record, indent=2, sort_keys=True) + '\n')
     argv = [vivado, '-mode', 'batch', '-source', str(tcl),
             '-log', str(out / 'vivado.log'), '-journal', str(out / 'vivado.jou')]
     started = time.monotonic()
-    result = subprocess.run(argv, cwd=root, stdout=subprocess.PIPE,
-                            stderr=subprocess.STDOUT, text=True, check=False, timeout=7200)
-    (out / 'vivado-stdout.log').write_text(result.stdout)
+    # Unified implementation routinely takes six hours. Killing the launcher
+    # at two hours leaves Vivado running outside the host guard's lifetime.
+    stdout = out / 'vivado-stdout.log'
+    with stdout.open('wb') as stream:
+        result = subprocess.run(argv, cwd=root, stdout=stream,
+                                stderr=subprocess.STDOUT, check=False,
+                                timeout=None if profile == 'unified' else 7200)
     record['commands'] = [{'argv': argv, 'returncode': result.returncode,
                            'seconds': round(time.monotonic() - started, 3)}]
     failed = result.returncode != 0
     if failed:
-        record['failure'] = result.stdout[-4000:]
+        record['failure'] = stdout.read_text(errors='replace')[-4000:]
     else:
         try:
             record['reports'] = parse_reports(out / 'implementation')
@@ -679,9 +685,12 @@ def synth(spec: dict, out: Path, vivado: str, execute: bool, root: Path = ROOT,
             failed = True
             record['failure'] = str(error)
     bit = out / 'implementation' / cfg['bitstream']
-    record['bitstream_emitted'] = bit.is_file()
-    if bit.is_file():
+    record['bitstream_emitted'] = bit.is_file() and bit.stat().st_size > 0
+    if record['bitstream_emitted']:
         record['bitstream_sha256'] = sha(bit)
+    elif record['bitstream_requested']:
+        failed = True
+        record.setdefault('failure', 'Requested bitstream missing or empty')
     after = source_hashes(spec, root, profile)
     if after != before:
         failed = True
@@ -715,18 +724,28 @@ def finalize(directory: Path, root: Path = ROOT) -> dict:
     if record.get('mode') != 'synth':
         raise ProfileError(f'finalize only accepts a synth package, got mode '
                            f'{record.get("mode")!r}')
-    if record.get('status') == 'PASS':
-        return record
+    if record.get('status') != 'RUNNING' or not record.get('vivado_executed'):
+        raise ProfileError('finalize requires a RUNNING synth receipt')
     profile = record.get('image_profile', DEFAULT_PROFILE)
     spec = load_spec(profile=profile)
     impl = directory / 'implementation'
     log = directory / 'vivado.log'
-    if not log.is_file() or 'Exiting Vivado' not in log.read_text()[-4000:]:
+    tail = log.read_text()[-4000:] if log.is_file() else ''
+    if 'Exiting Vivado' not in tail:
         raise ProfileError('Vivado has not exited cleanly; refusing to finalize '
                            'a running or truncated build')
-    for other in (directory / 'vivado.log',):
-        if not other.is_file():
-            raise ProfileError(f'missing {other.name}')
+    tcl = directory / 'build.tcl'
+    if not tcl.is_file() or sha(tcl) != record.get('build_tcl_sha256'):
+        raise ProfileError('Missing or changed build.tcl')
+    # Vivado prints its exit banner even after Tcl errors. Only the final
+    # branch of the reviewed script establishes successful completion.
+    lines = tail.splitlines()
+    emitted = ('Merged image bitstream written; NOT programmed. Candidate image, '
+               'review pending.' in lines)
+    stopped = ('RK_EMIT_BITSTREAM not set: stopped at routed checkpoint, '
+               'no .bit generated.' in lines)
+    if emitted == stopped or record.get('bitstream_requested', emitted) != emitted:
+        raise ProfileError('Missing or inconsistent Vivado completion marker')
     before = record.get('source_hashes') or {}
     after = source_hashes(spec, root, profile)
     failed = False
@@ -746,8 +765,11 @@ def finalize(directory: Path, root: Path = ROOT) -> dict:
         record['failure'] = str(error)
     cfg = profile_cfg(profile)
     bit = impl / cfg['bitstream']
-    record['bitstream_emitted'] = bit.is_file()
-    if bit.is_file():
+    record['bitstream_emitted'] = bit.is_file() and bit.stat().st_size > 0
+    if emitted != record['bitstream_emitted']:
+        failed = True
+        record['failure'] = 'Bitstream does not match Vivado completion marker'
+    if record['bitstream_emitted']:
         record['bitstream_sha256'] = sha(bit)
     record['finished_utc'] = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
     record['finalized_after_wrapper_timeout'] = True

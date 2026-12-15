@@ -31,10 +31,14 @@ class FinalizeAfterWrapperTimeoutTests(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp(prefix='finalize-test-'))
         self.spec = tool.load_spec(profile='unified')
         self.files = tool.source_hashes(self.spec, ROOT, 'unified')
-        self.record = tool.new_record(self.spec, self.files, 'a' * 64, 'synth', 'unified')
+        tcl = self.tmp / 'build.tcl'
+        tcl.write_text('fixture')
+        self.record = tool.new_record(self.spec, self.files, tool.sha(tcl), 'synth', 'unified')
         self.record.update(status='RUNNING', vivado_executed=True)
         (self.tmp / 'inputs.json').write_text(json.dumps(self.record))
-        (self.tmp / 'vivado.log').write_text('Phase 3.5 Fast Optimization\nExiting Vivado\n')
+        (self.tmp / 'vivado.log').write_text(
+            'Merged image bitstream written; NOT programmed. Candidate image, review pending.\n'
+            'Exiting Vivado\n')
         impl = self.tmp / 'implementation'
         impl.mkdir()
         (impl / 'timing.rpt').write_text(
@@ -77,6 +81,16 @@ class FinalizeAfterWrapperTimeoutTests(unittest.TestCase):
         saved = json.loads((self.tmp / 'inputs.json').read_text())
         self.assertEqual(saved['status'], 'FAIL')
         self.assertFalse(saved['source_match'])
+
+    def test_exit_banner_after_tcl_failure_is_not_success(self):
+        (self.tmp / 'vivado.log').write_text('ERROR: route failed\nExiting Vivado\n')
+        with self.assertRaises(tool.ProfileError):
+            tool.finalize(self.tmp)
+
+    def test_empty_bitstream_cannot_be_accepted(self):
+        (self.tmp / 'implementation/host-merged.bit').write_bytes(b'')
+        with self.assertRaises(tool.ProfileError):
+            tool.finalize(self.tmp)
 
 
 class MergedImageToolTests(unittest.TestCase):
