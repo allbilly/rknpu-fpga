@@ -2119,3 +2119,12 @@ On **`a70fe8c8…` / tag `185ca20a`** (WNS +0.423 ns, WHS +0.049 ns, no `dont_to
 - Page 14 (`int8_avg_q16_k2s2_valid_c16_h2w2`) **failed alone** with the same `0x4002615` fingerprint. The page-14/15 synthesized `count_q_reg[0]/CLR` is **clean `~rst_n`** and `atoms_reg` is FDCE, so the cross-boundary rewrite did not return. The failure is the **two-cycle registered ack** introduced for page 15; page 14 had passed on the original one-cycle leaf.
 - Revision: the average leaf returns to the one-cycle capacity/ready handshake, but the input counter now uses a **combinational next-count with an unconditional register update (constant clock enable)**. This removes the 4-bit k3x3 `count_q0` CE that lost an atom on page 15 while preserving page 14's original behaviour. The max k1s1 registered output ready and the page-7 adapter ack are unchanged; `dont_touch` remains off.
 - Average contract 7/7 and `make generated-check` PASS. The 19-page RTL corpus is rerunning on the stable source.
+
+### Section 6m.12 — combining the proven configurations (tag 6b8a9d59)
+
+Hardware cross-checks:
+- **645bdca6** (`46fad878…`): page 14 **PASS** (8 lanes, worst 0) with the two-cycle ack + `dont_touch`; pages 15/16 also PASS on this image.
+- **185ca20a** (`a70fe8c8…`): page 7 **PASS** (8 lanes, worst 0) with the index-adapter registered ack; page 14 **FAIL** alone and page 16 **FAIL** alone once `dont_touch` was removed, despite clean page-14/15 `count_q` clears. The `dont_touch` attributes are required for the two-cycle ack/max-k1s1 mapping, not for the counter clear.
+- Conclusion: the proven combination is 645bdca6's leaf configuration (two-cycle ack + `dont_touch` for pages 14/15, registered `out_ready_q` + `dont_touch` for page 16) **plus** the page-7 index-adapter registered ack.
+
+Source tag **`6b8a9d59`**, manifest `6b8a9d5982f5f4589791399f16b2cb352b11bed3b55d6c4aba62d6ad0b1aa66e`, package `build/merged-image/synth-20261215T024140Z`; build running with the finalizer watcher. The card currently holds `645bdca6` (page 14 PASS probe) and will be reloaded after the new image finalizes.
