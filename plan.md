@@ -2146,3 +2146,16 @@ Source tag **`de32790c`**, manifest `de32790cbc1d8de69b85900c79b76407d892d8794b5
 - `610c398` on `fix/pool-progress`: DMA timeout 8 covers blocked skid admission and missing final output; output protocol error 6 takes priority over normal transitions. Faults clear registered child reset releases. Pages 7/16 retire only actual transfers. The stricter checks exposed duplicate INT16 average outputs on pages 10/11; fixed the EMIT self-loop.
 - Icarus 13.0 directed raw page-15 fault injection and page-7/16 handshake bench plus pad/average contracts: 17 tests PASS. Verilator 5.048 deterministic pooling corpus PASS, including negative control, `/tmp/opencode/rknpu-pool-progress/build/ppu-pooling/progress-emit/report.json`. No randomized seed. `make generated-check` PASS.
 - `a423982` on the same branch: avoid orphaning unified Vivado at 7200 s; require Tcl and completion evidence for recovery. 18 merged tool tests PASS. Keep the active package's source tree pinned through finalization. Neither branch fix is in `de32790c`.
+
+### Section 6m.15 — hold experiment finalized; review merged
+
+Vivado 2026.1 exited at 2026-12-15 14:53:58 UTC. `de32790c` finalized
+PASS with source match, WNS +0.738 ns and WHS +0.046 ns including the
+0.050 ns user hold uncertainty. Zero routing errors; no errors or critical
+warnings in either DRC report. Verified `implementation/host-merged.bit`
+SHA-256 `09d21f915dcbda739b29e7fc9b65aa214f7c0235574db6c162ba7eaff1ecda35`
+against `build/merged-image/synth-20261215T090047Z/inputs.json`.
+
+After finalization, `main` fast-forwarded to `a0816f9` including the DMA,
+leaf and build-tool fixes. Unified render check: `a64e2a27` (render only).
+The earlier bitstream does not validate this RTL. Hardware acceptance remains open.
