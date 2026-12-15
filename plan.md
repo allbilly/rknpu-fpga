@@ -2159,3 +2159,10 @@ against `build/merged-image/synth-20261215T090047Z/inputs.json`.
 After finalization, `main` fast-forwarded to `a0816f9` including the DMA,
 leaf and build-tool fixes. Unified render check: `a64e2a27` (render only).
 The earlier bitstream does not validate this RTL. Hardware acceptance remains open.
+
+`make test` in `/tmp/opencode/rknpu-pool-progress` stopped at
+`unified-top-scaffold-test` (exit 2). All eight Icarus 13.0 `vvp` invocations
+exceeded 1800 s each: holes 0–6 and the FDIV/EW-int rearm run. Compilation
+succeeded; the timeouts establish neither a pass nor an RTL mismatch.
+Log: `/tmp/opencode/progress-review-make-test2.log`. A separate bounded
+`vvp -v` diagnostic on `a0816f9` advanced 2107 time steps in 20 s.
