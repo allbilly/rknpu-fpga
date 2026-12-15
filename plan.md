@@ -2133,9 +2133,16 @@ Source tag **`6b8a9d59`**, manifest `6b8a9d5982f5f4589791399f16b2cb352b11bed3b55
 
 On **`752e3286…` / tag `6b8a9d59`** (two-cycle ack + dont_touch + page-7 adapter ack):
 - Page 7 **PASS**, page 14 **PASS**.
-- Page 15 **FAIL** with `0x4004e15` (9 atoms in, no output) while the same RTL passed on 645bdca6. The combined image's **WHS is +0.014 ns** versus 645bdca6's +0.052 ns; the page-15 two-cycle ack path is hold-margin sensitive, and the page-7 adapter's placement changed the global placement. Page 16 is not the issue (its dont_touch config is restored).
+- Page 15 **FAIL** with `0x4004e15` (9 atoms accepted into the skid, no output) while the same leaf passed on 645bdca6. The combined image's **WHS is +0.014 ns** versus 645bdca6's +0.052 ns. The worst path is in convolution, not the page-15 ack path. Hold sensitivity is a hypothesis. Page 16 was not reached.
 - `use_clock_enable=no` did **not** remove the count `CE=accept` in a leaf-only synthesis, so the one-cycle/CE-removal alternative was rejected.
 
-Fix: restore the 645bdca6-proven leaf/wrapper configuration (two-cycle ack + dont_touch) with the page-7 adapter ack, and **strengthen** the `sys_clk` hold constraint to **50 ps** (`set_clock_uncertainty -hold 0.050`). This does not weaken any timing/DRC/electrical check; it forces the `dont_touch` pooling leaf to be placed/routed with real hold margin. WNS has ample room (+0.751 ns in 6b8a9d59).
+Experiment: retain the leaf/wrapper configuration and page-7 adapter ack, and **strengthen** the `sys_clk` hold constraint to **50 ps** (`set_clock_uncertainty -hold 0.050`).
 
 Source tag **`de32790c`**, manifest `de32790cbc1d8de69b85900c79b76407d892d8794b5cc4762169aaead135cc25`, package `build/merged-image/synth-20261215T090047Z`; build running with the finalizer watcher. The card holds `6b8a9d59` (page 7/14 PASS, page 15 FAIL).
+
+### Section 6m.14 — pooling review (separate from de32790c)
+
+- `b9e91af`: 15 corpus-oracle tests pass. Offline recheck of 37 saved pooling dumps across 19 cases passes with integer lane widths, complete BO checks and unordered-delta rejection. Multiple historical images, not a new board replay.
+- `610c398` on `fix/pool-progress`: DMA timeout 8 covers blocked skid admission and missing final output; output protocol error 6 takes priority over normal transitions. Faults clear registered child reset releases. Pages 7/16 retire only actual transfers. The stricter checks exposed duplicate INT16 average outputs on pages 10/11; fixed the EMIT self-loop.
+- Icarus 13.0 directed raw page-15 fault injection and page-7/16 handshake bench plus pad/average contracts: 17 tests PASS. Verilator 5.048 deterministic pooling corpus PASS, including negative control, `/tmp/opencode/rknpu-pool-progress/build/ppu-pooling/progress-emit/report.json`. No randomized seed. `make generated-check` PASS.
+- `a423982` on the same branch: avoid orphaning unified Vivado at 7200 s; require Tcl and completion evidence for recovery. 18 merged tool tests PASS. Keep the active package's source tree pinned through finalization. Neither branch fix is in `de32790c`.

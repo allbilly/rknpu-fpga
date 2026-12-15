@@ -16,7 +16,7 @@ What it does, per family
 Tolerances are NOT invented here -- they come from the proven runners:
   * conv-simple   : tolerance_abs = 0.001  (tools/conv/run_conv_simple_axi.py:65)
   * gemm          : tolerance per case     (tools/cmac/run_gemm_fp32_axi.py:59-62)
-  * pooling       : atol 0.0625 for the declared value lanes, tail byte-exact
+   * pooling       : byte-exact BO except declared tolerant FP16 average lanes
                     (tests/ppu_pooling/fixtures/<case>/manifest.json comparison)
   * ew-int        : exact for the declared lanes
   * EW-FP16/FDIV : not swept by this descriptor-path runner; their separate page
@@ -537,9 +537,10 @@ def compare(family: str, case: str, dump: Path) -> tuple[bool, str, dict]:
                 continue
             if e == g:
                 exact += 1
+                continue
             d = abs(e - g)
             worst = max(worst, d)
-            if d > tol:
+            if not d <= tol:
                 bad.append(i // elem)
         untouched_mismatches = 0
         if case == CONV_C32_FP32_CASE:
@@ -567,16 +568,19 @@ def compare(family: str, case: str, dump: Path) -> tuple[bool, str, dict]:
             return False, f'NO FIXTURE for {case} (not compared)', {}
         man = json.loads((fx / 'manifest.json').read_text())
         cmp_ = man['comparison']
-        # Two manifest shapes exist:
-        #   A) value lanes + tail_start   (differential captures)
-        #   B) logical_value_bytes only   (oracle recomputations)
-        # Handle both, and never invent a tolerance that the manifest does not state.
-        lanes = cmp_.get('logical_value_lanes_fp16')
-        if lanes is None:
-            vb = int(cmp_.get('logical_value_bytes', 0))
-            lanes = vb // 2
-        lanes = int(lanes)
-        tol = float(cmp_.get('tolerance', spec['tol']))
+        dtype = case.partition('_')[0]
+        width = {'int8': 1, 'int16': 2, 'fp16': 2}.get(dtype)
+        size = int(cmp_.get('logical_value_bytes',
+                            2 * cmp_.get('logical_value_lanes_fp16', 0)))
+        if not width or not 0 < size <= 4096 or size % width:
+            return False, f'invalid pool value extent or type for {case}', {}
+        lanes = size // width
+        # The original valid average records its source atol in the scope
+        # text. Global average instead requires exact device bytes.
+        default_tol = spec['tol'] if case == 'fp16_avg_k2s1_valid_c8_h4w4' else 0
+        tol = float(cmp_.get('tolerance', default_tol))
+        if tol and (not case.startswith('fp16_avg_') or tol != spec['tol']):
+            return False, f'unsupported pool tolerance for {case}', {}
         # Some fixtures ship the reference as device_out.bin (the capture itself),
         # others as expected.bin (the recomputed oracle). Prefer expected.bin.
         ref = fx / 'expected.bin'
@@ -587,37 +591,39 @@ def compare(family: str, case: str, dump: Path) -> tuple[bool, str, dict]:
         exp = ref.read_bytes()
         got = parse_dump(dump)
         gb = dump_words_to_bytes(got)
+        if len(exp) != 4096:
+            return False, f'invalid pool reference size {len(exp)} for {case}', {}
         if len(gb) != len(exp):
             return False, (f'complete BO dump {len(gb)} B != reference BO '
                            f'{len(exp)} B for {case}'), {}
         bad = 0
         worst = 0.0
-        for i in range(0, lanes * 2, 2):
-            e = _f16(struct.unpack('<H', exp[i:i + 2])[0])
-            raw = gb[i:i + 2]
-            g = (None if any(value is None for value in raw) else
-                 _f16(struct.unpack('<H', bytes(raw))[0]))
-            if g is None:
+        for i in range(0, size, width):
+            raw = gb[i:i + width]
+            if None in raw:
                 bad += 1
                 continue
-            d = abs(e - g)
+            expected = exp[i:i + width]
+            actual = bytes(raw)
+            if actual == expected:
+                continue
+            if dtype == 'fp16':
+                d = abs(struct.unpack('<e', expected)[0] - struct.unpack('<e', actual)[0])
+            else:
+                d = abs(int.from_bytes(expected, 'little', signed=True) -
+                        int.from_bytes(actual, 'little', signed=True))
             worst = max(worst, d)
-            if d > tol:
+            if not tol or not d <= tol:  # exact bytes or ordered FP16 comparison
                 bad += 1
-        # The tail rule only exists in shape A. Where the manifest states it, bytes
-        # beyond the value region must match out_init exactly; where it does not, the
-        # fixture makes no such claim and we do not assert one.
-        tail_ok = True
-        tail_note = 'no tail rule'
-        if 'tail_start' in cmp_ and (fx / 'out_init.bin').is_file():
-            tail = int(cmp_['tail_start'])
-            init = (fx / 'out_init.bin').read_bytes()
-            tail_ok = all(actual is not None and actual == expected
-                          for actual, expected in zip(gb[tail:], init[tail:]))
-            tail_note = f'tail byte-exact={tail_ok}'
+        # The complete reference includes page 7's gap AND index atom.
+        tail_ok = gb[size:] == list(exp[size:])
+        if 'tail_start' in cmp_:
+            init = fx / 'out_init.bin'
+            tail_ok = (tail_ok and int(cmp_['tail_start']) == size and
+                       init.is_file() and init.read_bytes()[size:] == exp[size:])
         ok = (bad == 0) and tail_ok
-        msg = (f'{lanes} lanes, worst |delta|={worst:.4g} <= tol {tol}, '
-               f'failures={bad}, {tail_note}')
+        msg = (f'{lanes} {dtype} lanes, tol={tol}, failures={bad}, '
+               f'non-value bytes exact={tail_ok}')
         return ok, msg, dict(lanes=lanes, worst=worst, failures=bad,
                              tail_ok=tail_ok,
                              **oracle_record(ref, str(man.get('oracle', {}).get(
