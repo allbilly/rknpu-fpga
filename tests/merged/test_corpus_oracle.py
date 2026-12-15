@@ -152,6 +152,35 @@ class CorpusOracleTests(unittest.TestCase):
         failed = module.sweep_acceptance(total=3, passed=1, skipped=1)
         self.assertFalse(failed['runnable_passed'])
 
+    def test_pool_complete_bo_and_precision(self):
+        from tools.merged import run_dispatcher_corpus as corpus
+
+        cases = json.loads((ROOT / 'build/rk3588-example-captures/pooling/'
+                            'manifest.json').read_text())['ready_cases']
+        with tempfile.TemporaryDirectory() as temp:
+            dump = Path(temp) / 'pool.hex'
+
+            def check(payload):
+                dump.write_text(''.join(f'{word:08x}\n' for word, in
+                                        struct.iter_unpack('<I', payload)))
+                return corpus.compare('pooling', case, dump)
+
+            for case in cases:
+                with self.subTest(case=case):
+                    fx = ROOT / 'tests/ppu_pooling/fixtures' / case
+                    ref = fx / 'expected.bin'
+                    data = (ref if ref.exists() else fx / 'device_out.bin').read_bytes()
+                    ok, message, metrics = check(data)
+                    self.assertTrue(ok, message)
+                    if case.startswith('int8_'):
+                        self.assertEqual(metrics['lanes'], 32 if '_c32_' in case else 16)
+                    # NaN as FP16 used to compare equal even for integer bytes.
+                    self.assertFalse(check(b'\x01\x7e' + data[2:])[0])
+                    for offset in ([16, 32, 47, 4095] if '_index_' in case else [4095]):
+                        changed = bytearray(data)
+                        changed[offset] ^= 1
+                        self.assertFalse(check(changed)[0], (case, offset))
+
     def test_c32_capture_compares_against_its_device_bo(self):
         import importlib.util
         spec = importlib.util.spec_from_file_location('dispatcher_corpus', SWEEP)
@@ -194,6 +223,9 @@ class CorpusOracleTests(unittest.TestCase):
             ok, _, metrics = module.compare('conv-simple', case, dump)
             self.assertTrue(ok)
             self.assertEqual(metrics['untouched_tail_byte_mismatches'], 0)
+
+            dump.write_text('7fc00000\n' + ''.join(f'{word:08x}\n' for word in words[1:]))
+            self.assertFalse(module.compare('conv-simple', case, dump)[0])
 
             # A small finite FP32 value is within the 0.001 arithmetic
             # tolerance, but bytes in this untouched tail must still fail.
