@@ -81,7 +81,7 @@ module rk_ppu_pool_int_avg #(
         end
     endfunction
 
-    assign in_ready  = rst_n && !frame_done_q && (!out_valid_q || out_ready);
+    assign in_ready  = rst_n && !frame_done_q && state_q == COLLECT;
     assign out_valid = out_valid_q;
     assign out_atom  = out_atom_q;
     assign out_last  = out_last_q;
@@ -124,7 +124,9 @@ module rk_ppu_pool_int_avg #(
                     out_valid_q <= 1'b1;
                     out_last_q <= 1'b1;
                     frame_done_q <= 1'b1;
-                    state_q <= EMIT;   // one frame per reset
+                    // Launch once. frame_done_q blocks another frame while
+                    // out_valid_q holds the result until it is accepted.
+                    state_q <= COLLECT;
                 end
 
                 default: state_q <= COLLECT;

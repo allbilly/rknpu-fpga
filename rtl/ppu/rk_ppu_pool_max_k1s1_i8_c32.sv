@@ -10,8 +10,7 @@
 //
 // Nothing is computed here, and that is the captured contract rather than a
 // simplification: the same leaf would be wrong for any kernel larger than 1x1.
-// A two-entry buffer presents the atoms back-to-back with independent
-// valid/ready on each beat.
+// The two-entry buffer inserts a retirement cycle between output beats.
 (* keep_hierarchy = "yes", dont_touch = "true" *)
 module rk_ppu_pool_max_k1s1_i8_c32 (
     input  logic         clk,
@@ -30,10 +29,10 @@ module rk_ppu_pool_max_k1s1_i8_c32 (
     logic [1:0] beat_q;      // input beats accepted
     logic [1:0] emit_q;      // output beats accepted
     logic frame_done_q;
-    logic out_ready_q;       // registered handshake: one-cycle-delayed ready
+    logic out_ready_q;       // registered transfer, not speculative readiness
 
     assign in_ready  = rst_n && !frame_done_q && beat_q < 2'd2;
-    assign out_valid = rst_n && beat_q > emit_q;
+    assign out_valid = rst_n && !out_ready_q && beat_q > emit_q;
     assign out_atom  = atom_q[emit_q[0]];
     assign out_last  = rst_n && out_valid && emit_q == 2'd1;
 
@@ -52,11 +51,9 @@ module rk_ppu_pool_max_k1s1_i8_c32 (
                 if (beat_q == 2'd1)
                     frame_done_q <= 1'b1;
             end
-            out_ready_q <= out_ready;
-            // Advance on the registered ready. The corpus captures on the raw
-            // out_ready; the registered copy removes the same-edge hold race
-            // without changing the beat order or out_last semantics.
-            if (out_valid && out_ready_q)
+            // Suppress re-presentation while the transfer retires.
+            out_ready_q <= out_valid && out_ready;
+            if (out_ready_q)
                 emit_q <= emit_q + 2'd1;
         end
     end

@@ -312,6 +312,7 @@ host-mapped-check: generated-check
 # Standalone PPU increments: exact captured RK3588 whole-BO replay, simulators only.
 ppu-fixture-set-contract-test: generated-check
 	$(PYTHON) -m unittest tests.ppu_pooling.test_pool_fixture_set_contract -v
+	$(PYTHON) -m unittest tests.ppu_pooling.test_pool_progress -v
 ppu-int-k2s2-test: generated-check
 	$(PYTHON) tools/ppu/run_pool_int_k2s2.py --simulator verilator
 ppu-int-k2s2-four-state-test: generated-check

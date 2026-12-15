@@ -133,10 +133,7 @@ module rk_ppu_pool_corpus_dma #(
     logic [31:0] mem_req_addr_q;
     logic [15:0] mem_req_wdata_q;
     logic [31:0] wait_cycles_q;
-    logic [31:0] in_valid_wait_q;
     logic [7:0]  error_code_q;
-    logic        protocol_fault_q;
-    logic [7:0]  protocol_code_q;
 
     wire request_fire = request_pending_q && mem_req_ready;
     wire response_fire = outstanding_q && mem_rsp_valid && mem_rsp_ready;
@@ -164,9 +161,10 @@ module rk_ppu_pool_corpus_dma #(
     // ---- child resets -----------------------------------------------------
     // The command gate is released only once the complete stream is buffered;
     // the leaf is released only after the published operand windows have been
-    // proven. A fault holds both in reset.
-    assign gate_rst_n = rst_n && gate_rst_n_q && state_q != ST_FAILED;
-    assign leaf_rst_n = rst_n && leaf_rst_n_q && state_q != ST_FAILED;
+    // proven. Keep multi-bit state decodes off asynchronous reset pins;
+    // fail() clears both release flops on the fault edge.
+    assign gate_rst_n = rst_n && gate_rst_n_q;
+    assign leaf_rst_n = rst_n && leaf_rst_n_q;
 
     // ---- command gate drive ----------------------------------------------
     assign case_cmd_valid = rst_n && state_q == ST_GATE && !profile_error;
@@ -182,9 +180,22 @@ module rk_ppu_pool_corpus_dma #(
     logic leaf_in_valid_q;
     assign leaf_in_valid = rst_n && leaf_in_valid_q;
     assign leaf_in_atom = input_atom_q;
+    wire input_fire = leaf_in_valid && leaf_in_ready;
     assign leaf_out_ready = rst_n && !out_pending_q &&
                             state_q != ST_IDLE && state_q != ST_FAILED &&
                             state_q != ST_FINISH;
+    wire output_fire = leaf_out_valid && leaf_out_ready;
+    wire bad_output = output_fire &&
+        (out_atom_q_done >= case_out_atoms ||
+         leaf_out_last !== (out_atom_q_done == 5'(case_out_atoms - 1'b1)));
+    // Once the last input enters the skid there may be no further memory
+    // traffic. Bound that wait too, but never time out a beat on its fire edge.
+    wire stalled = (waiting_memory && !request_fire && !response_fire) ||
+                   (state_q == ST_IN_SEND && leaf_in_valid_q && !leaf_in_ready &&
+                    !out_pending_q && !output_fire) ||
+                   (state_q == ST_RUN && !in_pending_q && !out_pending_q &&
+                    in_atom_q == case_in_atoms && out_atom_q_done < case_out_atoms &&
+                    !output_fire);
 
     // ---- serialized memory master ----------------------------------------
     assign mem_req_valid = rst_n && request_pending_q && state_q != ST_FAILED;
@@ -259,6 +270,9 @@ module rk_ppu_pool_corpus_dma #(
     task automatic fail(input logic [7:0] code);
         begin
             state_q <= ST_FAILED;
+            leaf_in_valid_q <= 1'b0;
+            gate_rst_n_q <= 1'b0;
+            leaf_rst_n_q <= 1'b0;
             error_code_q <= code;
         end
     endtask
@@ -304,7 +318,6 @@ module rk_ppu_pool_corpus_dma #(
             mem_req_addr_q <= 32'd0;
             mem_req_wdata_q <= 16'd0;
             wait_cycles_q <= 32'd0;
-            in_valid_wait_q <= 32'd0;
             leaf_in_valid_q <= 1'b0;
             error_code_q <= 8'd0;
         end else if (state_q != ST_FAILED) begin
@@ -314,24 +327,6 @@ module rk_ppu_pool_corpus_dma #(
             end
             if (response_fire) outstanding_q <= 1'b0;
 
-            // A pending leaf result is captured whichever memory state the DMA
-            // is in; out_ready is lowered until it has been written out, so no
-            // result is duplicated or overwritten.
-            if (leaf_out_valid && leaf_out_ready) begin
-                if (out_atom_q_done == case_out_atoms) begin
-                    state_q <= ST_FAILED;
-                    error_code_q <= 8'd6;
-                end else begin
-                    output_atom_q <= leaf_out_atom;
-                    out_pending_q <= 1'b1;
-                    if (leaf_out_last !==
-                        (out_atom_q_done == 5'(case_out_atoms - 1'b1))) begin
-                        state_q <= ST_FAILED;
-                        error_code_q <= 8'd6;
-                    end
-                end
-            end
-
             if (mem_rsp_valid && !outstanding_q) begin
                 fail(8'd7);
             end else if (response_fire && bad_status) begin
@@ -339,15 +334,23 @@ module rk_ppu_pool_corpus_dma #(
             end else if (response_fire && bad_read_data &&
                          state_q != ST_OUT_RESPONSE) begin
                 fail(8'd6);
-            end else if (waiting_memory && !request_fire && !response_fire &&
-                         wait_cycles_q >= TIMEOUT_CYCLES - 1) begin
-                fail(8'd8);
-            end else if ((state_q == ST_IN_SEND) && leaf_in_valid_q &&
-                         !leaf_in_ready &&
-                         (in_valid_wait_q >= TIMEOUT_CYCLES - 1)) begin
+            end else if (bad_output) begin
+                fail(8'd6);
+            end else if (stalled && wait_cycles_q >= TIMEOUT_CYCLES - 1) begin
                 fail(8'd8);
             end else begin
-                if (!waiting_memory || request_fire || response_fire)
+                if (output_fire) begin
+                    output_atom_q <= leaf_out_atom;
+                    out_pending_q <= 1'b1;
+                end
+                // The skid can become ready while a previous output drains.
+                // Retire its transfer exactly once even outside ST_IN_SEND.
+                if (input_fire) begin
+                    leaf_in_valid_q <= 1'b0;
+                    in_atom_q <= in_atom_q + 1'b1;
+                    in_pending_q <= 1'b0;
+                end
+                if (!stalled)
                     wait_cycles_q <= 32'd0;
                 else
                     wait_cycles_q <= wait_cycles_q + 1'b1;
@@ -466,8 +469,10 @@ module rk_ppu_pool_corpus_dma #(
                             out_halfword_q <= 3'd0;
                             state_q <= ST_OUT_REQUEST;
                         end else if (in_pending_q) begin
-                            leaf_in_valid_q <= 1'b1;
-                            state_q <= ST_IN_SEND;
+                            if (!input_fire) begin
+                                leaf_in_valid_q <= 1'b1;
+                                state_q <= ST_IN_SEND;
+                            end
                         end else if (in_atom_q < case_in_atoms) begin
                             in_halfword_q <= 3'd0;
                             state_q <= ST_IN_REQUEST;
@@ -499,12 +504,7 @@ module rk_ppu_pool_corpus_dma #(
                         // A leaf that is still busy while it holds an output
                         // result gets the result drained first; the atom stays
                         // pending and is sent afterwards.
-                        if (leaf_in_valid_q && leaf_in_ready) begin
-                            leaf_in_valid_q <= 1'b0;
-                            in_atom_q <= in_atom_q + 1'b1;
-                            in_pending_q <= 1'b0;
-                            state_q <= ST_RUN;
-                        end else if (out_pending_q) begin
+                        if (input_fire || out_pending_q) begin
                             state_q <= ST_RUN;
                         end
                     end
@@ -768,9 +768,9 @@ module rk_ppu_pool_corpus_index_leaf (
     logic ack_q;
 
     assign leaf_ready = rst_n && (state_q == S_IDLE);
-    assign out_valid = rst_n && (state_q != S_IDLE);
+    assign out_valid = rst_n && !ack_q && (state_q != S_IDLE);
     assign out_atom = (state_q == S_INDEX) ? index_q : value_q;
-    assign out_last = rst_n && (state_q == S_INDEX) && last_q;
+    assign out_last = out_valid && (state_q == S_INDEX) && last_q;
 
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
