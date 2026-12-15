@@ -12,7 +12,7 @@
 // simplification: the same leaf would be wrong for any kernel larger than 1x1.
 // A two-entry buffer presents the atoms back-to-back with independent
 // valid/ready on each beat.
-(* keep_hierarchy = "yes" *)
+(* keep_hierarchy = "yes", dont_touch = "true" *)
 module rk_ppu_pool_max_k1s1_i8_c32 (
     input  logic         clk,
     input  logic         rst_n,

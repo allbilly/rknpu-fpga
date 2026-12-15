@@ -2,7 +2,7 @@
 `timescale 1ns/1ps
 // Exact captured INT8 C16 3x3/stride-3 Q16 average profile
 // (int8_avg_q16_k3x3_valid_c16_h3w3).
-(* keep_hierarchy = "yes" *)
+(* keep_hierarchy = "yes", dont_touch = "true" *)
 module rk_ppu_pool_avg_q16_i8_c16_k3x3 (
     input  logic         clk,
     input  logic         rst_n,

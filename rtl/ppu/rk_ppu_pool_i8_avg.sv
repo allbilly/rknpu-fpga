@@ -20,7 +20,7 @@
 // atom into `pending_atom_q`, then acknowledges it on the next cycle. The
 // skid keeps `m_valid` high until that registered ack, so the count/array
 // update never samples a valid that changes on the same edge.
-(* keep_hierarchy = "yes" *)
+(* keep_hierarchy = "yes", dont_touch = "true" *)
 module rk_ppu_pool_i8_avg #(
     parameter integer KH = 2,
     parameter integer KW = 2
