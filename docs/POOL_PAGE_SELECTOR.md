@@ -59,7 +59,13 @@ TAG) are unchanged; `PAGE_INDEX` is an explicit fifth field.
   (`int8_avg_q16_k3x3`) still hung and page 16 (`int8_max_k1s1`) still failed
   its second-output `out_last` check on this image; both were page-local and
   are addressed by the registered-handshake source tag `645bdca6`.
-- Pages 0–13 passed on the preceding registered-valid/skid image. The full
-  47-case hardware corpus is rerun on the `645bdca6` image after
-  `synth-20261214T131643Z` finalizes; this document will be updated with the
-  complete receipt.
+- Pages 14–16 passed on `645bdca6`. On `6b8a9d59`, pages 7 and 14 passed
+  before page 15 stalled (`0x4004e15`); page 16 was not reached. The worst
+  hold path reported for that image is in convolution. The 50 ps hold
+  experiment does not establish a pooling timing violation.
+- Offline recheck at `b9e91af`: all 37 saved per-case pooling dumps under
+  `build/board-prep` passed across 19 distinct cases and multiple images.
+  The checker compares all 4096 bytes, including the gap and index at
+  offsets 16 and 32 on page 7. Integer values are byte-exact; only the
+  specified FP16 average lanes permit a tolerance. A single-image 47-case
+  hardware pass remains pending.
