@@ -2111,3 +2111,11 @@ On **`46fad878…` / tag `645bdca6`** (WNS +0.280 ns, WHS +0.052 ns, 257,768 LUT
 - Source tag **`185ca20a`** (manifest `185ca20a932a8bf24af88a8c839c9553b4fddcff3aa1589d448bfdef56561f98`); the 19-page RTL corpus is rerunning on the stable sources before the next build.
 
 **Build 185ca20a launched:** the 19-page RTL corpus PASSes with the page-7 index-adapter registered ack (`build/ppu-pooling/adapter-fix2-20261215`); source tag **`185ca20a`**, manifest `185ca20a932a8bf24af88a8c839c9553b4fddcff3aa1589d448bfdef56561f98`, package `build/merged-image/synth-20261214T200612Z`. The extra `dont_touch` attributes are removed (keep_hierarchy + registered handshakes retained) to recover timing margin. Finalizer watcher active; card remains on `46fad878…` / `645bdca6` (pages 15/16 PASS, page 7 adapter defect) until the new image finalizes.
+
+### Section 6m.11 — 185ca20a: page 7 fixed, page 14 two-cycle-ack regression; one-cycle D-count revision
+
+On **`a70fe8c8…` / tag `185ca20a`** (WNS +0.423 ns, WHS +0.049 ns, no `dont_touch`):
+- Page 7 (`fp16_max_k2s2_index_c8_h2w2`) **PASS** (8 lanes, worst 0; `STATUS=0x714`). The index-adapter registered ack fixed the skipped second beat.
+- Page 14 (`int8_avg_q16_k2s2_valid_c16_h2w2`) **failed alone** with the same `0x4002615` fingerprint. The page-14/15 synthesized `count_q_reg[0]/CLR` is **clean `~rst_n`** and `atoms_reg` is FDCE, so the cross-boundary rewrite did not return. The failure is the **two-cycle registered ack** introduced for page 15; page 14 had passed on the original one-cycle leaf.
+- Revision: the average leaf returns to the one-cycle capacity/ready handshake, but the input counter now uses a **combinational next-count with an unconditional register update (constant clock enable)**. This removes the 4-bit k3x3 `count_q0` CE that lost an atom on page 15 while preserving page 14's original behaviour. The max k1s1 registered output ready and the page-7 adapter ack are unchanged; `dont_touch` remains off.
+- Average contract 7/7 and `make generated-check` PASS. The 19-page RTL corpus is rerunning on the stable source.
