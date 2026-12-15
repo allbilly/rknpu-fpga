@@ -2128,3 +2128,14 @@ Hardware cross-checks:
 - Conclusion: the proven combination is 645bdca6's leaf configuration (two-cycle ack + `dont_touch` for pages 14/15, registered `out_ready_q` + `dont_touch` for page 16) **plus** the page-7 index-adapter registered ack.
 
 Source tag **`6b8a9d59`**, manifest `6b8a9d5982f5f4589791399f16b2cb352b11bed3b55d6c4aba62d6ad0b1aa66e`, package `build/merged-image/synth-20261215T024140Z`; build running with the finalizer watcher. The card currently holds `645bdca6` (page 14 PASS probe) and will be reloaded after the new image finalizes.
+
+### Section 6m.13 — combined 6b8a9d59 hardware; page 15 hold margin; de32790c hold-strength build
+
+On **`752e3286…` / tag `6b8a9d59`** (two-cycle ack + dont_touch + page-7 adapter ack):
+- Page 7 **PASS**, page 14 **PASS**.
+- Page 15 **FAIL** with `0x4004e15` (9 atoms in, no output) while the same RTL passed on 645bdca6. The combined image's **WHS is +0.014 ns** versus 645bdca6's +0.052 ns; the page-15 two-cycle ack path is hold-margin sensitive, and the page-7 adapter's placement changed the global placement. Page 16 is not the issue (its dont_touch config is restored).
+- `use_clock_enable=no` did **not** remove the count `CE=accept` in a leaf-only synthesis, so the one-cycle/CE-removal alternative was rejected.
+
+Fix: restore the 645bdca6-proven leaf/wrapper configuration (two-cycle ack + dont_touch) with the page-7 adapter ack, and **strengthen** the `sys_clk` hold constraint to **50 ps** (`set_clock_uncertainty -hold 0.050`). This does not weaken any timing/DRC/electrical check; it forces the `dont_touch` pooling leaf to be placed/routed with real hold margin. WNS has ample room (+0.751 ns in 6b8a9d59).
+
+Source tag **`de32790c`**, manifest `de32790cbc1d8de69b85900c79b76407d892d8794b5cc4762169aaead135cc25`, package `build/merged-image/synth-20261215T090047Z`; build running with the finalizer watcher. The card holds `6b8a9d59` (page 7/14 PASS, page 15 FAIL).
