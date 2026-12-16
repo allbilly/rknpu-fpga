@@ -97,6 +97,22 @@ class ConvGemmVendorFixtureContractTests(unittest.TestCase):
                          'depthwise task0/task1 device BOs must still be identical')
         self.assertIn('23762b45', doc)
 
+    def test_depthwise_rerun_capture_matches_the_documented_bo_size(self) -> None:
+        """The corrected capture is 15,104 B and both tasks are identical.
+
+        The original 7,552-byte capture (`23762b45…`) predates the BO-size fix;
+        the corrected rerun is two 7,552-byte groups. Neither is frozen, so the
+        device-derived oracle still has to be pinned before a fixture exists.
+        """
+        rerun = (ROOT / 'build/rk3588-example-captures/results/'
+                 'conv-gemm-depthwise-rerun-20261105T221115Z/board-run/'
+                 'conv-gemm-depthwise-rerun')
+        paths = [rerun / case / 'output.bin' for case in REJECTED[:2]]
+        self.assertEqual({path.stat().st_size for path in paths}, {15_104})
+        self.assertEqual(sha(paths[0]), sha(paths[1]))
+        for case in REJECTED:
+            self.assertFalse((FIXTURES / case / 'device_out.bin').exists(), case)
+
     def test_freezer_recomputes_a_gemm_surface(self) -> None:
         import importlib.util
         spec = importlib.util.spec_from_file_location('freezer', FREEZER)

@@ -2188,3 +2188,24 @@ Corpus plan check on the corrected comparator: `PASS_CHECK`, 47 cases
 (9 conv-simple, 2 conv-int8, 15 ew-int, 4 gemm, 19 pool) and the 7 documented
 skips, receipt `/tmp/opencode/corpus-check-20261216/check.json`,
 `hardware_accessed=false`.
+
+### Section 6m.17 — vendor-conv reconciliation (six READY, no runner)
+
+Fresh inventory: `build/unified-image/handoff-ledger-20261216T054625Z/case-ledger.json`
+(142 entries, 18 BLOCKED, 116 numeric-comparable, 8 execution-only).
+Per-case evidence: `.../reconciliation.json`. `make case-ledger-test` 8/8 PASS.
+
+| Bucket | Cases | Device evidence | Gap |
+|---|---|---|---|
+| frozen fixture | `conv_1x1_c1_oc6_h4w4`, `conv_grouped_3x3_c4_oc4_g2_h5w5`, `conv_legacy_3x3_c4_oc4_h9w9` | 4096-byte `device_out.bin`, hash-bound manifest, 52-QWORD stream | no runner decodes the stream |
+| deferred device-derived oracle | `conv_depthwise_3x3_c3_oc3_h11w28_task0/_task1` | corrected rerun 15104 B (two 7552-byte groups), task0 ≡ task1; original 7552 B `23762b45…` predates the BO-size fix | oracle not pinned; no fixture; no runner |
+| deferred device-derived oracle | `conv_py_3x3_c32_oc128_h14w14_fullsetup` | 36864-byte device surface; packed host oracle was wrong; documented 0.12 tolerance | oracle not pinned; no fixture; no runner |
+
+Correction to an earlier reading: all six have device captures; the three
+deferred ones are not evidence-free. They stay out of the frozen seven because
+a fixture must not bind a device BO to an oracle it contradicts
+(`docs/CONV_GEMM_VENDOR_FIXTURES.md`). Next actions are ordered per case in
+`reconciliation.json`: pin the device-derived oracle first, then map a
+52/112-QWORD conv runtime runner. New regression:
+`test_depthwise_rerun_capture_matches_the_documented_bo_size` locks the
+15104-byte identity and the absence of `device_out.bin`; vendor contract 8/8 PASS.
