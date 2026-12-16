@@ -915,7 +915,13 @@ required case blocks the final claim that all examples run.
 - [x] Run `make generated-check`, focused runtime/merged/oracle regressions and
   the case-ledger test; preserve failures and record unavailable tools honestly.
 - [ ] Complete the PATH-qualified `make test`; preserve failures and record
-  unavailable tools honestly. Execution/reporting is complete for run 2
+  unavailable tools honestly. **2026-12-16 update:** Verilator 5.048 compiles the
+  unified scaffold bench (`--binary --timing`, rc 0, 3032 s wall) but the binary
+  did not reach a completion marker in 600 s (a further 120 s run printed nothing
+  and was killed), so a simulator swap does not fix the runtime. Both Icarus 13.0
+  (>1800 s per hole) and Verilator are dominated by the modeled 640-bit,
+  6 MHz mailbox scan (about 107 us per frame), not by tool speed. The item stays
+  blocked pending Icarus 14 or a deliberate, reviewed bench-cost reduction. Execution/reporting is complete for run 2
   (`make -k -j24 test`), but acceptance is still open: exit 2, 22 failing targets
   across the documented families, not only absent donor files. The default-PATH
   attempt remains a tool-discovery failure, not a regression pass. Use the
