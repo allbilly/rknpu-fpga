@@ -1216,9 +1216,14 @@ authorization; the diagnostic SSH target is read-only by default.
   RKOP refusal and the sticky-error path are covered.
 - [ ] Compare complete BOs, including padding, gaps, aliases and untouched bytes;
   use declared masks only where the contract genuinely leaves bytes undefined.
-- [ ] Regenerate the complete corpus report in a fresh evidence directory. Bind
+- [x] Regenerate the complete corpus report in a fresh evidence directory. Bind
   source/fixture hashes, tools, seeds, command lines, result codes and actual
-  comparison counts; retain historical partial reports.
+  comparison counts; retain historical partial reports. Evidence:
+  `build/board-prep/20261216T114947Z-corpus-a64e2a27/report.json` binds the
+  source manifest `a64e2a27…`, bitstream `0aaa72a1…`, per-oracle SHA-256,
+  staging command lines and exit codes, tool paths, 47 comparison records and
+  the 7 skips with reasons. The fixtures are deterministic, so there is no RNG
+  seed to record; earlier partial receipts under `build/board-prep` are retained.
 - [ ] Review changed RTL and integration again, fix findings, and rerun affected
   checks plus final unified coverage after the last source change.
 
