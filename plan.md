@@ -2229,10 +2229,14 @@ path as before; page 15 is not the global worst and passes.
 Loaded and probed alone (`build/board-prep/20261216T114500Z-a64e2a27-pages`,
 `USR_ACCESS a64e2a27`, `PROGRAMMED 1`):
 
-- Page 7 `fp16_max_k2s2_index_c8_h2w2` **PASS** (8 lanes)
-- Page 14 `int8_avg_q16_k2s2_valid_c16_h2w2` **PASS** (8 lanes)
-- Page 15 `int8_avg_q16_k3x3_valid_c16_h3w3` **PASS** (8 lanes) — the hold-margin test
-- Page 16 `int8_max_k1s1_valid_c32_h1w1` **PASS** (8 lanes)
+- Page 7 `fp16_max_k2s2_index_c8_h2w2` **PASS** (8 FP16 lanes, index atom + gap exact)
+- Page 14 `int8_avg_q16_k2s2_valid_c16_h2w2` **PASS** (16 INT8 lanes)
+- Page 15 `int8_avg_q16_k3x3_valid_c16_h3w3` **PASS** (16 INT8 lanes) — the hold-margin test
+- Page 16 `int8_max_k1s1_valid_c32_h1w1` **PASS** (32 INT8 lanes)
+
+All four report worst 0 and `non-value bytes exact=True` under the corrected
+comparator, which now uses the real integer lane widths instead of reinterpreting
+INT8/INT16 bytes as FP16.
 
 This is the first image where all four previously failing pages pass together.
 The 50 ps hold constraint and the reviewed DMA/leaf fixes are both in this image.

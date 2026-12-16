@@ -67,5 +67,15 @@ TAG) are unchanged; `PAGE_INDEX` is an explicit fifth field.
   `build/board-prep` passed across 19 distinct cases and multiple images.
   The checker compares all 4096 bytes, including the gap and index at
   offsets 16 and 32 on page 7. Integer values are byte-exact; only the
-  specified FP16 average lanes permit a tolerance. A single-image 47-case
-  hardware pass remains pending.
+  specified FP16 average lanes permit a tolerance.
+- **Source tag `a64e2a27`** (`0aaa72a1…`, WNS +0.684 / WHS +0.022 ns with the
+  50 ps hold uncertainty, 0 routing/DRC errors) is the first image where the
+  four previously failing pages pass together, probed alone on one load
+  (`build/board-prep/20261216T114500Z-a64e2a27-pages`): page 7
+  (`fp16_max_k2s2_index`, 8 FP16 lanes), page 14 (`int8_avg_q16_k2s2`, 16 INT8
+  lanes), page 15 (`int8_avg_q16_k3x3`, 16 INT8 lanes) and page 16
+  (`int8_max_k1s1`, 32 INT8 lanes) all **PASS** with worst 0 and every
+  non-value byte exact. Page 7's index atom and gap are included in that
+  comparison. The image also carries the reviewed DMA stall/duplicate-output
+  fixes. The full 47-case corpus run on this image is recorded separately.
+
