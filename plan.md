@@ -1200,10 +1200,11 @@ authorization; the diagnostic SSH target is read-only by default.
 
 ## 4. Prove the complete unified design before place-and-route
 
-- [ ] Audit `fpga/unified/` and the unified source profile: nine-bit page mask,
+- [x] Audit `fpga/unified/` and the unified source profile: nine-bit page mask,
   non-overlapping address map, real retained engine instances, descriptor fetch,
   operation dispatch, all BO apertures (including bias), pooling page selection
-  and status/error paths.
+  and status/error paths. Evidence: `docs/UNIFIED_IMAGE_AUDIT.md`; the hole
+  SLVERR path stays unproven until the Icarus scaffold bench can finish.
 - [ ] Ensure the corpus bench exercises the same unified top/source selection
   and command-processor path used for synthesis. Extend separate EW/FDIV runners
   into this path if their current benches bypass it.
