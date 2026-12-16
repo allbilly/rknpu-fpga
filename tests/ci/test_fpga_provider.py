@@ -1,0 +1,130 @@
+"""End-to-end host test for the FPGA provider and the fake board service.
+
+Builds the provider as a FreeRKNPU-compatible shared library, starts the fake
+service on a private Unix socket and runs real `freerknpu_matmul` calls. A
+pass proves the packing, 45-word encoder, transport and output extraction
+agree with an independent Python evaluator. It is not a hardware result.
+"""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+FPGA = ROOT / 'tools/backend/fpga'
+FREERKNPU = Path(os.environ.get('FREERKNPU_SRC', '/home/fedora/freerknpu'))
+IMAGE = '0aaa72a17b64c25e421e4b0f3574667fc621037ea5cf7e971a690e8fbb6a8562'
+TAG = 'a64e2a27'
+
+
+def build(tmp: Path) -> tuple[Path, Path]:
+    include = FREERKNPU / 'include'
+    if not (include / 'freerknpu.h').is_file():
+        raise unittest.SkipTest(f'missing FreeRKNPU headers: {include}')
+    lib = tmp / 'libfreerknpu.so'
+    subprocess.run(['cc', '-std=gnu11', '-O2', '-Wall', '-Wextra', '-Werror',
+                    '-shared', '-fPIC', '-I', str(include), '-I', str(FPGA),
+                    str(FPGA / 'provider.c'), '-o', str(lib), '-lpthread'],
+                   check=True, capture_output=True, text=True)
+    client = tmp / 'test_client'
+    subprocess.run(['cc', '-std=gnu11', '-O2', '-Wall', '-Wextra', '-Werror',
+                    '-I', str(include), str(FPGA / 'test_client.c'),
+                    '-o', str(client), '-L', str(tmp), '-lfreerknpu',
+                    f'-Wl,-rpath,{tmp}'],
+                   check=True, capture_output=True, text=True)
+    return lib, client
+
+
+def start_service(tmp: Path, image: str = IMAGE,
+                  tag: str = TAG) -> tuple[subprocess.Popen, Path, Path]:
+    endpoint = tmp / 'board.sock'
+    log = tmp / 'board.json'
+    env = dict(os.environ, PYTHONPATH=str(ROOT), PYTHONDONTWRITEBYTECODE='1')
+    proc = subprocess.Popen(
+        [sys.executable, str(FPGA / 'fake_board.py'), '--endpoint', str(endpoint),
+         '--image', image, '--tag', tag, '--log', str(log)],
+        cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    for _ in range(200):
+        if endpoint.exists():
+            break
+        if proc.poll() is not None:
+            raise AssertionError(proc.stderr.read())
+        time.sleep(0.01)
+    else:
+        proc.kill()
+        raise AssertionError('fake service did not bind')
+    return proc, endpoint, log
+
+
+class ProviderEndToEnd(unittest.TestCase):
+    def setUp(self):
+        self.tmpdir = tempfile.TemporaryDirectory(dir='/tmp/opencode')
+        self.tmp = Path(self.tmpdir.name)
+        self.lib, self.client = build(self.tmp)
+
+    def tearDown(self):
+        self.tmpdir.cleanup()
+
+    def test_real_matmul_calls_pass_the_fake_board(self):
+        proc, endpoint, log = start_service(self.tmp)
+        try:
+            env = dict(os.environ, RKFPGA_ENDPOINT=str(endpoint),
+                       RKFPGA_IMAGE_SHA256=IMAGE, RKFPGA_SOURCE_TAG=TAG,
+                       LD_LIBRARY_PATH=str(self.tmp))
+            run = subprocess.run([str(self.client)], env=env, capture_output=True,
+                                 text=True, timeout=30)
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            self.assertIn('RESULT: PASS', run.stdout)
+            for name in ('m1_n16_k32', 'm1_n16_k32_changed_input',
+                         'm2_n32_k64', 'prepared_first', 'prepared_reuse'):
+                self.assertIn(f'{name}: PASS', run.stdout)
+            self.assertIn('unsupported_k_below_n: PASS', run.stdout)
+        finally:
+            proc.communicate(timeout=10)
+        data = json.loads(log.read_text())
+        self.assertEqual(len(data['submissions']), 5)
+        for record in data['submissions']:
+            self.assertEqual(record['amount'], 45)
+            self.assertEqual(record['body_qwords'], 45)
+            self.assertEqual(record['words'][-1], '00810000000d0008')
+        self.assertEqual(data['submissions'][0]['shape'],
+                         {'rows': 1, 'input_channels': 32, 'output_channels': 32})
+        self.assertEqual(data['submissions'][2]['shape'],
+                         {'rows': 2, 'input_channels': 64, 'output_channels': 32})
+        # The second call uses changed activations but the same identity
+        # weights; a cached/replayed output would keep the first result.
+        self.assertNotEqual(data['submissions'][0]['output'],
+                            data['submissions'][1]['output'])
+
+    def test_wrong_image_tag_fails_before_submission(self):
+        proc, endpoint, log = start_service(self.tmp, tag='deadbeef')
+        try:
+            env = dict(os.environ, RKFPGA_ENDPOINT=str(endpoint),
+                       RKFPGA_IMAGE_SHA256=IMAGE, RKFPGA_SOURCE_TAG=TAG,
+                       LD_LIBRARY_PATH=str(self.tmp))
+            run = subprocess.run([str(self.client)], env=env,
+                                 capture_output=True, text=True, timeout=10)
+            self.assertNotEqual(run.returncode, 0)
+            self.assertIn('open:', run.stderr)
+        finally:
+            proc.communicate(timeout=10)
+        self.assertFalse(log.exists())
+
+    def test_missing_endpoint_fails_closed(self):
+        env = dict(os.environ, RKFPGA_ENDPOINT=str(self.tmp / 'absent.sock'),
+                   RKFPGA_IMAGE_SHA256=IMAGE, RKFPGA_SOURCE_TAG=TAG,
+                   LD_LIBRARY_PATH=str(self.tmp))
+        run = subprocess.run([str(self.client)], env=env, capture_output=True,
+                             text=True, timeout=10)
+        self.assertNotEqual(run.returncode, 0)
+        self.assertIn('open:', run.stderr)
+
+
+if __name__ == '__main__':
+    unittest.main()

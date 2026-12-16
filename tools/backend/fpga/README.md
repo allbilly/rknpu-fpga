@@ -1,0 +1,39 @@
+# FPGA FreeRKNPU provider
+
+`provider.c` is a FreeRKNPU-ABI library for the accepted unified image. It is
+the target-specific runtime behind the shared `ggml-freerknpu` adapter:
+
+1. pack F16 A row-major with K padded to 32;
+2. pack F16 W into the image's native `(N/16, K/32, 16, 32)` blocks with N
+   padded to 32;
+3. emit the exact 45-body/4-tail stream reproduced from 11 production
+   captures (`ci/llama/compact_writer.py`);
+4. submit only those words and BO bytes over a Unix socket;
+5. copy the first N floats of each padded output row.
+
+It never opens JTAG, programs/resets the FPGA, or repairs results. Geometry
+outside the compact profile fails with `-EINVAL` before a submission.
+
+## Protocol
+
+`protocol.h` defines a little-endian request/reply frame: magic `RKFG`, op,
+length. Ops are `HELLO`, `ALLOC`, `WRITE`, `READ`, `SUBMIT`, `FREE`, `CLOSE`.
+`HELLO` carries the expected image SHA-256 and USR_ACCESS tag; the service
+rejects a mismatch. `SUBMIT` carries a BO handle, offset and the 45-QWORD body
+amount, never tensor operations.
+
+## Host test
+
+`tests/ci/test_fpga_provider.py` builds the library, starts
+`fake_board.py` (which evaluates the packed GEMM in Python), and runs real
+`freerknpu_matmul` calls:
+
+```sh
+python3 -m unittest tests.ci.test_fpga_provider -v
+# or
+make llama-ci-test
+```
+
+The fake board is not hardware evidence. A pass proves packing, encoding,
+framing and extraction agree with an independent model; the first physical run
+still requires the supervised service and an authorized loaded image.

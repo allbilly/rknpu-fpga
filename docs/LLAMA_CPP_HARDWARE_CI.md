@@ -228,7 +228,8 @@ Implemented and host-tested (`make llama-ci-test`, 33 tests, no board):
 
 Not implemented yet:
 
-- the C FPGA provider and the supervised board service;
+- the supervised board service; the ABI-compatible provider is implemented
+  and tested end-to-end against a fake service (`make llama-ci-test`, 36 tests);
 - a GGML-shaped operand fixture and simulation;
 - the third Actions job and the protected runner.
 
@@ -241,7 +242,10 @@ Blocked on user-only input:
 - explicit authorization for the first supervised FPGA qualification run,
   including the separately audited SRAM load.
 
-The next engineering step is the provider: compact writer, N=32 weight
-padding, row-major input, output-stride extraction, and a Unix-socket
-transport whose only hardware payload is validated final words plus BO
-bytes. It must pass the fake-service test before any authorized board run.
+The provider now exists at `tools/backend/fpga/`: compact writer, N=32
+weight padding, row-major input, output-stride extraction and a Unix-socket
+transport carrying only validated final words plus BO bytes. The next
+engineering step is the supervised service that maps those BOs into the
+accepted image's 64 KiB window, reuses the existing lease/image/bridge
+gates, and executes op=2. It must pass an audited offline staging check
+before any authorized board run.

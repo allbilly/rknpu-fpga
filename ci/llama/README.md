@@ -29,6 +29,7 @@ fixtures byte-for-byte. That is the encoder the FPGA path must use.
 | `three_way.py` | Requires `rknpu`, `rocket` and `rknpu-fpga` receipts with identical pins, an identical nonempty passed-case set, a fresh run ID, released cleanup and (for FPGA) the admitted stream contract. |
 | `shared-cases.json` | Candidate pins, selector, parity floor and target labels. Case IDs are pending the first supervised run. |
 | `fixtures/` | Provenance for the rejected FreeRKNPU stream. |
+| `../../tools/backend/fpga/` | ABI-compatible provider and wire protocol. |
 
 ## Run
 
@@ -49,9 +50,9 @@ echo $?   # 1: rejected, with the exact reasons in the JSON
 
 ## What is still missing
 
-- The C FPGA provider (compact writer + packing + transport) and the board
-  service that owns the lease. The reference encoder and the fail-closed
-  admission check exist; the provider does not.
+- The supervised board service (lease, image gate, staging, submit, readback)
+  behind the provider. The provider and a fake service are host-tested.
+- The FreeRKNPU build option / `ci_llamacpp.sh --driver rknpu-fpga` wiring.
 - A GGML-shaped operand fixture and a simulation run before the board.
 - The protected runner, the third GitHub Actions job and hardware
   authorization.
