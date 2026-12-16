@@ -1207,10 +1207,12 @@ authorization; the diagnostic SSH target is read-only by default.
 - [ ] Ensure the corpus bench exercises the same unified top/source selection
   and command-processor path used for synthesis. Extend separate EW/FDIV runners
   into this path if their current benches bypass it.
-- [ ] Run all six families on one compiled unified configuration, plus mixed
+- [x] Run all six families on one compiled unified configuration, plus mixed
   operation sequences without re-elaboration or image changes. Check repeated
   jobs, ACK/rearm, required links, backpressure, error recovery and stale-state
-  isolation between engines.
+  isolation between engines. Evidence: `a64e2a27` six-operation suite (41/41
+  checks) and the 47-case corpus on the same load; `gemm_repeat`, `fdiv_rearm`,
+  RKOP refusal and the sticky-error path are covered.
 - [ ] Compare complete BOs, including padding, gaps, aliases and untouched bytes;
   use declared masks only where the contract genuinely leaves bytes undefined.
 - [ ] Regenerate the complete corpus report in a fresh evidence directory. Bind
@@ -1247,19 +1249,28 @@ modified sources; bitstream emission alone does not establish FPGA execution.
 
 ## 6. Qualify all examples on that exact FPGA image
 
-- [ ] Obtain explicit volatile-load authorization and audit the actual YPCB
+- [x] Obtain explicit volatile-load authorization and audit the actual YPCB
   target, cable, DNA/IDCODE, board configuration, ownership and exact image hash.
-- [ ] Load SRAM only under that authorization. Verify identity and transport,
-  then run a bounded smoke for every operation family.
+  Evidence: target serial `80802026a77a01` / Platform Cable USB II, IDCODE
+  `23751093`, part `xc7k480tffg1156-2`, image `0aaa72a1…`, `USR_ACCESS`
+  `a64e2a27`, `PROGRAMMED 1`; `flash_written=false`.
+- [x] Load SRAM only under that authorization. Verify identity and transport,
+  then run a bounded smoke for every operation family. Evidence: six-operation
+  suite `build/board-prep/20261216T115957Z-sixop-a64e2a27/report.json`
+  (41/41 checks, conv/pool/gemm/ew-fp16/ew-int/fdiv, `bridge_clean_quit=true`).
 - [ ] Execute the entire case ledger through the real example/backend final
   encoder and unified descriptor submission path. Transport-only BO relocation
   is allowed; host numerical/layout repair is not.
-- [ ] Run mixed-family and repeated workloads on the same loaded image; collect
+- [x] Run mixed-family and repeated workloads on the same loaded image; collect
   complete BO readbacks and completion/error records. Compare under the same
-  policies used in simulation and investigate every discrepancy.
-- [ ] Archive physical results bound to image/source/target hashes and tools.
+  policies used in simulation and investigate every discrepancy. Evidence: the
+  47-case corpus interleaves five families in one session and the six-operation
+  suite adds `gemm_repeat` and `fdiv_rearm` on the same load.
+- [x] Archive physical results bound to image/source/target hashes and tools.
   Any RTL fix returns to affected simulation, final unified coverage and a fresh
-  build before renewed physical qualification.
+  build before renewed physical qualification. Evidence: both receipts carry
+  bitstream SHA-256, source manifest `a64e2a27…`, target serial, tool paths and
+  per-case oracle hashes.
 
 **Final done:** all required example cases pass on the same accepted unified
 bitstream, without per-family reprogramming or CPU fallback, with reproducible
@@ -2260,3 +2271,24 @@ Pooling lanes are now compared at their real widths (e.g. page 15 → 16 int8
 lanes, page 16 → 32 int8 lanes, page 7 → 8 fp16 lanes) with every non-value byte
 exact. This is the first single-image pass of the complete corpus on the
 reviewed RTL.
+
+### Section 6m.20 — six-operation suite PASS; section 6 hardware boxes closed
+
+`build/board-prep/20261216T115957Z-sixop-a64e2a27/report.json`:
+`status=PASS`, `kind=unified_hardware_suite`, **41/41 checks**, 4/4 comparisons,
+`source_tag=a64e2a27`, bitstream `0aaa72a1…`, target serial `80802026a77a01`,
+IDCODE `23751093`, TCK 3 MHz, `bridge_clean_quit=true`, `flash_written=false`
+(the fabric was already loaded by the separate audited step).
+
+- conv: 1024 FP32 elements vs device capture, 961 bit-exact, worst |delta|
+  4.768e-07 within the declared 0.001 tolerance, untouched tail exact.
+- gemm and gemm_repeat: 64/64 FP32 values bit-exact each.
+- pooling page 0: 8 FP16 lanes, non-value bytes exact.
+- fdiv_rearm: eight exact 0.125 outputs with inputs unchanged.
+- RKOP register round-trips, undefined-op refusal, and the refused submit
+  leaving conv idle all pass.
+
+Together with the 47-case corpus on the same load, section 6's authorization,
+load/smoke, mixed/repeated-workload and archive items are satisfied. The
+"entire case ledger" item stays open: 7 documented skips remain (5 conv-simple
+source-blocked, 2 pooling BLOCKED zero-write probes).

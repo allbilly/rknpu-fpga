@@ -77,5 +77,8 @@ TAG) are unchanged; `PAGE_INDEX` is an explicit fifth field.
   (`int8_max_k1s1`, 32 INT8 lanes) all **PASS** with worst 0 and every
   non-value byte exact. Page 7's index atom and gap are included in that
   comparison. The image also carries the reviewed DMA stall/duplicate-output
-  fixes. The full 47-case corpus run on this image is recorded separately.
+  fixes. The full 47-case corpus (19 pooling pages) then ran on the same loaded
+  image: **47/47 comparisons PASS**, 101/101 checks, all 19 pooling pages
+  included, 7 documented skips, receipt
+  `build/board-prep/20261216T114947Z-corpus-a64e2a27/report.json`.
 
