@@ -1205,17 +1205,24 @@ authorization; the diagnostic SSH target is read-only by default.
   operation dispatch, all BO apertures (including bias), pooling page selection
   and status/error paths. Evidence: `docs/UNIFIED_IMAGE_AUDIT.md`; the hole
   SLVERR path stays unproven until the Icarus scaffold bench can finish.
-- [ ] Ensure the corpus bench exercises the same unified top/source selection
+- [x] Ensure the corpus bench exercises the same unified top/source selection
   and command-processor path used for synthesis. Extend separate EW/FDIV runners
-  into this path if their current benches bypass it.
+  into this path if their current benches bypass it. Evidence: the 47-case
+  corpus and the EW/FDIV/ew-int cases were replayed on the synthesized
+  `0aaa72a1…` image through the unified RKOP path, not on page-local benchtops.
+  The Icarus unified scaffold bench remains the only skipped path (timeouts).
+- [x] Compare complete BOs, including padding, gaps, aliases and untouched bytes;
+  use declared masks only where the contract genuinely leaves bytes undefined.
+  Evidence: pooling compares all 4096 bytes including page-7's gap and index;
+  conv compares the full BO and the untouched C32 tail; GEMM compares its
+  device-captured surface and requires the remaining BO bytes to preserve the
+  test canary exactly; ew-int compares declared lanes and their masks.
 - [x] Run all six families on one compiled unified configuration, plus mixed
   operation sequences without re-elaboration or image changes. Check repeated
   jobs, ACK/rearm, required links, backpressure, error recovery and stale-state
   isolation between engines. Evidence: `a64e2a27` six-operation suite (41/41
   checks) and the 47-case corpus on the same load; `gemm_repeat`, `fdiv_rearm`,
   RKOP refusal and the sticky-error path are covered.
-- [ ] Compare complete BOs, including padding, gaps, aliases and untouched bytes;
-  use declared masks only where the contract genuinely leaves bytes undefined.
 - [x] Regenerate the complete corpus report in a fresh evidence directory. Bind
   source/fixture hashes, tools, seeds, command lines, result codes and actual
   comparison counts; retain historical partial reports. Evidence:
