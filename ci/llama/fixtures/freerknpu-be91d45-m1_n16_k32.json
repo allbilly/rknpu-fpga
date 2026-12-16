@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "producer": "allbilly/freerknpu be91d45487c7941a61db634d2558efe6870cdfcf",
+  "function": "emit_task(dst, m=1, n=16, k=32, a=0x1000, wt=0x2000, c=0x3000, next=0, rocket=false)",
+  "note": "Dumped from the reviewed source with a host-only harness (#include src/freerknpu.cpp). This is the exact 108-word body plus 4-word tail the runtime submits for the smallest captured GEMM shape; it is not a hardware capture and was produced without DRM or a board.",
+  "words": 112,
+  "body_qwords": 108,
+  "command_words_constant": 112,
+  "shape": {
+    "m": 1,
+    "n": 16,
+    "k": 32
+  },
+  "addresses": {
+    "input": 4096,
+    "weight": 8192,
+    "output": 12288
+  }
+}

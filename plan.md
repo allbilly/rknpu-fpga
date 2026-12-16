@@ -1,5 +1,9 @@
 # Plan: one unified RKNPU FPGA image
 
+**2026-12-17:** [Three-way llama.cpp hardware CI: rknpu, rocket, rknpu-fpga](docs/LLAMA_CPP_HARDWARE_CI.md)
+is the integration goal. [Board regression and image qualification](docs/HARDWARE_CI_PLAN.md)
+support that work.
+
 Continuation plan reviewed 2026-11-15 against commit
 `4be99dad8f362b20b41bff5cc8a9ad3419614c44` (clean worktree before this
 documentation update). Historical runs below retain their original revisions.

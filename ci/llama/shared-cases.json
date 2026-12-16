@@ -1,0 +1,39 @@
+{
+  "schema": 1,
+  "status": "pending_case_freeze",
+  "note": "Three-way FreeRKNPU hardware CI. The case IDs are frozen after one supervised run per target using this selector. Until then the verifier accepts only an identical, nonempty set and enforces the existing 86-case parity floor.",
+  "requested": {
+    "llama_commit": null,
+    "freerknpu_commit": "be91d45487c7941a61db634d2558efe6870cdfcf",
+    "image_sha256": "0aaa72a17b64c25e421e4b0f3574667fc621037ea5cf7e971a690e8fbb6a8562",
+    "source_tag": "a64e2a27"
+  },
+  "selector": "MUL_MAT",
+  "modes": {
+    "subset": {
+      "min_cases": 1,
+      "model_smoke": false
+    },
+    "parity": {
+      "min_cases": 86,
+      "model_smoke": true
+    }
+  },
+  "targets": {
+    "rknpu": {
+      "hardware": "Orange Pi 5, vendor rknpu driver",
+      "runner_labels": ["self-hosted", "rk3588", "rknpu"]
+    },
+    "rocket": {
+      "hardware": "Orange Pi 5, mainline rocket driver",
+      "runner_labels": ["self-hosted", "rk3588", "rocket"]
+    },
+    "rknpu-fpga": {
+      "hardware": "YPCB_00338_1P1, xc7k480tffg1156-2",
+      "runner_labels": ["self-hosted", "Linux", "ypcb-00338-1p1", "jtag"],
+      "image_sha256": "0aaa72a17b64c25e421e4b0f3574667fc621037ea5cf7e971a690e8fbb6a8562",
+      "source_tag": "a64e2a27",
+      "stream_body_qwords": 45
+    }
+  }
+}
