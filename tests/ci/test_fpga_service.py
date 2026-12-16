@@ -1,0 +1,126 @@
+"""End-to-end host test for the supervised service's staging/admission path.
+
+Runs the real C provider against `fpga_service.py --loopback`, which validates
+every stream with the RTL-derived contract and evaluates the packed GEMM in a
+host window. No board, lease or cable is touched.
+"""
+from __future__ import annotations
+
+import json
+import os
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+
+from tests.ci.test_fpga_provider import IMAGE, TAG, build  # noqa: E402
+
+MAGIC = 0x524B4647
+HELLO, ALLOC, WRITE, READ, SUBMIT, FREE, CLOSE = range(1, 8)
+
+
+def call(conn: socket.socket, op: int, payload: bytes) -> bytes:
+    conn.sendall(struct.pack('<III', MAGIC, op, len(payload)) + payload)
+    magic, rop, length = struct.unpack('<III', conn.recv(12))
+    assert (magic, rop) == (MAGIC, op)
+    data = b''
+    while len(data) < length:
+        data += conn.recv(length - len(data))
+    return data
+
+
+def start(tmp: Path) -> tuple[subprocess.Popen, Path, Path]:
+    endpoint = tmp / 'service.sock'
+    out = tmp / 'service'
+    proc = subprocess.Popen(
+        [sys.executable, str(ROOT / 'tools/host/fpga_service.py'),
+         '--loopback', '--endpoint', str(endpoint), '--image', IMAGE,
+         '--source-tag', TAG, '--out', str(out)],
+        cwd=ROOT, env=dict(os.environ, PYTHONDONTWRITEBYTECODE='1'),
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    for _ in range(300):
+        if endpoint.exists():
+            return proc, endpoint, out / 'loopback.json'
+        if proc.poll() is not None:
+            raise AssertionError(proc.stderr.read())
+        time.sleep(0.01)
+    proc.kill()
+    raise AssertionError('service did not bind')
+
+
+class ServiceEndToEnd(unittest.TestCase):
+    def setUp(self):
+        self.tmpdir = tempfile.TemporaryDirectory(dir='/tmp/opencode')
+        self.tmp = Path(self.tmpdir.name)
+        self.lib, self.client = build(self.tmp)
+
+    def tearDown(self):
+        self.tmpdir.cleanup()
+
+    def test_provider_through_service_passes_and_is_marked_non_hardware(self):
+        proc, endpoint, log = start(self.tmp)
+        try:
+            env = dict(os.environ, RKFPGA_ENDPOINT=str(endpoint),
+                       RKFPGA_IMAGE_SHA256=IMAGE, RKFPGA_SOURCE_TAG=TAG,
+                       LD_LIBRARY_PATH=str(self.tmp))
+            run = subprocess.run([str(self.client)], env=env, capture_output=True,
+                                 text=True, timeout=30)
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            self.assertIn('RESULT: PASS', run.stdout)
+        finally:
+            proc.communicate(timeout=10)
+        data = json.loads(log.read_text())
+        self.assertEqual(len(data['submissions']), 5)
+        self.assertTrue(all(not item['hardware_accessed'] for item in data['submissions']))
+        self.assertTrue(all(item['amount'] == 45 for item in data['submissions']))
+
+    def test_service_rejects_foreign_amount_and_unadmitted_words(self):
+        proc, endpoint, _log = start(self.tmp)
+        try:
+            conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            conn.connect(str(endpoint))
+            hello = struct.pack('<I32sI', 1, bytes.fromhex(IMAGE), int(TAG, 16))
+            reply = call(conn, HELLO, hello)
+            self.assertEqual(struct.unpack('<i', reply[:4])[0], 0)
+            status, handle, address = struct.unpack('<iII', call(
+                conn, ALLOC, struct.pack('<II', 4096, 16)))
+            self.assertEqual(status, 0)
+            self.assertEqual(address & 15, 0)
+            # 112 QWORDs with amount 108: the image requires 45+4.
+            status, _, _, _ = struct.unpack('<iIII', call(
+                conn, SUBMIT, struct.pack('<IIIII', handle, 0, 108, 7, 6000)))
+            self.assertNotEqual(status, 0)
+            # A correctly sized but zero-filled body is not admitted.
+            call(conn, WRITE, struct.pack('<III', handle, 0, 49 * 8) + bytes(49 * 8))
+            status, _, _, _ = struct.unpack('<iIII', call(
+                conn, SUBMIT, struct.pack('<IIIII', handle, 0, 45, 8, 6000)))
+            self.assertNotEqual(status, 0)
+            call(conn, CLOSE, b'')
+            conn.close()
+        finally:
+            proc.communicate(timeout=10)
+
+    def test_allocator_refuses_overflow(self):
+        proc, endpoint, _log = start(self.tmp)
+        try:
+            conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            conn.connect(str(endpoint))
+            call(conn, HELLO, struct.pack('<I32sI', 1, bytes.fromhex(IMAGE), int(TAG, 16)))
+            status, _, _ = struct.unpack('<iII', call(
+                conn, ALLOC, struct.pack('<II', 65536, 16)))
+            self.assertLess(status, 0)
+            call(conn, CLOSE, b'')
+            conn.close()
+        finally:
+            proc.communicate(timeout=10)
+
+
+if __name__ == '__main__':
+    unittest.main()

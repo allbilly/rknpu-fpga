@@ -228,8 +228,10 @@ Implemented and host-tested (`make llama-ci-test`, 33 tests, no board):
 
 Not implemented yet:
 
-- the supervised board service; the ABI-compatible provider is implemented
-  and tested end-to-end against a fake service (`make llama-ci-test`, 36 tests);
+- the real-board path of the supervised service. Its loopback path,
+  admission, allocator and wire protocol are implemented and tested through
+  the real C provider (`make llama-ci-test`, 39 tests); the MailboxBoard
+  adapter is written but has not touched hardware;
 - a GGML-shaped operand fixture and simulation;
 - the third Actions job and the protected runner.
 
