@@ -97,6 +97,14 @@ class ProviderEndToEnd(unittest.TestCase):
                          {'rows': 1, 'input_channels': 32, 'output_channels': 32})
         self.assertEqual(data['submissions'][2]['shape'],
                          {'rows': 2, 'input_channels': 64, 'output_channels': 32})
+        # The C encoder must be byte-identical to the Python reference, not
+        # merely contract-shaped.
+        from ci.llama.compact_writer import encode
+        record = data['submissions'][0]
+        bases = record['bases']
+        expected = encode(1, 16, 32, bases['input'], bases['weight'],
+                          bases['output'], 'fp32')
+        self.assertEqual(record['words'], [f'{word:016x}' for word in expected])
         # The second call uses changed activations but the same identity
         # weights; a cached/replayed output would keep the first result.
         self.assertNotEqual(data['submissions'][0]['output'],
