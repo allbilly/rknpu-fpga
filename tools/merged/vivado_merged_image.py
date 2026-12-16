@@ -724,8 +724,12 @@ def finalize(directory: Path, root: Path = ROOT) -> dict:
     if record.get('mode') != 'synth':
         raise ProfileError(f'finalize only accepts a synth package, got mode '
                            f'{record.get("mode")!r}')
+    if record.get('status') == 'PASS':
+        if not record.get('source_match') or not record.get('bitstream_emitted'):
+            raise ProfileError('PASS receipt lacks source match or bitstream')
+        return record
     if record.get('status') != 'RUNNING' or not record.get('vivado_executed'):
-        raise ProfileError('finalize requires a RUNNING synth receipt')
+        raise ProfileError('finalize requires a RUNNING synth receipt or a PASS one')
     profile = record.get('image_profile', DEFAULT_PROFILE)
     spec = load_spec(profile=profile)
     impl = directory / 'implementation'

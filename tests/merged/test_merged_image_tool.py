@@ -92,6 +92,14 @@ class FinalizeAfterWrapperTimeoutTests(unittest.TestCase):
         with self.assertRaises(tool.ProfileError):
             tool.finalize(self.tmp)
 
+    def test_completed_wrapper_receipt_is_returned_as_is(self):
+        record = tool.finalize(self.tmp)
+        self.assertEqual(tool.finalize(self.tmp), record)
+        record['bitstream_emitted'] = False
+        (self.tmp / 'inputs.json').write_text(json.dumps(record))
+        with self.assertRaises(tool.ProfileError):
+            tool.finalize(self.tmp)
+
 
 class MergedImageToolTests(unittest.TestCase):
     @classmethod
