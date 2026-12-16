@@ -858,9 +858,20 @@ fix and the section-6 hardware suite do not depend on it.
   policy, engine, and latest result/receipt. Generator/test:
   `tools/merged/build_case_ledger.py`, `tests/merged/test_case_ledger.py`;
   current artifact `build/unified-image/case-ledger.json`.
-- [ ] Reconcile every capture manifest with its runnable command. The ledger now
-  includes templates/statuses, preserves blocked cases and exposes six READY
-  vendor-convolution captures with no mapped runner; resolve those before exit.
+- [ ] Reconcile every capture manifest with its runnable command. **2026-12-16:**
+  all six READY vendor cases are now classified with evidence
+  (`build/unified-image/handoff-ledger-20261216T054625Z/reconciliation.json`).
+  Three are registered decoder **negatives** (`VENDOR_NEGATIVE_BUNDLES`,
+  `tests/conv/runtime/conv_runtime_model.py:742`): both depthwise tasks and
+  `conv_py_..._fullsetup` must be rejected, and they are. The other three
+  *decode cleanly* as `conv_simple` and are missing only profiles and a runner:
+  `conv_1x1_c1_oc6_h4w4` (C1/OC6 1x1 4x4, 512 B out), 
+  `conv_grouped_3x3_c4_oc4_g2_h5w5` (C4/OC4 3x3 g2 5x5, 384 B out) and
+  `conv_legacy_3x3_c4_oc4_h9w9` (C4/OC4 3x3 9x9, 1664 B out). The page has four
+  elaboration-time profiles (`rtl/cmac/rk_conv_simple_profiles.svh:9-12`), none
+  matching those shapes, so closing them needs new generated profiles, a page
+  instance choice, a runner, a fresh bitstream and a hardware replay.
+  OPEN — scope decision required.
 - [x] Classify device-captured BOs, source/model references, blocked and
   execution-only cases separately in the ledger. Missing device outputs remain
   explicitly listed and unresolved; model agreement is not hardware differential
