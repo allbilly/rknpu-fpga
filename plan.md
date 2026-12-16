@@ -2209,3 +2209,31 @@ a fixture must not bind a device BO to an oracle it contradicts
 52/112-QWORD conv runtime runner. New regression:
 `test_depthwise_rerun_capture_matches_the_documented_bo_size` locks the
 15104-byte identity and the absence of `device_out.bin`; vendor contract 8/8 PASS.
+
+### Section 6m.18 — a64e2a27 build PASS; pages 7/14/15/16 all pass on one image
+
+Vivado exited 2026-12-16 11:43:24 UTC; the wrapper recorded PASS directly
+(no finalize needed). `build/merged-image/synth-20261216T053300Z`:
+
+| Gate | Result |
+|---|---|
+| Source match | true, tag `a64e2a27`, 0 of 98 hashed sources changed |
+| WNS / WHS | +0.684 ns / +0.022 ns (50 ps user hold uncertainty applied) |
+| Routing errors | 0 |
+| DRC + bitstream DRC | 0 errors, 0 critical warnings |
+| Bitstream | `0aaa72a1…` emitted, hash matches the receipt |
+
+Worst hold path is `conv_runtime_page` frame_weight→weight_q, the same global
+path as before; page 15 is not the global worst and passes.
+
+Loaded and probed alone (`build/board-prep/20261216T114500Z-a64e2a27-pages`,
+`USR_ACCESS a64e2a27`, `PROGRAMMED 1`):
+
+- Page 7 `fp16_max_k2s2_index_c8_h2w2` **PASS** (8 lanes)
+- Page 14 `int8_avg_q16_k2s2_valid_c16_h2w2` **PASS** (8 lanes)
+- Page 15 `int8_avg_q16_k3x3_valid_c16_h3w3` **PASS** (8 lanes) — the hold-margin test
+- Page 16 `int8_max_k1s1_valid_c32_h1w1` **PASS** (8 lanes)
+
+This is the first image where all four previously failing pages pass together.
+The 50 ps hold constraint and the reviewed DMA/leaf fixes are both in this image.
+Full 47-case corpus launched next.
