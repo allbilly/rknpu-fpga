@@ -2241,3 +2241,22 @@ INT8/INT16 bytes as FP16.
 This is the first image where all four previously failing pages pass together.
 The 50 ps hold constraint and the reviewed DMA/leaf fixes are both in this image.
 Full 47-case corpus launched next.
+
+### Section 6m.19 — full 47-case corpus PASS on a64e2a27
+
+`build/board-prep/20261216T114947Z-corpus-a64e2a27/report.json`:
+`status=PASS`, `kind=unified_hardware_corpus`, `hardware_accessed=true`,
+`source_tag=a64e2a27`, bitstream `0aaa72a1…`, `page_mask=111111111`,
+source manifest `a64e2a27…` matched from the build receipt.
+
+| Metric | Value |
+|---|---|
+| Comparisons | **47 / 47 pass** |
+| Checks | 101 / 101 pass |
+| Per family | conv 9, conv-int8 2, ew-int 15, gemm 4, pooling 19 |
+| Skips | 7, all documented (5 conv-simple source-blocked, 2 pooling BLOCKED zero-write) |
+
+Pooling lanes are now compared at their real widths (e.g. page 15 → 16 int8
+lanes, page 16 → 32 int8 lanes, page 7 → 8 fp16 lanes) with every non-value byte
+exact. This is the first single-image pass of the complete corpus on the
+reviewed RTL.
