@@ -214,3 +214,34 @@ board service and the physical run.
 - [ ] Provision the restricted runner in `allbilly/freerknpu`. Obtain
   recurring approval separately before enabling push-triggered FPGA runs.
   Record the first three-way run URL and tested SHAs here.
+
+## State at commit `7aea72e` (2026-12-17)
+
+Implemented and host-tested (`make llama-ci-test`, 33 tests, no board):
+
+- the exact RTL-derived stream contract, with the rejected FreeRKNPU
+  fixture preserved;
+- the compact reference writer, byte-exact against 11 production streams;
+- the receipt collector and the three-target verifier, including stale-run,
+  skip, extra-case, missing-target, cleanup and pin-mismatch mutations;
+- the `llama-ci-test` target and the evidence README.
+
+Not implemented yet:
+
+- the C FPGA provider and the supervised board service;
+- a GGML-shaped operand fixture and simulation;
+- the third Actions job and the protected runner.
+
+Blocked on user-only input:
+
+- historical `rknpu`/`rocket` artifacts: GitHub returned 401 without
+  credentials, so the exact case IDs cannot be exported yet;
+- a runner token/group, the `hardware` / `fpga-hardware` environments and
+  required reviewers;
+- explicit authorization for the first supervised FPGA qualification run,
+  including the separately audited SRAM load.
+
+The next engineering step is the provider: compact writer, N=32 weight
+padding, row-major input, output-stride extraction, and a Unix-socket
+transport whose only hardware payload is validated final words plus BO
+bytes. It must pass the fake-service test before any authorized board run.
