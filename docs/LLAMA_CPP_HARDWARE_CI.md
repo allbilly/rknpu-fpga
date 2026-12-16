@@ -139,6 +139,10 @@ board service and the physical run.
   `rknpu|rocket`). Expose runtime capabilities to `ggml-freerknpu` so
   `supports_op` never advertises unsupported FPGA shapes. Keep the exact
   runtime package version check synchronized in both repositories.
+  **Done:** `freerknpu_limits` is a weak optional symbol; the adapter
+  enforces M/N/K, K_padded >= N_padded, row width, byte limits and CBUF
+  banks. Silicon builds are unchanged. Compiled against the installed
+  provider package.
 - [ ] Build with the option off and on; exercise registration, missing
   runtime, absent board, wrong image, busy lease, unsupported nodes, timeout
   and interrupted cleanup offline with a test transport. Keep mock results
