@@ -78,9 +78,10 @@ static int identity_case(struct freerknpu_device *dev, int m, int k, int n,
     return failed;
 }
 
-int main(void) {
+int main(int argc, char **argv) {
+    const char *driver = argc > 1 ? argv[1] : "rknpu-fpga";
     struct freerknpu_device *dev = NULL;
-    int rc = freerknpu_open(&dev, "rknpu-fpga");
+    int rc = freerknpu_open(&dev, driver);
     if (rc) {
         fprintf(stderr, "open: %d\n", rc);
         return 2;

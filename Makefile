@@ -175,7 +175,7 @@ llama-ci-test:
 	PYTHONDONTWRITEBYTECODE=1 $(PYTHON) -m unittest \
 		tests.ci.test_stream_contract tests.ci.test_compact_writer \
 		tests.ci.test_collect_receipt tests.ci.test_three_way \
-		tests.ci.test_fpga_provider tests.ci.test_fpga_service -v
+		tests.ci.test_fpga_provider tests.ci.test_fpga_service tests.ci.test_fpga_package -v
 unified-top-gemm-contract-test:
 	$(PYTHON) -m unittest tests.merged.test_unified_top_gemm -v
 unified-top-mixed-contract-test:
