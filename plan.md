@@ -2166,3 +2166,25 @@ exceeded 1800 s each: holes 0–6 and the FDIV/EW-int rearm run. Compilation
 succeeded; the timeouts establish neither a pass nor an RTL mismatch.
 Log: `/tmp/opencode/progress-review-make-test2.log`. A separate bounded
 `vvp -v` diagnostic on `a0816f9` advanced 2107 time steps in 20 s.
+
+### Section 6m.16 — corrected-RTL build; source freeze during synthesis
+
+Hardware acceptance of the reviewed fixes needs a new image. Package
+`build/merged-image/synth-20261216T053300Z`, source tag **`a64e2a27`**
+(manifest `a64e2a27…`), `bitstream_requested=true`, launched 2026-12-16
+05:33 UTC under `build/verif/host_guard/safe_run.sh`; finalizer watcher
+armed. The previous image `09d21f91…` / `de32790c` predates the DMA,
+INT16-average and index/max-leaf fixes and does not validate them.
+
+**Source freeze:** the unified profile hashes 98 paths, including
+`tools/merged/vivado_merged_image.py`, `tools/merged/run_dispatcher_corpus.py`,
+the RTL and the rendered Tcl inputs. Any edit to those before finalize marks
+the build `source_match=false`. Only `plan.md` and other unhashed docs may
+change. A deferred tool fix (return a wrapper-written PASS receipt instead of
+refusing it) is saved at `/tmp/opencode/finalize-pass-fix.patch` and must be
+re-applied after finalize, with its test.
+
+Corpus plan check on the corrected comparator: `PASS_CHECK`, 47 cases
+(9 conv-simple, 2 conv-int8, 15 ew-int, 4 gemm, 19 pool) and the 7 documented
+skips, receipt `/tmp/opencode/corpus-check-20261216/check.json`,
+`hardware_accessed=false`.
