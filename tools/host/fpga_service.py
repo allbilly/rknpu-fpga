@@ -4,8 +4,7 @@
 This is the only process that owns the cable, the lease and the loaded image.
 It speaks the `tools/backend/fpga/protocol.h` socket protocol, validates every
 submitted GEMM stream with `ci/llama/stream_contract.py`, maps provider BOs
-into the accepted image's 64 KiB window, and drives the same RKOP GEMM page
-the verified unified runner uses.
+into the compact 64 KiB window or the full 2 GiB CH1 DDR address space.
 
 Modes:
   --loopback   execute the stream in a host-side window with an independent
@@ -28,6 +27,7 @@ import argparse
 from datetime import datetime, timezone
 import hashlib
 import json
+import mmap
 from pathlib import Path
 import socket
 import struct
@@ -45,8 +45,9 @@ HELLO, ALLOC, WRITE, READ, SUBMIT, FREE, CLOSE, ACK = range(1, 9)
 APERTURE = 64 * 1024
 WINDOW_START = 0x1000
 # Qualified full512/CH1 DDR image (ypcb_ddr_dual_top, source tag 5e99f881).
-DDR_APERTURE = 1024 * 1024
-DDR_WINDOW_START = 0x1000_0000
+DDR_APERTURE = 1 << 31  # CH1 byte addresses 0..0x7fffffff
+DDR_WINDOW_START = 0
+MAX_MESSAGE = 1 << 20  # RPC payload limit is independent of BO capacity
 DDR_IMAGE = 'd627b7155c4a4ad6b948424fbd28240a666ea6071bfe8c5d5b19f7da051b0031'
 DDR_TAG = '5e99f881'
 DDR_FLAGS = 3  # native FP16 output | DDR aperture
@@ -122,7 +123,8 @@ class LoopbackBoard:
 
     def __init__(self, output: str = 'fp32', base: int = 0,
                  aperture: int = APERTURE) -> None:
-        self.memory = bytearray(aperture)
+        # Anonymous pages are committed only as loopback tests touch them.
+        self.memory = mmap.mmap(-1, aperture) if aperture > MAX_MESSAGE else bytearray(aperture)
         self.output = output
         self.base = base
 
@@ -283,7 +285,7 @@ class Service:
         log.write_text('')
 
     def alloc(self, size: int, align: int) -> tuple[int, int, int]:
-        if not size or size > self.aperture:
+        if not 0 < size <= self.aperture or align < 0 or align & (align - 1):
             return -22, 0, 0
         align = max(16, align)
         for index, (start, end) in enumerate(self.free):
@@ -329,6 +331,18 @@ class Service:
             report = stream_contract.analyze(words, self.output)
             if not report['ok']:
                 return -22, 0, 0
+            if self.flags & 2:
+                # Stream addresses are 32-bit, while CH1 decodes only 31.
+                # Check the complete spans against live BOs before DMA.
+                spans = report['buffers']
+                cmd = entry['address'] + offset
+                for name, start in spans['base'].items():
+                    end = spans['end'][name]
+                    if (not self.base <= start < end <= self.limit or
+                            (start < cmd + len(raw) and cmd < end) or
+                            not any(bo['address'] <= start and end <= bo['address'] + bo['size']
+                                    for bo in self.buffers.values())):
+                        return -22, 0, 0
             result = self.board.submit(entry['address'] + offset, amount, tag)
         except (ValueError, RuntimeError, TimeoutError) as error:
             self._log({'tag': tag, 'status': 'FAIL', 'error': str(error)})
@@ -395,7 +409,7 @@ def serve(endpoint: Path, service: Service, connections: int = 1) -> None:
             with conn:
                 while True:
                     magic, op, length = struct.unpack('<III', _recv(conn, 12))
-                    if magic != MAGIC or length > 1 << 20:
+                    if magic != MAGIC or length > MAX_MESSAGE:
                         _send(conn, op, struct.pack('<i', -71))
                         return
                     payload = _recv(conn, length)
@@ -414,7 +428,8 @@ def serve(endpoint: Path, service: Service, connections: int = 1) -> None:
                     elif op in (WRITE, READ):
                         handle, offset, size = struct.unpack('<III', payload[:12])
                         entry = service.buffers.get(handle)
-                        if entry is None or offset + size > entry['size']:
+                        if (entry is None or offset + size > entry['size'] or
+                                size > MAX_MESSAGE or length != 12 + (size if op == WRITE else 0)):
                             _send(conn, op, struct.pack('<i', -22))
                             continue
                         address = entry['address'] + offset
@@ -479,7 +494,8 @@ def check_ddr(args) -> int:
     print(json.dumps({'status': 'PASS_DDR_SERVICE_CHECK', 'hardware_accessed': False,
                       'image': receipt['bitstream_sha256'],
                       'source_tag': args.source_tag, 'target': args.target,
-                      'lease': args.lease, 'bitstream': str(bitstream)}, indent=2))
+                      'lease': args.lease, 'bitstream': str(bitstream),
+                      'base': DDR_WINDOW_START, 'aperture_bytes': DDR_APERTURE}, indent=2))
     return 0
 
 

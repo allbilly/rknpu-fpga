@@ -72,13 +72,13 @@ def call(conn: socket.socket, op: int, payload: bytes) -> bytes:
     return data
 
 
-def start(tmp: Path) -> tuple[subprocess.Popen, Path, Path]:
+def start(tmp: Path, *, ddr=False) -> tuple[subprocess.Popen, Path, Path]:
     endpoint = tmp / 'service.sock'
     out = tmp / 'service'
     proc = subprocess.Popen(
         [sys.executable, str(ROOT / 'tools/host/fpga_service.py'),
-         '--loopback', '--endpoint', str(endpoint), '--image', IMAGE,
-         '--source-tag', TAG, '--out', str(out)],
+         '--loopback', '--endpoint', str(endpoint), '--out', str(out),
+         *(['--profile', 'ddr'] if ddr else ['--image', IMAGE, '--source-tag', TAG])],
         cwd=ROOT, env=dict(os.environ, PYTHONDONTWRITEBYTECODE='1'),
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     for _ in range(300):
@@ -91,7 +91,74 @@ def start(tmp: Path) -> tuple[subprocess.Popen, Path, Path]:
     raise AssertionError('service did not bind')
 
 
+def check_ch1(case, conn):
+    """Probe a full-size BO via the provider wire ABI and run an edge-to-edge GEMM."""
+    from ci.llama.compact_writer import encode, bytes_of
+    from tools.host.fpga_service import ACK, DDR_IMAGE, DDR_TAG
+    capacity = 1 << 31
+    hello = struct.pack('<I32sI', 1, bytes.fromhex(DDR_IMAGE), int(DDR_TAG, 16))
+    reply = struct.unpack('<iIIIIIII', call(conn, HELLO, hello))
+    case.assertEqual(reply, (0, 1, capacity, capacity, 512, 0xffffffff, 4096, 3))
+
+    def alloc(size):
+        return struct.unpack('<iII', call(conn, ALLOC, struct.pack('<II', size, 64)))
+
+    case.assertEqual(alloc(capacity + 1)[0], -22)
+    status, handle, base = alloc(capacity)
+    case.assertEqual((status, base), (0, 0))
+    case.assertEqual(alloc(64)[0], -28)
+
+    def region(offset, size):
+        return struct.pack('<III', handle, offset, size)
+
+    def write(offset, data):
+        case.assertEqual(call(conn, WRITE, region(offset, len(data)) + data), bytes(4))
+
+    def read(offset, size):
+        data = call(conn, READ, region(offset, size))
+        case.assertEqual(data[:4], bytes(4))
+        return data[4:]
+
+    for offset, size in ((capacity-63, 64), (capacity, 1), (0, (1 << 20)+1)):
+        case.assertEqual(call(conn, READ, region(offset, size)), struct.pack('<i', -22))
+    case.assertEqual(call(conn, WRITE, region(capacity-63, 64) + bytes(64)), struct.pack('<i', -22))
+    cmd, weights, output = 1 << 30, 1 << 29, capacity-128
+    activation = struct.pack('<32e', *(i/8-2 for i in range(32)))
+    identity = struct.pack('<1024e', *(float(i % 33 == 0) for i in range(1024)))
+    write(0, activation)
+    write(weights, identity)
+    write(output, b'\x55'*128)
+    case.assertEqual(read(output, 128), b'\x55'*128)
+    for dest in (capacity-64, output):
+        words = encode(1, 32, 32, 0, weights, dest, 'fp16')
+        write(cmd, bytes_of(words).ljust(448, b'\0'))
+        submit = call(conn, SUBMIT, struct.pack('<IIIII', handle, cmd, 45, 1, 6000))
+        if dest != output:
+            case.assertEqual(struct.unpack('<iIII', submit)[0], -22)
+    case.assertEqual(struct.unpack('<iIII', submit)[:3], (0, 1, 1))
+    raw = read(output, 128)
+    case.assertEqual(raw[:32] + raw[64:96], activation)
+    case.assertEqual(call(conn, ACK, struct.pack('<I', 1)), bytes(4))
+    case.assertEqual(read(0, 64), activation)
+    case.assertEqual(read(weights, 2048), identity)
+    case.assertEqual(call(conn, FREE, struct.pack('<I', handle)), bytes(4))
+    case.assertEqual(call(conn, CLOSE, b''), b'')
+
+
 class ServiceEndToEnd(unittest.TestCase):
+    def test_full_ch1(self):
+        proc, endpoint, log = start(self.tmp, ddr=True)
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+                conn.connect(str(endpoint))
+                check_ch1(self, conn)
+        finally:
+            proc.communicate(timeout=10)
+        self.assertEqual(proc.returncode, 0)
+        jobs = json.loads(log.read_text())['submissions']
+        self.assertEqual(len(jobs), 1)
+        self.assertTrue(jobs[0]['ack'])
+
     def setUp(self):
         self.tmpdir = tempfile.TemporaryDirectory(dir='/tmp/opencode')
         self.tmp = Path(self.tmpdir.name)

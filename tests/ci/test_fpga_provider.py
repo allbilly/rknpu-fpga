@@ -111,8 +111,8 @@ class ProviderEndToEnd(unittest.TestCase):
         self.assertNotEqual(data['submissions'][0]['output'],
                             data['submissions'][1]['output'])
 
-    def test_resident_tiles_evict_before_workspace_exhaustion(self):
-        proc, endpoint, log = start_service(self.tmp, profile='ddr')
+    def check_cache(self, profile):
+        proc, endpoint, log = start_service(self.tmp, profile=profile)
         try:
             env = dict(os.environ, RKFPGA_ENDPOINT=str(endpoint),
                        RKFPGA_IMAGE_SHA256=IMAGE, RKFPGA_SOURCE_TAG=TAG,
@@ -121,8 +121,14 @@ class ProviderEndToEnd(unittest.TestCase):
         finally:
             proc.communicate(timeout=10)
         jobs = json.loads(log.read_text())['submissions']
-        self.assertEqual([job['weight_upload'] for job in jobs], list(range(5)))
         self.assertEqual(jobs[4]['output'], [-x for x in jobs[0]['output']])
+        return [job['weight_upload'] for job in jobs]
+
+    def test_resident_tiles_evict_before_workspace_exhaustion(self):
+        self.assertEqual(self.check_cache('ddr-small'), list(range(5)))
+
+    def test_ch1_keeps_tiles_beyond_old_window(self):
+        self.assertEqual(self.check_cache('ddr'), [0, 1, 2, 3, 0])
 
     def test_tiled_ddr_profile_passes_large_shapes(self):
         ddr_image = 'd627b7155c4a4ad6b948424fbd28240a666ea6071bfe8c5d5b19f7da051b0031'

@@ -103,7 +103,7 @@ layout and format are consumed.
 - constructs an explicit `NativeLink`/`DualDdrRawTransport` on the audited
   bridge port 3721;
 - verifies `RKAD` and `RKCD` identity/ABI before the first write;
-- exposes a 1 MiB aperture at `0x10000000` with a coalescing first-fit
+- exposes the full 2 GiB CH1 aperture (`0..0x7fffffff`) with a coalescing first-fit
   allocator;
 - validates each submitted stream with `stream_contract.analyze(..., 'fp16')`;
 - records image/tag, stream hash, shape, BO bases, completion status and ACK;
@@ -111,6 +111,15 @@ layout and format are consumed.
 
 The provider sends `ACK` only after reading the complete output BO. A failed
 readback leaves the result owned; the next operation fails closed.
+
+`HELLO` advertises `0x80000000` bytes as an unsigned capacity. Address zero
+is valid. The [31-bit transport](../tools/host/transport.py) and loaded
+image already support this range. No RTL change or CH2 mapping is involved.
+The provider uses the reported capacity for resident weights and reserves
+per-task workspace. The wire message ceiling remains 1 MiB; large BOs use
+offset-based transfers. The service validates each raw DMA span against a
+live BO and the exclusive CH1 limit. Loopback uses demand-paged anonymous
+memory. The fake board's `ddr-small` profile retains the 1 MiB eviction test.
 
 ### Transport and model checks (2026-12-17)
 
@@ -151,8 +160,7 @@ The USB measurements exclude the initial Vivado audit and shutdown.
 The [final reply-only capture](../build/fpga-ci/transport-bench-20261217T095343Z/result.json)
 returned only the 640 poll bits and reduced the combined median to 0.401 s
 (20.0 KiB/s). This is 9.45× versus optimized Tcl and 13.37× versus the
-original 5.360 s. The existing bridge remains the default. These are raw
-transfer tests; the model and operator receipts below used the Tcl bridge.
+original 5.360 s. The existing bridge remains the default.
 
 For the static-backend llama.cpp build (`b0300b99f`), build `llama` in
 `build/fpga-ci/llama`, install this provider under `build/fpga-ci/install`,
@@ -179,7 +187,7 @@ holds one backend owner for the model lifetime.
 
 ## Evidence
 
-Offline (`make llama-ci-test`, 44 tests):
+Offline (`make llama-ci-test`, 46 tests):
 
 - provider tiling: `K=4096`, `N>K`, `M=512`, padded K/N, prepared split-N;
 - every emitted stream byte-equal to the Python reference;
@@ -196,9 +204,14 @@ Hardware:
   twelve cases, including `K=4096`, `N>K`, `M=512`, padded K/N and prepared
   split-N; provider tasks at amount 45, status 1812, `ack=true`, readback
   before ACK;
-- the 86-case `test-backend-ops -b FreeRKNPU -o MUL_MAT` run is the remaining
-  parity gate. The compact image remains replay-only and is not a parity
-  endpoint.
+- `build/fpga-ci/parity-usb-86-v1`: 86/86 GGML cases passed with 3,558
+  acknowledged hardware submissions on the previous 1 MiB service window;
+- [CH1 boundary run](../build/fpga-ci/ch1-full-v1/run.json): allocated a
+  single 2 GiB BO, rejected overflow and ran a signed FP16 identity GEMM
+  with input at zero, weights at `0x20000000`, command at `0x40000000`
+  and output at `0x7fffff80` through the last line. The 13 provider cases
+  also passed; all 19 submissions had status 1812 and ACK. This sampled
+  test is separate from the [capacity image sweep](DDR_CAPACITY_FPGA_TEST.md).
 
 ## Limits and explicit failures
 

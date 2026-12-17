@@ -10,7 +10,7 @@ registration is required for this goal.
 |---|---|---|---|
 | `rk3588 (rknpu)` | Orange Pi 5, vendor kernel | `FREERKNPU_DRIVER=rknpu` | [Passed](https://github.com/allbilly/freerknpu/actions/runs/49779174358) |
 | `rk3588 (rocket)` | Orange Pi 5, mainline kernel | `FREERKNPU_DRIVER=rocket` | Same historical run |
-| `rknpu-fpga` | YPCB_00338_1P1 / `xc7k480tffg1156-2` | `FREERKNPU_DRIVER=rknpu-fpga` | DDR `test-matmul` **13/13 PASS**; TinyStories and one focused GGML case passed; parity open |
+| `rknpu-fpga` | YPCB_00338_1P1 / `xc7k480tffg1156-2` | `FREERKNPU_DRIVER=rknpu-fpga` | DDR `test-matmul` **13/13 PASS**; TinyStories and 86/86 GGML passed before CH1 expansion |
 
 The [board regression plan](HARDWARE_CI_PLAN.md) supplies FPGA infrastructure
 and diagnostics. Its 47 replay cases are not llama.cpp tests.
@@ -43,7 +43,7 @@ Details and the exact ABI are in [FPGA DDR provider](FPGA_DDR_PROVIDER.md).
    input, 12-bank and live-aperture bounds. K is never split, so there is no
    cross-task accumulation. Prepared weights keep the full native packing
    in host memory and upload one tile at a time.
-3. **DDR service.** Explicit 1 MiB window at `0x10000000`, first-fit
+3. **DDR service.** Full 2 GiB CH1 window at address zero, first-fit
    reclaiming allocator, `RKCD`/`RKAD` identity checks, readback-before-ACK,
    and successive provider clients under one lease and bridge.
 4. **Gate removed.** `freerknpu_limits` is deleted from the provider and
@@ -109,8 +109,9 @@ that target separately and investigate before reporting a green regression.
 
 ### Remaining gates
 
-- the 86-case `test-backend-ops -b FreeRKNPU -o MUL_MAT` run
-  (`test-matmul` is already PASS on hardware).
+- Repeat the [86-case direct USB pass](../build/fpga-ci/parity-usb-86-v1/run.json)
+  on the expanded aperture. The [2 GiB boundary test and 13 provider cases](../build/fpga-ci/ch1-full-v1/run.json)
+  passed on the expanded service.
 - Per-case comparison against the silicon logs, paired model smoke, and the
   third Actions job feeding `ci/llama/three_way.py`.
 - Runner provisioning: token/group, `hardware` / `fpga-hardware`

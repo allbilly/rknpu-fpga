@@ -26,7 +26,7 @@ outside the adapter predicate fail with `-EINVAL` before a submission.
   64 KiB window, FP32 row-major output. The 45-word stream must fit one task.
   This profile is replay-only; large K cannot be staged.
 - **DDR** (`flags=3`): the qualified full512 CH1 image (`d627b715…`, source
-  tag `5e99f881`), 1 MiB aperture at `0x10000000`, native FP16 atom output.
+  tag `5e99f881`), full 2 GiB CH1 aperture (`0..0x7fffffff`), native FP16 atom output.
   The provider tiles M and N:
 
   - `ai = align32(K)`;
@@ -95,5 +95,5 @@ The qualified full512 DDR image was loaded on 2026-12-17 with the reviewed
 volatile-SRAM script: `INIT=1`, `DONE=1`, `USR_ACCESS=5e99f881`,
 `PASS=1` (`build/fpga-ci/ddr-load-20261217T044822Z`). The DDR provider run
 (`build/fpga-ci/ddr-hardware-20261217T045354Z`) executes provider tasks at
-amount 45 with status 1812 and ACK-after-readback. The 86-case GGML suite is
-the remaining gate; see `docs/LLAMA_CPP_HARDWARE_CI.md`.
+amount 45 with status 1812 and ACK-after-readback. The direct USB suite
+passed 86/86 before the CH1 aperture expansion; see `docs/FPGA_DDR_PROVIDER.md`.

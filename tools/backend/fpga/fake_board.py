@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import mmap
 import os
 from pathlib import Path
 import socket
@@ -26,8 +27,8 @@ MAGIC = 0x524B4647
 PROTOCOL = 1
 HELLO, ALLOC, WRITE, READ, SUBMIT, FREE, CLOSE, ACK = range(1, 9)
 APERTURE = 64 * 1024
-DDR_APERTURE = 1024 * 1024
-DDR_BASE = 0x1000_0000
+DDR_APERTURE = 1 << 31
+DDR_BASE = 0
 
 
 def recv_full(conn: socket.socket, size: int) -> bytes:
@@ -50,10 +51,12 @@ class Board:
         self.image = image
         self.tag = tag
         self.log = log
-        self.ddr = profile == 'ddr'
-        if profile not in ('compact', 'ddr'):
-            raise ValueError('profile must be compact or ddr')
+        self.ddr = profile in ('ddr', 'ddr-small')
+        if profile != 'compact' and not self.ddr:
+            raise ValueError('unknown board profile')
         self.aperture = DDR_APERTURE if self.ddr else APERTURE
+        if profile == 'ddr-small':
+            self.aperture = 1 << 20  # force cache pressure in the eviction test
         self.base = DDR_BASE if self.ddr else 0x1000
         self.flags = 3 if self.ddr else 0
         self.output = 'fp16' if self.ddr else 'fp32'
@@ -78,7 +81,8 @@ class Board:
                 self.free.insert(index, (address + size, end))
             handle = self.next_handle
             self.next_handle += 1
-            self.buffers[handle] = {'address': address, 'data': bytearray(size)}
+            data = mmap.mmap(-1, size) if size > 1 << 20 else bytearray(size)
+            self.buffers[handle] = {'address': address, 'data': data}
             return 0, handle, address
         return -28, 0, 0
 
@@ -252,7 +256,7 @@ def main() -> int:
     parser.add_argument('--endpoint', type=Path, required=True)
     parser.add_argument('--image', required=True)
     parser.add_argument('--tag', required=True)
-    parser.add_argument('--profile', choices=('compact', 'ddr'), default='compact')
+    parser.add_argument('--profile', choices=('compact', 'ddr', 'ddr-small'), default='compact')
     parser.add_argument('--log', type=Path, required=True)
     args = parser.parse_args()
     serve(args.endpoint, Board(args.image, args.tag, args.log, args.profile))
