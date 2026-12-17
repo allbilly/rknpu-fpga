@@ -195,25 +195,60 @@ class MailboxBoard:
         return result
 
 
+class FullDdrBoard:
+    """DDR-backed board for the full-DDR RKCD/RKAD image.
+
+    The transport must expose mem_read/mem_write, select_profile('cmac'),
+    submit(), poll_result() and ack_success(). It is constructed from an
+    already-audited raw link; this class adds no programming or reset.
+    """
+    hardware_accessed = True
+
+    def __init__(self, transport) -> None:
+        self.transport = transport
+
+    def read(self, address: int, size: int) -> bytes:
+        return self.transport.mem_read(address, size)
+
+    def write(self, address: int, data: bytes) -> None:
+        self.transport.mem_write(address, data)
+
+    def submit(self, command_address: int, amount: int, tag: int) -> dict:
+        self.transport.select_profile('cmac')
+        self.transport.submit(command_address, amount, tag)
+        result = self.transport.poll_result(timeout=30)
+        if (not result.status & 4 or result.status & (2 | 8 | 32 | 64) or
+                result.tag != tag or result.completed_tasks != 1 or
+                result.error_code):
+            raise RuntimeError(f'full-DDR result rejected: {result}')
+        self.transport.ack_success()
+        return {'tag': tag, 'tasks': 1, 'status': result.status}
+
+
 class Service:
-    def __init__(self, board, *, image: str, tag: str, log: Path) -> None:
+    def __init__(self, board, *, image: str, tag: str, log: Path,
+                 aperture: int = APERTURE, base: int = WINDOW_START,
+                 limit: int | None = None) -> None:
         self.board = board
         self.image = image
         self.tag = tag
         self.log = log
+        self.aperture = aperture
+        self.base = base
+        self.limit = APERTURE if limit is None else limit
         self.next_handle = 1
-        self.next_address = WINDOW_START
+        self.next_address = base
         self.buffers: dict[int, dict] = {}
         self.submissions: list[dict] = []
         log.parent.mkdir(parents=True, exist_ok=True)
         log.write_text('')
 
     def alloc(self, size: int, align: int) -> tuple[int, int, int]:
-        if not size or size > APERTURE:
+        if not size or size > self.aperture:
             return -22, 0, 0
         align = max(16, align)
         address = (self.next_address + align - 1) & ~(align - 1)
-        if address + size > APERTURE:
+        if address + size > self.limit:
             return -28, 0, 0
         handle = self.next_handle
         self.next_handle += 1
@@ -288,7 +323,8 @@ def serve(endpoint: Path, service: Service) -> None:
                     ok = version == PROTOCOL and image.hex() == service.image and \
                         f'{tag:08x}' == service.tag
                     _send(conn, op, struct.pack('<iIIIIIII', 0 if ok else -13, PROTOCOL,
-                                               APERTURE, APERTURE, 2047, 16383, 4096, 1))
+                                               service.aperture, service.aperture,
+                                               2047, 16383, 4096, 1))
                     if not ok:
                         return
                 elif op == ALLOC:
