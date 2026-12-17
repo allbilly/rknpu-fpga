@@ -153,7 +153,7 @@ class ServiceEndToEnd(unittest.TestCase):
             conn.connect(str(endpoint))
             call(conn, HELLO, struct.pack('<I32sI', 1, bytes.fromhex(IMAGE), int(TAG, 16)))
             status, _, _ = struct.unpack('<iII', call(
-                conn, ALLOC, struct.pack('<II', 65536, 16)))
+                conn, ALLOC, struct.pack('<II', 65537, 16)))
             self.assertLess(status, 0)
             call(conn, CLOSE, b'')
             conn.close()

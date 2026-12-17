@@ -50,7 +50,8 @@ static int identity_case(struct freerknpu_device *dev, int m, int k, int n,
             w[(size_t)kernel * k + ch] = ch == kernel ? h16(1.0f) : 0;
     for (int row = 0; row < m; ++row)
         for (int kernel = 0; kernel < n; ++kernel)
-            want[(size_t)row * n + kernel] = scale * (float)(kernel + 1);
+            want[(size_t)row * n + kernel] =
+                kernel < k ? scale * (float)(kernel + 1) : 0.0f;
 
     int rc;
     if (prepared) {
@@ -98,9 +99,27 @@ int main(int argc, char **argv) {
 
     uint16_t a[32] = {0}, w[64 * 32] = {0};
     float c[64] = {0};
+    const char *tiled = getenv("RKFPGA_TILED");
     rc = freerknpu_matmul(dev, 1, 64, 32, a, w, c);
-    printf("unsupported_k_below_n: %s (%d)\n", rc == -22 ? "PASS" : "FAIL", rc);
-    failed |= rc != -22;
+    if (tiled && strcmp(tiled, "1") == 0) {
+        printf("n64_k32_tiled: %s (%d)\n", rc == 0 ? "PASS" : "FAIL", rc);
+        failed |= rc != 0;
+    } else {
+        printf("compact_rejects_n_below_k: %s (%d)\n",
+               rc == -22 ? "PASS" : "FAIL", rc);
+        failed |= rc != -22;
+    }
+
+    if (tiled && strcmp(tiled, "1") == 0) {
+        failed |= identity_case(dev, 1, 4096, 32, 1.0f, "m1_n32_k4096", NULL);
+        failed |= identity_case(dev, 2, 64, 96, 1.0f, "m2_n96_k64_split_n", NULL);
+        failed |= identity_case(dev, 512, 32, 64, 1.0f, "m512_n32_k64", NULL);
+        failed |= identity_case(dev, 1, 33, 37, 1.0f, "m1_n37_k33_padded", NULL);
+        struct freerknpu_weight *split = NULL;
+        failed |= identity_case(dev, 1, 64, 80, 1.0f, "prepared_n80_k64", &split);
+        failed |= identity_case(dev, 1, 64, 80, 2.0f, "prepared_n80_k64_reuse", &split);
+        freerknpu_weight_free(dev, split);
+    }
 
     freerknpu_close(dev);
     printf(failed ? "RESULT: FAIL\n" : "RESULT: PASS\n");

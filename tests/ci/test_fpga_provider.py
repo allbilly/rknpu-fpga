@@ -42,13 +42,14 @@ def build(tmp: Path) -> tuple[Path, Path]:
 
 
 def start_service(tmp: Path, image: str = IMAGE,
-                  tag: str = TAG) -> tuple[subprocess.Popen, Path, Path]:
+                  tag: str = TAG,
+                  profile: str = 'compact') -> tuple[subprocess.Popen, Path, Path]:
     endpoint = tmp / 'board.sock'
     log = tmp / 'board.json'
     env = dict(os.environ, PYTHONPATH=str(ROOT), PYTHONDONTWRITEBYTECODE='1')
     proc = subprocess.Popen(
         [sys.executable, str(FPGA / 'fake_board.py'), '--endpoint', str(endpoint),
-         '--image', image, '--tag', tag, '--log', str(log)],
+         '--image', image, '--tag', tag, '--profile', profile, '--log', str(log)],
         cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     for _ in range(200):
         if endpoint.exists():
@@ -84,7 +85,7 @@ class ProviderEndToEnd(unittest.TestCase):
             for name in ('m1_n16_k32', 'm1_n16_k32_changed_input',
                          'm2_n32_k64', 'prepared_first', 'prepared_reuse'):
                 self.assertIn(f'{name}: PASS', run.stdout)
-            self.assertIn('unsupported_k_below_n: PASS', run.stdout)
+            self.assertIn('compact_rejects_n_below_k: PASS', run.stdout)
         finally:
             proc.communicate(timeout=10)
         data = json.loads(log.read_text())
@@ -109,6 +110,40 @@ class ProviderEndToEnd(unittest.TestCase):
         # weights; a cached/replayed output would keep the first result.
         self.assertNotEqual(data['submissions'][0]['output'],
                             data['submissions'][1]['output'])
+
+    def test_tiled_ddr_profile_passes_large_shapes(self):
+        ddr_image = 'd627b7155c4a4ad6b948424fbd28240a666ea6071bfe8c5d5b19f7da051b0031'
+        ddr_tag = '5e99f881'
+        proc, endpoint, log = start_service(
+            self.tmp, image=ddr_image, tag=ddr_tag, profile='ddr')
+        try:
+            env = dict(os.environ, RKFPGA_ENDPOINT=str(endpoint),
+                       RKFPGA_IMAGE_SHA256=ddr_image, RKFPGA_SOURCE_TAG=ddr_tag,
+                       RKFPGA_TILED='1', LD_LIBRARY_PATH=str(self.tmp))
+            run = subprocess.run([str(self.client)], env=env, capture_output=True,
+                                 text=True, timeout=120)
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            self.assertIn('RESULT: PASS', run.stdout)
+            for name in ('m1_n32_k4096', 'm2_n96_k64_split_n',
+                         'm512_n32_k64', 'm1_n37_k33_padded',
+                         'prepared_n80_k64', 'prepared_n80_k64_reuse'):
+                self.assertIn(f'{name}: PASS', run.stdout)
+        finally:
+            proc.communicate(timeout=10)
+        data = json.loads(log.read_text())
+        self.assertGreaterEqual(len(data['submissions']), 12)
+        self.assertTrue(all(item['amount'] == 45 for item in data['submissions']))
+        self.assertTrue(all(item.get('ack') for item in data['submissions']))
+        from ci.llama.compact_writer import encode
+        # Every task must match the Python encoder for its own shape.
+        for record in data['submissions']:
+            bases = record['bases']
+            shape = record['shape']
+            expected = encode(shape['rows'], shape['output_channels'],
+                              shape['input_channels'], bases['input'],
+                              bases['weight'], bases['output'], 'fp16')
+            self.assertEqual(record['words'], [f'{word:016x}' for word in expected])
+        self.assertIn('input_channels": 4096', log.read_text())
 
     def test_wrong_image_tag_fails_before_submission(self):
         proc, endpoint, log = start_service(self.tmp, tag='deadbeef')

@@ -84,18 +84,19 @@ def _value(index: int, g: Geometry, output: str) -> int:
     rows, ai, ao = g.rows, g.input_channels, g.output_channels
     weight_bytes = ao * ai * 2
     banks = (rows * ai * 2 + 32767) >> 15
-    quarters = ao // 4
+    notch = ((13 if ao > 416 else ao >> 5) << 3) - 1
     values = {
         0: 0xE, 1: 0x2000_0120, 2: GRAINS.get(ai, 80) << 4, 3: 9,
         4: (1 << 16) | rows, 5: ((ai - 1) << 16) | ai, 6: 1, 7: rows,
         8: weight_bytes, 9: ai * 2, 10: 0x1_0100_00 | ao,
         11: ((12 - banks) << 4) | banks, 12: ai >> 5, 13: 11,
         14: 0x10000, 15: 0x10000, 16: 0x10000, 17: 0x10000,
-        19: 0xF000F, 20: ai >> 3, 21: 0, 22: (1 << 16) | rows, 23: ai,
+        19: 0xF000F, 20: 52 if ai > 416 else ai >> 3, 21: 0,
+        22: (1 << 16) | rows, 23: ai,
         25: 0x201, 26: (rows - 1) << 16, 27: ao - 1, 28: 0, 29: 0x1E4,
         30: ((2 if fp16 else 5) << 29) | (2 << 26) | 2,
         32: 16, 33: 0, 34: rows - 1,
-        35: ((quarters - 1) << 16) | (quarters - 1),
+        35: (notch << 16) | notch,
         36: ((ao - 1) << 16) | (ao - 1), 37: 0x53,
         38: ((1 if fp16 else 3) << 8) | ((1 if fp16 else 3) << 5) |
             ((1 if fp16 else 3) << 2) | 2,

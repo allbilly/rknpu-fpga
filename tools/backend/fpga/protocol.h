@@ -20,6 +20,7 @@ enum rkfpga_op {
     RKFPGA_OP_SUBMIT = 5,
     RKFPGA_OP_FREE = 6,
     RKFPGA_OP_CLOSE = 7,
+    RKFPGA_OP_ACK = 8,
 };
 
 struct rkfpga_header {
