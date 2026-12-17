@@ -111,6 +111,19 @@ class ProviderEndToEnd(unittest.TestCase):
         self.assertNotEqual(data['submissions'][0]['output'],
                             data['submissions'][1]['output'])
 
+    def test_resident_tiles_evict_before_workspace_exhaustion(self):
+        proc, endpoint, log = start_service(self.tmp, profile='ddr')
+        try:
+            env = dict(os.environ, RKFPGA_ENDPOINT=str(endpoint),
+                       RKFPGA_IMAGE_SHA256=IMAGE, RKFPGA_SOURCE_TAG=TAG,
+                       RKFPGA_CACHE_STRESS='1', LD_LIBRARY_PATH=str(self.tmp))
+            subprocess.run([str(self.client)], env=env, check=True, timeout=120)
+        finally:
+            proc.communicate(timeout=10)
+        jobs = json.loads(log.read_text())['submissions']
+        self.assertEqual([job['weight_upload'] for job in jobs], list(range(5)))
+        self.assertEqual(jobs[4]['output'], [-x for x in jobs[0]['output']])
+
     def test_tiled_ddr_profile_passes_large_shapes(self):
         ddr_image = 'd627b7155c4a4ad6b948424fbd28240a666ea6071bfe8c5d5b19f7da051b0031'
         ddr_tag = '5e99f881'
@@ -124,7 +137,7 @@ class ProviderEndToEnd(unittest.TestCase):
                                  text=True, timeout=120)
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
             self.assertIn('RESULT: PASS', run.stdout)
-            for name in ('m1_n32_k4096', 'm2_n96_k64_split_n',
+            for name in ('signed_fraction', 'm1_n32_k4096', 'm2_n96_k64_split_n',
                          'm512_n32_k64', 'm1_n37_k33_padded',
                          'prepared_n80_k64', 'prepared_n80_k64_reuse'):
                 self.assertIn(f'{name}: PASS', run.stdout)
@@ -134,6 +147,13 @@ class ProviderEndToEnd(unittest.TestCase):
         self.assertGreaterEqual(len(data['submissions']), 12)
         self.assertTrue(all(item['amount'] == 45 for item in data['submissions']))
         self.assertTrue(all(item.get('ack') for item in data['submissions']))
+        first, tail, reused, reused_tail = data['submissions'][-4:]
+        self.assertNotEqual(first['weight_upload'], tail['weight_upload'])
+        for old, new in ((first, reused), (tail, reused_tail)):
+            self.assertEqual(old['weight_upload'], new['weight_upload'])
+        self.assertNotEqual(first['output'], reused['output'])
+        # The identity matrix has only zero rows beyond K=64.
+        self.assertEqual(tail['output'], reused_tail['output'])
         from ci.llama.compact_writer import encode
         # Every task must match the Python encoder for its own shape.
         for record in data['submissions']:

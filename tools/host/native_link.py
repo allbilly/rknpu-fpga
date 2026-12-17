@@ -132,6 +132,12 @@ class NativeLink:
             self._ir = value
         return result
 
+    def user2_request(self, frame, *, deadline):
+        _uint(frame, 640, 'USER2 request')
+        if self._ir != 3:
+            raise ProtocolError('USER2 is not selected')
+        return self._command(f'USER2 {frame:x}', deadline)
+
     def shutdown_bridge(self):
         """Root-only orderly bridge exit; never resets the FPGA fabric."""
         result = self._command('QUIT')

@@ -21,6 +21,42 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 from tests.ci.test_fpga_provider import IMAGE, TAG, build  # noqa: E402
+from tools.host.fpga_ddr_run import compare_stories  # noqa: E402
+
+
+class StoriesReceiptTests(unittest.TestCase):
+    def test_two_phase_comparison_rejects_bad_evidence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            (out / 'service').mkdir()
+            receipt = out / 'service/submissions.json'
+            jobs = [dict(hardware_accessed=True, tag=i+1, amount=45, ack=True,
+                         shape={'rows': 1 if i >= 63 else 5}, buffers={'weight': i % 63},
+                         result=dict(status=0x714, tag=i+1, tasks=1)) for i in range(126)]
+            names = [f'blk.{layer}.{name}.weight' for layer in range(5)
+                     for name in ('attn_q', 'attn_k', 'attn_v', 'attn_output',
+                                  'ffn_gate', 'ffn_up', 'ffn_down')] + ['output.weight']
+            lines = []
+            for phase in (0, 1):
+                lines.append(f'LOGITS {phase} {1 if phase else 5} 0 1' + ' 0'*511)
+                lines.extend(f'MUL_MAT {phase} op {name} CPU' for name in names)
+            cpu = '\n'.join(lines)
+            (out / 'cpu.log').write_text(cpu)
+            mixed = cpu.replace(' CPU', ' FreeRKNPU')
+            log = out / 'fpga.log'
+            log.write_text(mixed)
+            receipt.write_text(json.dumps({'submissions': jobs}))
+            self.assertEqual(len(compare_stories(out, True)), 2)
+            for broken in (cpu, mixed.replace('1 0 0', '2 0 0', 1),
+                           mixed.replace('attn_q', 'attn_k', 1)):
+                log.write_text(broken)
+                with self.assertRaises(ValueError):
+                    compare_stories(out, True)
+            log.write_text(mixed)
+            for change in ({'ack': False}, {'hardware_accessed': False}, {'tag': 2}):
+                receipt.write_text(json.dumps({'submissions': jobs[:-1] + [jobs[-1] | change]}))
+                with self.assertRaises(ValueError):
+                    compare_stories(out, True)
 
 MAGIC = 0x524B4647
 HELLO, ALLOC, WRITE, READ, SUBMIT, FREE, CLOSE = range(1, 8)

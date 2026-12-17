@@ -88,6 +88,17 @@ int main(int argc, char **argv) {
         return 2;
     }
     int failed = 0;
+    if (getenv("RKFPGA_CACHE_STRESS")) {
+        /* Four 256 KiB weights leave no workspace in the DDR aperture. */
+        struct freerknpu_weight *weights[4] = {0};
+        for (int i = 0; i < 4; ++i)
+            failed |= identity_case(dev, 1, 4096, 32, 0.25f, "fill", &weights[i]);
+        failed |= identity_case(dev, 1, 4096, 32, -0.25f, "reload", &weights[0]);
+        for (int i = 0; i < 4; ++i)
+            freerknpu_weight_free(dev, weights[i]);
+        freerknpu_close(dev);
+        return failed;
+    }
     failed |= identity_case(dev, 1, 32, 16, 1.0f, "m1_n16_k32", NULL);
     failed |= identity_case(dev, 1, 32, 16, 2.0f, "m1_n16_k32_changed_input", NULL);
     failed |= identity_case(dev, 2, 64, 32, 1.0f, "m2_n32_k64", NULL);
@@ -102,6 +113,7 @@ int main(int argc, char **argv) {
     const char *tiled = getenv("RKFPGA_TILED");
     rc = freerknpu_matmul(dev, 1, 64, 32, a, w, c);
     if (tiled && strcmp(tiled, "1") == 0) {
+        failed |= identity_case(dev, 1, 64, 32, -0.125f, "signed_fraction", NULL);
         printf("n64_k32_tiled: %s (%d)\n", rc == 0 ? "PASS" : "FAIL", rc);
         failed |= rc != 0;
     } else {

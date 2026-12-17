@@ -302,10 +302,13 @@ class JtagTransport:
                 self._seq = self._seq % 65535 + 1
                 sequence = self._seq
                 frame = data | address << 512 | 15 << 544 | opcode << 548 | sequence << 556 | MAGIC << 572
-                self.link.scan(frame, deadline=budget)
-                while True:
+                if getattr(self, 'bridge_poll', False):
+                    response = self.link.user2_request(frame, deadline=budget)
+                else:
+                    self.link.scan(frame, deadline=budget)
                     budget.remaining()
                     response = self.link.scan(0, deadline=budget)
+                while True:
                     self._response(response)
                     budget.remaining()
                     if (response >> 520) & 0xFFFF == sequence:
@@ -319,6 +322,8 @@ class JtagTransport:
                             raise ProtocolError('Unexpected register/write response payload')
                         return value
                     self._sleep(min(0.001, budget.remaining()))
+                    budget.remaining()
+                    response = self.link.scan(0, deadline=budget)
             except BaseException:
                 self._failed = True
                 raise

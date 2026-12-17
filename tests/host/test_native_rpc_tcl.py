@@ -98,6 +98,9 @@ class NativeRpcTclTests(unittest.TestCase):
                 self.assertEqual(link.scan(0, 32), 0x23751093)
                 link.scan(3, 6, ir=True)
                 self.assertEqual(link.scan(0), 0x4f54504a << 536)
+                # A retained stale reply must return to the host for polling.
+                frame = (0x4f54504a << 572) | (1 << 556) | (1 << 548) | (15 << 544)
+                self.assertEqual(link.user2_request(frame, deadline=None), 0x4f54504a << 536)
                 link.shutdown_bridge()
             finally:
                 link.close()

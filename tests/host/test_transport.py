@@ -291,6 +291,26 @@ class TransportTests(unittest.TestCase):
         owner.mem_write(1 << 31, b'')
         self.assertEqual(len(tap.commands), before)
 
+    def test_bridge_request_stale_then_current_and_disconnect(self):
+        owner, tap, _, _ = self.transport()
+        owner.bridge_poll = True
+        calls = []
+
+        def request(frame, *, deadline):
+            calls.append(frame)
+            if len(calls) > 1:
+                raise ConnectionError('lost bridge reply')
+            owner.link.scan(frame, deadline=deadline)
+            return MAGIC << 536
+
+        owner.link.user2_request = request
+        self.assertEqual(owner.reg_read(0), 0x524b4557)
+        with self.assertRaises(ConnectionError):
+            owner.reg_write(0x10, 0)
+        with self.assertRaises(ProtocolError):
+            owner.reg_read(0)
+        self.assertEqual(len(calls), 2)
+
     def test_mailbox_errors_poison_and_never_retry(self):
         for status in (2, 3, 4, 5, 6, 7, 0x80):
             with self.subTest(status=status):

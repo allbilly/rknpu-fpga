@@ -57,6 +57,23 @@ proc native_request {channel} {
                 run_state_hw_jtag IDLE
                 set selected 0
             }
+            USER2 {
+                set value [lindex $fields 1]
+                if {$selected != 3 || [llength $fields] != 2 ||
+                    ![regexp {^[0-9a-fA-F]{1,160}$} $value]} {error "Invalid USER2 request"}
+                set frame [expr "0x$value"]
+                set seq [expr {($frame >> 556) & 65535}]
+                if {($frame >> 572) != 0x4f54504a || !$seq} {error "Invalid mailbox header"}
+                # Send exactly once. Return a stale second poll to the host
+                # for normal deadline-controlled polling, never resubmission.
+                scan_dr_hw_jtag 640 -tdi $value
+                for {set i 0} {$i < 2} {incr i} {
+                    set result [native_hex [scan_dr_hw_jtag 640 -tdi 0] 640]
+                    set reply [expr "0x$result"]
+                    if {($reply >> 536) != 0x4f54504a} {error "Invalid mailbox reply"}
+                    if {(($reply >> 520) & 65535) == $seq} {break}
+                }
+            }
             SCAN {
                 if {[llength $fields]!=4} {error "Malformed scan"}
                 lassign $fields unused kind bits value

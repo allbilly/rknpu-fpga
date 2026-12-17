@@ -15,7 +15,9 @@ import argparse
 from datetime import datetime, timezone
 import hashlib
 import json
+import math
 import os
+import re
 from pathlib import Path
 import signal
 import socket
@@ -113,10 +115,63 @@ def load_image(out: Path, record: dict) -> dict:
 
 
 def run_command(argv: list[str], *, env: dict, timeout: float, log: Path) -> int:
-    run = subprocess.run(argv, env=env, capture_output=True, text=True,
-                         timeout=timeout)
-    log.write_text(run.stdout + run.stderr)
+    with log.open('x') as stream:
+        run = subprocess.run(argv, env=env, stdout=stream, stderr=subprocess.STDOUT,
+                             timeout=timeout)
     return run.returncode
+
+
+def compare_stories(out: Path, hardware: bool) -> list[dict]:
+    def parse(name):
+        lines = (out / f'{name}.log').read_text().splitlines()
+        logits = [line.split() for line in lines if line.startswith('LOGITS ')]
+        if len(logits) != 2:
+            raise ValueError(f'{name}: missing prefill/decode')
+        return lines, logits
+
+    cpu, ref = parse('cpu')
+    mixed, got = parse('fpga')
+    receipt = 'submissions.json' if hardware else 'loopback.json'
+    jobs = json.loads((out / 'service' / receipt).read_text())['submissions']
+    if len(jobs) != 126:
+        raise ValueError(f'expected 126 tiles, got {len(jobs)}')
+    for tag, job in enumerate(jobs, 1):
+        result = job['result']
+        if (job['hardware_accessed'] != hardware or job['tag'] != tag or
+                result['tag'] != tag or result['tasks'] != 1 or
+                not job.get('ack') or (hardware and result['status'] != 0x714)):
+            raise ValueError(f'invalid tile {tag}')
+    metrics = []
+    expected = {f'blk.{layer}.{name}.weight' for layer in range(5)
+                for name in ('attn_q', 'attn_k', 'attn_v', 'attn_output',
+                             'ffn_gate', 'ffn_up', 'ffn_down')} | {'output.weight'}
+    for phase, (a, b) in enumerate(zip(ref, got)):
+        if len(a) != 516 or len(b) != 516 or a[:4] != b[:4] or int(a[1]) != phase:
+            raise ValueError(f'phase {phase}: token or logit count mismatch')
+        prefix = f'MUL_MAT {phase} '
+        if int(a[2]) != (5 if phase == 0 else 1):
+            raise ValueError('unexpected prompt or decode length')
+        for lines, backend in ((cpu, 'CPU'), (mixed, 'FreeRKNPU')):
+            names = [line.split()[-2] for line in lines
+                     if line.startswith(prefix) and line.endswith(' ' + backend)]
+            if len(names) != len(expected) or set(names) != expected:
+                raise ValueError(f'phase {phase}: unexpected {backend} placement')
+        weights = set()
+        for job in jobs[phase*63:(phase+1)*63]:
+            weights.add(job['buffers']['weight'])
+            if job['amount'] != 45 or (phase and job['shape']['rows'] != 1):
+                raise ValueError('unexpected tile descriptor')
+        if len(weights) != 63 or (phase and weights != prefill_weights):
+            raise ValueError('missing resident weight tiles')
+        prefill_weights = weights
+        x, y = list(map(float, a[4:])), list(map(float, b[4:]))
+        if any(max(range(512), key=values.__getitem__) != int(a[3]) for values in (x, y)):
+            raise ValueError('greedy token disagrees with logits')
+        nmse = sum((u-v)**2 for u, v in zip(x, y)) / sum(u*u for u in x)
+        if not math.isfinite(nmse) or nmse > 1e-4:
+            raise ValueError(f'phase {phase}: logit NMSE {nmse}')
+        metrics.append(dict(phase=phase, token=int(a[3]), nmse=nmse, nodes=36, tiles=63))
+    return metrics
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -125,15 +180,52 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('--load', action='store_true',
                         help='load the reviewed full512 bitstream first')
     parser.add_argument('--skip-matmul', action='store_true')
-    parser.add_argument('--suite-timeout', type=float, default=7200.0)
-    parser.add_argument('--connections', type=int, default=2)
+    parser.add_argument('--provider-only', action='store_true')
+    parser.add_argument('--focused', action='store_true',
+                        help='rerun the first failed m=100,n=9,k=16 GGML case only')
+    parser.add_argument('--stories', type=Path, help='paired TinyStories-260K F16 smoke only')
+    parser.add_argument('--loopback', action='store_true')
+    parser.add_argument('--suite-timeout', type=float)
+    parser.add_argument('--connections', type=int)
     args = parser.parse_args(argv)
+    if args.suite_timeout is None:
+        args.suite_timeout = 7200 if args.stories or args.focused else 86400
+    if args.focused and (args.provider_only or args.stories):
+        parser.error('focused requires the operator suite')
+    if args.loopback and (not args.stories or args.load):
+        parser.error('loopback requires --stories and excludes --load')
+    if args.stories:
+        # Registration probes the device, then the scheduler opens its owner.
+        args.connections = 2
+        args.skip_matmul = True
+    if args.provider_only and args.skip_matmul:
+        parser.error('provider-only requires test-matmul')
+    if args.provider_only:
+        args.connections = 1
+    if args.connections is None:
+        args.connections = 2 if args.skip_matmul else 3
     stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
     out = (args.out or ROOT / 'build/fpga-ci' / f'ddr-hardware-{stamp}').resolve()
-    out.mkdir(parents=True, exist_ok=True)
+    out.mkdir(parents=True, exist_ok=False)
     record = {'schema': 'fpga-ddr-freerknpu-run-v1', 'utc': stamp,
               'image': IMAGE, 'source_tag': TAG, 'target': TARGET,
               'hardware_accessed': False, 'flash_written': False}
+    record['revision'] = subprocess.check_output(
+        ['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
+    record['source_sha256'] = {name: sha(ROOT / name) for name in (
+        'fpga/host/native_rpc.tcl.in', 'tools/host/native_link.py',
+        'tools/host/transport.py', 'tools/host/fpga_service.py',
+        'tools/host/fpga_ddr_run.py', 'tools/backend/fpga/provider.c',
+        'tools/backend/fpga/stories.cpp')}
+    record['provider_sha256'] = sha(PROVIDER / 'lib64/libfreerknpu.so')
+    if args.stories:
+        record['model_sha256'] = sha(args.stories)
+        if record['model_sha256'] != '4cd29bbe9cb3b735750837816a43c3dd4b473dbd658e8612816f7c4d3926ac21':
+            parser.error('unexpected TinyStories-260K F16 GGUF digest')
+        record['driver_sha256'] = sha(LLAMA / 'bin/stories')
+        record['logit_nmse_limit'] = 1e-4
+        record['loopback'] = args.loopback
+        (out / 'service').mkdir()
     if args.load:
         load_image(out, record)
     endpoint = out / 'service.sock'
@@ -141,6 +233,7 @@ def main(argv: list[str] | None = None) -> int:
     service = subprocess.Popen(
         [sys.executable, str(ROOT / 'tools/host/fpga_service.py'),
          '--profile', 'ddr', '--endpoint', str(endpoint),
+         *(['--loopback'] if args.loopback else []),
          '--authorized', '--authorization-note',
          'User requested the plan implementation and FPGA test; replay of the '
          'audited full512 volatile-SRAM image; no program/reset/flash by the service',
@@ -156,7 +249,7 @@ def main(argv: list[str] | None = None) -> int:
             if time.monotonic() > deadline:
                 raise TimeoutError('service endpoint timeout')
             time.sleep(0.2)
-        record['hardware_accessed'] = True
+        record['hardware_accessed'] = not args.loopback
         env = dict(os.environ,
                    RKFPGA_ENDPOINT=str(endpoint),
                    RKFPGA_IMAGE_SHA256=IMAGE,
@@ -169,12 +262,28 @@ def main(argv: list[str] | None = None) -> int:
                 [str(PROVIDER / 'bin/test-matmul'), 'rknpu-fpga'],
                 env=env, timeout=900, log=out / 'test-matmul.log')
         suite = LLAMA / 'bin/test-backend-ops'
-        if suite.is_file():
+        if args.stories:
+            for backend in ('cpu', 'fpga'):
+                client_env = env.copy()
+                if backend == 'cpu':
+                    client_env.pop('RKFPGA_ENDPOINT')
+                rc = run_command([str(LLAMA / 'bin/stories'), backend, str(args.stories)],
+                                 env=client_env, timeout=args.suite_timeout, log=out / f'{backend}.log')
+                record[backend + '_rc'] = rc
+                if rc:
+                    raise RuntimeError(f'{backend} failed: {rc}')
+            record['stories'] = compare_stories(out, not args.loopback)
+        elif args.provider_only:
+            record['provider_only'] = True
+        elif suite.is_file():
+            params = ['-p', r'^type_a=f16,type_b=f32,m=100,n=9,k=16,'] if args.focused else []
+            record['focused'] = args.focused
             record['suite_rc'] = run_command(
-                [str(suite), 'test', '-b', 'FreeRKNPU', '-o', 'MUL_MAT'],
+                [str(suite), 'test', '-b', 'FreeRKNPU', '-o', 'MUL_MAT', *params],
                 env=env, timeout=args.suite_timeout,
                 log=out / 'test-backend-ops.log')
             text = (out / 'test-backend-ops.log').read_text()
+            record['backend_ok'] = bool(re.search(r'Backend FreeRKNPU:.*OK', text))
             record['mul_mat_ok'] = sum(
                 1 for line in text.splitlines()
                 if 'MUL_MAT' in line and 'OK' in line)
@@ -186,6 +295,7 @@ def main(argv: list[str] | None = None) -> int:
             # Release a service that is waiting for an unused connection.
             try:
                 with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+                    conn.settimeout(5)
                     conn.connect(str(endpoint))
                     conn.sendall(__import__('struct').pack('<III', 0x524B4647, 7, 0))
                     conn.recv(64)
@@ -205,7 +315,11 @@ def main(argv: list[str] | None = None) -> int:
         record['finished_utc'] = datetime.now(timezone.utc).isoformat()
         (out / 'run.json').write_text(json.dumps(record, indent=2, sort_keys=True) + '\n')
     print(json.dumps(record, indent=2, sort_keys=True))
-    return 0 if record.get('service_exit') == 0 else 1
+    ok = record['service_exit'] == 0 and (args.skip_matmul or record['test_matmul_rc'] == 0)
+    if not args.provider_only and not args.stories:
+        ok = (ok and record['suite_rc'] == 0 and record['backend_ok']
+              and record['mul_mat_ok'] >= (1 if args.focused else 86))
+    return 0 if ok else 1
 
 
 if __name__ == '__main__':

@@ -29,7 +29,15 @@
 #define RKFPGA_FLAG_FP16_OUTPUT 1u
 #define RKFPGA_FLAG_DDR 2u
 
+struct resident_tile {
+    const struct freerknpu_weight *owner;
+    uint32_t n0, handle, address;
+    struct resident_tile *next;
+};
+
 struct freerknpu_device {
+    struct resident_tile *tiles;
+    uint32_t resident_bytes;
     int fd;
     pthread_mutex_t lock;
     uint32_t tag;
@@ -154,7 +162,7 @@ static uint32_t cols_tile(uint32_t ai) {
     return ao;
 }
 
-static uint32_t half_to_float(uint16_t half) {
+static float half_to_float(uint16_t half) {
     uint32_t sign = (uint32_t)(half & 0x8000u) << 16;
     uint32_t exponent = (half >> 10) & 0x1fu;
     uint32_t mantissa = half & 0x3ffu;
@@ -372,9 +380,25 @@ int freerknpu_open(struct freerknpu_device **out, const char *driver) {
     return open_service(out, driver);
 }
 
+/* Flush as a group so the service can coalesce one contiguous workspace. */
+static int flush_tiles(struct freerknpu_device *dev) {
+    int rc = 0;
+    while (dev->tiles) {
+        struct resident_tile *tile = dev->tiles;
+        dev->tiles = tile->next;
+        int err = free_bo(dev, tile->handle);
+        if (!rc)
+            rc = err;
+        free(tile);
+    }
+    dev->resident_bytes = 0;
+    return rc;
+}
+
 void freerknpu_close(struct freerknpu_device *dev) {
     if (!dev)
         return;
+    (void)flush_tiles(dev);
     struct {
         struct rkfpga_header header;
     } ignored;
@@ -575,51 +599,34 @@ out:
 /* One full-DDR task. The qualified image writes native FP16 atoms: each
  * sixteen-channel group occupies the first 32 bytes of a 64-byte atom stride,
  * and each row spans ao*4 bytes. The extractor performs only that fixed
- * device-layout read and the exact FP16->FP32 widening. */
+ * device-layout read and the exact FP16->FP32 widening. The caller owns the
+ * weight BO so it can be uploaded once and reused across row tiles. */
 static int run_ddr_tile(struct freerknpu_device *dev, uint32_t r0, uint32_t rows,
                         uint32_t n0, uint32_t n_tile, uint32_t ao, uint32_t ai,
-                        uint32_t k, uint32_t n, const uint16_t *a, const uint16_t *w,
-                        const struct freerknpu_weight *prepared, float *c) {
+                        uint32_t k, uint32_t n, const uint16_t *a,
+                        uint32_t weight_address, float *c) {
     int rc;
-    uint32_t input_handle = 0, weight_handle = 0, output_handle = 0;
-    uint32_t command_handle = 0, input_address = 0, weight_address = 0;
-    uint32_t output_address = 0, command_address = 0, tag = ++dev->tag;
-    uint8_t *input = NULL, *weight = NULL, *output = NULL;
+    uint32_t input_handle = 0, output_handle = 0, command_handle = 0;
+    uint32_t input_address = 0, output_address = 0, command_address = 0;
+    uint32_t tag = ++dev->tag;
+    uint8_t *input = NULL, *output = NULL;
     uint64_t words[RKFPGA_MAX_WORDS];
     size_t input_bytes = (size_t)rows * ai * 2;
-    size_t weight_bytes = (size_t)ao * ai * 2;
     size_t output_bytes = (size_t)rows * ao * 4;
 
     if ((rc = alloc_bo(dev, (uint32_t)input_bytes, &input_handle, &input_address)) ||
-        (rc = alloc_bo(dev, (uint32_t)weight_bytes, &weight_handle, &weight_address)) ||
         (rc = alloc_bo(dev, (uint32_t)output_bytes, &output_handle, &output_address)) ||
         (rc = alloc_bo(dev, sizeof(words), &command_handle, &command_address)))
         goto out;
     input = malloc(input_bytes);
-    weight = malloc(weight_bytes);
     output = malloc(output_bytes);
-    if (!input || !weight || !output) {
+    if (!input || !output) {
         rc = -ENOMEM;
         goto out;
     }
     if ((rc = pack_input(input, rows, k, ai, a + (size_t)r0 * k)))
         goto out;
-    if (prepared) {
-        /* The prepared buffer is the complete native (N/16, K/32, 16, 32)
-         * packing; consecutive sixteen-channel groups are contiguous. */
-        size_t group_bytes = (size_t)ai * 32;
-        size_t offset = (size_t)(n0 / 16) * group_bytes;
-        if (offset + weight_bytes > (size_t)prepared->ao * ai * 2) {
-            rc = -EINVAL;
-            goto out;
-        }
-        memcpy(weight, prepared->packed + offset, weight_bytes);
-    } else if ((rc = pack_weight(weight, n_tile, k, ai, ao,
-                                 w + (size_t)n0 * k))) {
-        goto out;
-    }
-    if ((rc = write_bo(dev, input_handle, 0, input, (uint32_t)input_bytes)) ||
-        (rc = write_bo(dev, weight_handle, 0, weight, (uint32_t)weight_bytes)))
+    if ((rc = write_bo(dev, input_handle, 0, input, (uint32_t)input_bytes)))
         goto out;
     encode(words, rows, ai, ao, input_address, weight_address, output_address, 1);
     if ((rc = write_bo(dev, command_handle, 0, words, sizeof(words))))
@@ -642,14 +649,11 @@ static int run_ddr_tile(struct freerknpu_device *dev, uint32_t r0, uint32_t rows
     }
 out:
     free(input);
-    free(weight);
     free(output);
     if (command_handle)
         (void)free_bo(dev, command_handle);
     if (output_handle)
         (void)free_bo(dev, output_handle);
-    if (weight_handle)
-        (void)free_bo(dev, weight_handle);
     if (input_handle)
         (void)free_bo(dev, input_handle);
     return rc;
@@ -676,16 +680,75 @@ static int run_ddr_matmul(struct freerknpu_device *dev, uint32_t m, uint32_t n,
         uint32_t rows_max = rows_tile(ai, m, ao, dev->aperture);
         if (!rows_max)
             return -ENOMEM;
+        size_t weight_bytes = (size_t)ao * ai * 2;
+        uint32_t weight_handle = 0, weight_address = 0;
+        struct resident_tile *hit = dev->tiles;
+        while (hit && (hit->owner != prepared || hit->n0 != n0))
+            hit = hit->next;
+        size_t workspace = (size_t)rows_max * (2 * ai + 4 * ao) + 4096;
+        int rc = 0;
+        if (dev->resident_bytes + workspace + (hit ? 0 : weight_bytes) > dev->aperture) {
+            if ((rc = flush_tiles(dev)))
+                return rc;
+            hit = NULL;
+        }
+        if (hit) {
+            weight_address = hit->address;
+            goto execute_tile;
+        }
+        uint8_t *weight = NULL;
+        rc = alloc_bo(dev, (uint32_t)weight_bytes, &weight_handle,
+                          &weight_address);
+        if (rc)
+            return rc;
+        weight = malloc(weight_bytes);
+        if (!weight) {
+            (void)free_bo(dev, weight_handle);
+            return -ENOMEM;
+        }
+        if (prepared) {
+            /* The prepared buffer is the complete native (N/16, K/32, 16, 32)
+             * packing; consecutive sixteen-channel groups are contiguous. */
+            size_t group_bytes = (size_t)ai * 32;
+            size_t offset = (size_t)(n0 / 16) * group_bytes;
+            if (offset + weight_bytes > (size_t)prepared->ao * ai * 2) {
+                free(weight);
+                (void)free_bo(dev, weight_handle);
+                return -EINVAL;
+            }
+            memcpy(weight, prepared->packed + offset, weight_bytes);
+        } else {
+            rc = pack_weight(weight, n_tile, k, ai, ao, w + (size_t)n0 * k);
+        }
+        if (!rc)
+            rc = write_bo(dev, weight_handle, 0, weight, (uint32_t)weight_bytes);
+        free(weight);
+        if (rc) {
+            (void)free_bo(dev, weight_handle);
+            return rc;
+        }
+        if (prepared && (hit = malloc(sizeof(*hit)))) {
+            *hit = (struct resident_tile){prepared, n0, weight_handle,
+                                          weight_address, dev->tiles};
+            dev->tiles = hit;
+            dev->resident_bytes += (uint32_t)weight_bytes;
+            weight_handle = 0;
+        }
+execute_tile:
         for (uint32_t r0 = 0; r0 < m; ) {
             uint32_t rows = m - r0;
             if (rows > rows_max)
                 rows = rows_max;
-            int rc = run_ddr_tile(dev, r0, rows, n0, n_tile, ao, ai, k, n,
-                                  a, w, prepared, c);
+            rc = run_ddr_tile(dev, r0, rows, n0, n_tile, ao, ai, k, n,
+                              a, weight_address, c);
             if (rc)
-                return rc;
+                break;
             r0 += rows;
         }
+        if (weight_handle)
+            (void)free_bo(dev, weight_handle);
+        if (rc)
+            return rc;
         n0 += n_tile;
     }
     return 0;
@@ -776,8 +839,17 @@ void freerknpu_weight_free(struct freerknpu_device *dev,
                            struct freerknpu_weight *weight) {
     if (!weight)
         return;
-    if (weight->valid && weight->dev == dev && weight->handle)
+    if (!dev || weight->dev != dev)
+        return;
+    pthread_mutex_lock(&dev->lock);
+    for (struct resident_tile *t = dev->tiles; t; t = t->next)
+        if (t->owner == weight) {
+            (void)flush_tiles(dev);
+            break;
+        }
+    if (weight->valid && weight->handle)
         (void)free_bo(dev, weight->handle);
+    pthread_mutex_unlock(&dev->lock);
     free(weight->packed);
     memset(weight, 0, sizeof(*weight));
     free(weight);
@@ -787,7 +859,7 @@ int freerknpu_matmul_prepared(struct freerknpu_device *dev, uint32_t m,
                               const uint16_t *a,
                               const struct freerknpu_weight *weight,
                               float *c) {
-    if (!dev || !a || !weight || !weight->valid || !c)
+    if (!dev || !a || !weight || weight->dev != dev || !weight->valid || !c)
         return -EINVAL;
     pthread_mutex_lock(&dev->lock);
     int rc = run_task(dev, m, weight->n, weight->k, a, NULL, weight, c);

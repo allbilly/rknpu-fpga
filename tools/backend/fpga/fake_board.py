@@ -165,6 +165,7 @@ class Board:
             'words_sha256': hashlib.sha256(b''.join(w.to_bytes(8, 'little') for w in words)).hexdigest(),
             'shape': shape,
             'bases': bases,
+            'weight_upload': weight_bo['upload'],
             'words': [f'{word:016x}' for word in words],
             'output': [round(value, 6) for value in result],
             'ack': False,
@@ -211,6 +212,7 @@ def serve(endpoint: Path, board: Board) -> None:
                         send_msg(conn, op, struct.pack('<i', -22))
                         continue
                     if op == WRITE:
+                        entry['upload'] = len(board.submissions)
                         entry['data'][offset:offset + size] = payload[12:12 + size]
                         send_msg(conn, op, struct.pack('<i', 0))
                     else:

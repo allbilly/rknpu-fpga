@@ -539,6 +539,7 @@ def main(argv: list[str] | None = None) -> int:
             transport = DualDdrRawTransport(
                 host='127.0.0.1', port=args.bridge_port,
                 timeout=60.0, link=context['link'])
+            transport.bridge_poll = True
             board = FullDdrBoard(transport)
             service = Service(board, image=args.image, tag=args.source_tag,
                               log=args.out / 'submissions.json',
@@ -547,14 +548,20 @@ def main(argv: list[str] | None = None) -> int:
             serve(args.endpoint, service, args.connections)
             return 0
         finally:
-            if transport is not None:
+            # The transport borrows the bridge link. QUIT must precede close.
+            try:
+                if context is not None:
+                    cleanup = hw.close_bridge_hardware(context, session)
+                    (args.out / 'cleanup.json').write_text(json.dumps(cleanup, indent=2) + '\n')
+                    if not (context['record']['bridge_clean_quit'] and
+                            context['record']['owned_hw_server_stopped']):
+                        raise RuntimeError('unclean DDR bridge shutdown')
+            finally:
                 try:
-                    transport.close()
-                except BaseException:
-                    pass
-            if context is not None:
-                hw.close_bridge_hardware(context, session)
-            hw.release_lease(fd, args.lease)
+                    if transport is not None:
+                        transport.close()
+                finally:
+                    hw.release_lease(fd, args.lease)
     from tools.host import run_unified_hardware as runner
     image = runner.find_unified_image(args.image)
     if image.get('source_tag') != args.source_tag:

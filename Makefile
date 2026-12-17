@@ -52,8 +52,14 @@ PPU_RAW_DMA_RTL = $(PPU_C3_PROFILE_RTL) $(PPU_C8_PROFILE_RTL) $(PPU_PAD1_PROFILE
 .PHONY: cmac-fp32-writer-test cmac-output-fp32-test cmac-gemm-fp32-test cmac-gemm-fp32-four-state-test
 .PHONY: conv-simple-fp32-test axi-mem-slave-test gemm-fp32-axi-test
 .PHONY: conv-runtime-fp32-pack-contract-test conv-runtime-input-pixel-bound-test corpus-oracle-test case-ledger-test unified-top-scaffold-test unified-top-conv-test unified-top-pool-test unified-top-gemm-test unified-top-gemm-contract-test unified-top-mixed-test unified-top-mixed-contract-test
-.PHONY: llama-ci-test
+.PHONY: llama-ci-test llama-stories-driver
 all: model-test
+LLAMA_SRC ?= ../llama.cpp
+LLAMA_BIN ?= build/fpga-ci/llama/bin
+llama-stories-driver:
+	$(CXX) -std=c++17 -Wall -Wextra -I$(LLAMA_SRC)/include -I$(LLAMA_SRC)/ggml/include \
+		tools/backend/fpga/stories.cpp -L$(LLAMA_BIN) -Wl,-rpath-link,$(LLAMA_BIN) \
+		-Wl,-rpath-link,build/fpga-ci/install/lib64 -lllama -lggml -lggml-base -o $(LLAMA_BIN)/stories
 test: llama-ci-test
 test: ppu-fixture-set-contract-test
 test: ppu-int-k2s2-test

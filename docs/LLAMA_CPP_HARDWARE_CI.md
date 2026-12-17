@@ -10,16 +10,18 @@ registration is required for this goal.
 |---|---|---|---|
 | `rk3588 (rknpu)` | Orange Pi 5, vendor kernel | `FREERKNPU_DRIVER=rknpu` | [Passed](https://github.com/allbilly/freerknpu/actions/runs/49779174358) |
 | `rk3588 (rocket)` | Orange Pi 5, mainline kernel | `FREERKNPU_DRIVER=rocket` | Same historical run |
-| `rknpu-fpga` | YPCB_00338_1P1 / `xc7k480tffg1156-2` | `FREERKNPU_DRIVER=rknpu-fpga` | DDR tiled `test-matmul` **PASS on hardware**; 86-case GGML suite running |
+| `rknpu-fpga` | YPCB_00338_1P1 / `xc7k480tffg1156-2` | `FREERKNPU_DRIVER=rknpu-fpga` | DDR `test-matmul` **13/13 PASS**; TinyStories and one focused GGML case passed; parity open |
 
 The [board regression plan](HARDWARE_CI_PLAN.md) supplies FPGA infrastructure
 and diagnostics. Its 47 replay cases are not llama.cpp tests.
 
 ## Status and critical path (reviewed 2026-12-17)
 
-Workspace revisions: `rknpu-fpga` `d8ab4db` plus the DDR provider/service
-changes, `freerknpu` `1399437` plus the restored 86-case floor, and
-`allbilly/llama.cpp` `f83a3f079` plus the removed capability gate.
+Review baseline: `rknpu-fpga` `451590b` plus the JTAG, cache and FP16
+changes here, `freerknpu` `a7b8844`, `allbilly/llama.cpp` `b0300b99f`.
+The [focused rerun](../build/fpga-ci/ggml-focus-v1/run.json) passed all
+13 provider cases and GGML `m=100,n=9,k=16`, with a verified bridge QUIT
+and clean exit. Vivado 2026.1, build 6511674, on the loaded full512 image.
 
 | Image or source | Evidence | Status |
 |---|---|---|
@@ -53,6 +55,57 @@ Details and the exact ABI are in [FPGA DDR provider](FPGA_DDR_PROVIDER.md).
    `rk_cmac_profile` clamps `stride` to 52 for `ai>416` and the atom notch
    to 103 for `ao>416`; the C provider and `compact_writer.py` now emit
    those values. The 11 production streams remain byte-exact.
+
+### JTAG, TinyStories and parity
+
+**2026-12-17 physical results:** bridge-local USER2 polling reduced median
+4 KiB round-trip time by 29%. The [paired llama.cpp run](../build/fpga-ci/stories-hw-v1/run.json)
+matched CPU greedy IDs 432 and 383. Each phase placed all 36 expected
+projections on FreeRKNPU and completed 63 DDR tiles; prefill and decode
+logit NMSE were 3.70e-7 and 5.30e-7. Both phases used the same 63 weight
+addresses. See [settings and methodology](FPGA_DDR_PROVIDER.md#transport-and-model-checks-2026-12-17).
+That run predates the explicit bridge QUIT receipt; a zero service exit
+alone does not certify orderly shutdown.
+
+The [stopped suite](../build/fpga-ci/ddr-hardware-20261217T045354Z/run.json)
+recorded `suite_rc=-15`, `service_exit=1`, `mul_mat_ok=0` and 20 logged
+numerical errors. The old FP16 widener returned an unsigned integer,
+corrupting negative and fractional results. The corrected provider returns
+`float`; the signed fractional identity case guards against recurrence. A tile ACK
+confirms readback, not a passing GGML comparison.
+
+1. **Measure JTAG at the mailbox.** The [baseline](../build/fpga-ci/transport-bench-20261217T055812Z/result.json)
+   needed 2.30 s to write and 2.20 s to read 4 KiB, with exact readback.
+   [Socket batching](../build/fpga-ci/batch-bench-20261217T060108Z/result.json)
+   took 0.545 vs 0.568 s for 100 scans. Different runs had different
+   scan times; do not divide timings across runs to infer poll counts.
+   Save per-command request/poll counts, sequence, Tcl scan time and
+   wall time together. Separate status checks from payload beats.
+2. **Reduce round trips and bytes.** Benchmark bridge-local polling against
+   the current path on the same image, alternating repeated aligned 4 KiB
+   transfers and unaligned writes with neighbor canaries. Keep a change only
+   if median end-to-end time improves with exact bytes, matching completion
+   sequences and unchanged deadlines. Test stale replies, errors, timeout
+   and disconnect offline; never retry an ambiguous write. Recheck all 12
+   provider cases including full readback before ACK and clean release.
+   Measure weight uploads across M tiles. For repeated decode, test bounded
+   prepared-weight residency with eviction, changed weights, free and
+   reconnect; reserve space for live input, output and command BOs.
+3. **Run TinyStories first.** Convert `stories260K.gguf` (F32) to F16
+   offline, record both hashes and converter revision, and verify eligible
+   matrix types. Use the same F16 file for CPU and FreeRKNPU. Pin the
+   settings and logit budget in step 3 before running; capture placement,
+   submissions, logits and greedy token IDs for prefill and at least one
+   decode step. Require successful FPGA work in both phases.
+4. **Schedule parity separately.** The 86 supported cases project to 3,558
+   tasks, 114,640,896 weight bytes and 12,345,088 input/output bytes.
+   At 3.786 s per 8 KiB of traffic plus an estimated 0.7 s per task for
+   commands and status, budget about 17 hours (24-hour timeout). TinyStories
+   is an inference smoke test; it cannot satisfy the shared 86-case floor.
+
+Regression follow-up: [make test](../build/fpga-ci/plan-review-20261217T033956Z.log)
+failed at `unified-top-scaffold-test` with eight `vvp` timeouts. Reproduce
+that target separately and investigate before reporting a green regression.
 
 ### Remaining gates
 
@@ -170,10 +223,9 @@ verifier. These checks do not establish RTL or GGML parity.
 ## 2. Extend FreeRKNPU without duplicating the GGML adapter
 
 - [x] Add explicit `scripts/ci_llamacpp.sh --driver rknpu-fpga` selection
-  via `FREERKNPU_FPGA_PREFIX` and the provider's `test-matmul`. The interim
-  weak hook checks geometry, not aggregate live BO capacity. For example,
-  the 256 KiB weight tile above passes geometry but cannot be allocated
-  on the unified image. The hook is not proof of executable coverage.
+  via `FREERKNPU_FPGA_PREFIX` and the provider's `test-matmul`. The adapter
+  uses the shared predicate. The DDR provider must tile admitted shapes or
+  fail explicitly; the compact image is replay-only.
 - [ ] Build with the option off and on; exercise registration, missing
   runtime, absent board, wrong image, busy lease, unsupported nodes, timeout
   and interrupted cleanup offline with a test transport. Keep mock results

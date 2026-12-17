@@ -5,6 +5,9 @@ Reviewed 2026-11-04 HKT. This is the active plan. The
 preserve earlier decisions, receipts and failures; dated instructions there
 are not current authorization or status.
 
+For the FreeRKNPU hardware CI workstream, follow the
+[2026-12-17 JTAG, TinyStories and parity plan](LLAMA_CPP_HARDWARE_CI.md#jtag-tinystories-and-parity).
+
 Links into `../build/` refer to local receipts excluded from source control.
 The linked `../verification/runs/` indexes identify portable records; newer
 preparation reviews without an archive link remain workspace-local.

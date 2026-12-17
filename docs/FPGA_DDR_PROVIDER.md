@@ -72,8 +72,12 @@ M_tile respects:
 
 K is never split. Each task therefore computes a complete dot product; there
 is no cross-task accumulator and no host arithmetic. The first-fit service
-allocator reclaims every tile's input, weight, output and command BOs between
-tasks.
+allocator reclaims input, output and command BOs between tasks. A weight tile
+stays allocated across M tiles. Prepared tiles are keyed by the live weight
+object and N offset within one device. Before a cache miss the provider
+reserves input, output and 4 KiB overhead. If necessary it frees the entire
+resident set so the service can coalesce the aperture. Freeing a resident
+weight or closing the device also clears the set.
 
 ## Output layout
 
@@ -108,9 +112,45 @@ layout and format are consumed.
 The provider sends `ACK` only after reading the complete output BO. A failed
 readback leaves the result owned; the next operation fails closed.
 
+### Transport and model checks (2026-12-17)
+
+The DDR service uses a USER2-only bridge request. One mailbox frame and up
+to two zero polls share a socket round trip. A stale second reply continues
+with host zero polls under the original deadline. No request is retransmitted.
+The host validates sequence, status and payload. Compact and XVC paths keep
+the original scan loop.
+
+In [six alternating-path trials](../build/fpga-ci/transport-bench-20261217T085446Z/result.json)
+the median 4 KiB write plus read improved from 5.360 s to 3.786 s. Each
+trial checked exact readback and an unaligned overwrite with intact neighbors.
+This is a small local sample; it does not measure model throughput.
+
+For the static-backend llama.cpp build (`b0300b99f`), build `llama` in
+`build/fpga-ci/llama`, install this provider under `build/fpga-ci/install`,
+then run from the repository root:
+
+```sh
+make llama-stories-driver
+python3 tools/host/fpga_ddr_run.py --stories build/fpga-ci/stories260K-f16-v1.gguf --loopback
+```
+
+Omit `--loopback` only on the authorized loaded target. The input was
+`stories260K.gguf` (`270cba1bd5109f42d03350f60406024560464db173c0e387d91f0426d3bd256d`),
+converted with `llama-quantize INPUT OUTPUT F16` from the local `b92761a5`
+checkout. Expected output SHA-256:
+`4cd29bbe9cb3b735750837816a43c3dd4b473dbd658e8612816f7c4d3926ac21`.
+The prompt is `Once upon a time` (five tokens including BOS); context,
+batch and microbatch are 64, one thread, greedy selection without RNG.
+Compare all 512 final-position logits on prefill and one decode, requiring
+equal greedy IDs and squared error divided by CPU squared norm ≤ 1e-4 in
+each phase. This smoke threshold is separate from GGML operator tolerances.
+Expect 36 named projections and 63 raw tasks per phase. The CPU process
+has no service endpoint. The FPGA process opens one probe connection and
+holds one backend owner for the model lifetime.
+
 ## Evidence
 
-Offline (`make llama-ci-test`, 42 tests):
+Offline (`make llama-ci-test`, 44 tests):
 
 - provider tiling: `K=4096`, `N>K`, `M=512`, padded K/N, prepared split-N;
 - every emitted stream byte-equal to the Python reference;
@@ -120,6 +160,9 @@ Offline (`make llama-ci-test`, 42 tests):
 Hardware:
 
 - load receipt above;
+- `build/fpga-ci/ggml-focus-v1`: all 13 provider cases including signed
+  fractional output and the previously failing `m=100,n=9,k=16` GGML case
+  passed. `service/cleanup.json` records QUIT ACK and clean bridge exit;
 - `build/fpga-ci/ddr-hardware-20261217T045354Z`: `test-matmul` PASS on all
   twelve cases, including `K=4096`, `N>K`, `M=512`, padded K/N and prepared
   split-N; provider tasks at amount 45, status 1812, `ack=true`, readback
