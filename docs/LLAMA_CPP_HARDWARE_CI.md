@@ -10,16 +10,60 @@ registration is required for this goal.
 |---|---|---|---|
 | `rk3588 (rknpu)` | Orange Pi 5, vendor kernel | `FREERKNPU_DRIVER=rknpu` | [Passed](https://github.com/allbilly/freerknpu/actions/runs/49779174358) |
 | `rk3588 (rocket)` | Orange Pi 5, mainline kernel | `FREERKNPU_DRIVER=rocket` | Same historical run |
-| `rknpu-fpga` | YPCB_00338_1P1 / `xc7k480tffg1156-2` | proposed `FREERKNPU_DRIVER=rknpu-fpga` | Board replay only; **no GGML pass yet** |
+| `rknpu-fpga` | YPCB_00338_1P1 / `xc7k480tffg1156-2` | `FREERKNPU_DRIVER=rknpu-fpga` | DDR tiled `test-matmul` **PASS on hardware**; 86-case GGML suite running |
 
 The [board regression plan](HARDWARE_CI_PLAN.md) supplies FPGA infrastructure
 and diagnostics. Its 47 replay cases are not llama.cpp tests.
 
-## Decision and starting point
+## Status and critical path (reviewed 2026-12-17)
 
-Reviewed 2026-12-17: `rknpu-fpga` at `261d177` and the **allbilly fork**
-of llama.cpp at [`8da63fac`](https://github.com/allbilly/llama.cpp/tree/8da63fac06afe28ae86ea7500cf192c054f4eaca).
-The FPGA selector and third job are proposed, not working options.
+Workspace revisions: `rknpu-fpga` `d8ab4db` plus the DDR provider/service
+changes, `freerknpu` `1399437` plus the restored 86-case floor, and
+`allbilly/llama.cpp` `f83a3f079` plus the removed capability gate.
+
+| Image or source | Evidence | Status |
+|---|---|---|
+| Full512 CH1 DDR (`ypcb_ddr_dual_top`, bitstream `d627b715…`, tag `5e99f881`) | [Volatile load](../build/fpga-ci/ddr-load-20261217T044822Z/load/program.tsv): hash/target/DNA checks, `INIT=1`, `DONE=1`, `USR_ACCESS=5e99f881`, `PASS=1`. [Hardware run](../build/fpga-ci/ddr-hardware-20261217T045354Z/test-matmul.log): 12 cases PASS including `K=4096`, `N>K`, `M=512`, padded and prepared split-N; [all tasks](../build/fpga-ci/ddr-hardware-20261217T045354Z/service/submissions.json) at amount 45 with ACK after complete readback | **Parity target.** `test-matmul` passed; the 86-case suite is the remaining gate. |
+| Single-task unified image (`a64e2a27`, bitstream `0aaa72a1…`) | [Provider run](../build/fpga-ci/hardware-20261217T031352Z-retry/client.log): five submissions, seven page identities, clean exit | Compact-profile replay only. Its 64 KiB window cannot stage a padded `N=32,K=4096` weight tile (256 KiB). |
+| [DDR framework RTL](../rtl/ddr/framework/sources.json) | Explicit RKCD/RKAD candidate with its own unqualified top | Not used. The physically qualified full512 image already provides the required 45-word CMAC path. |
+
+### Implemented path
+
+Details and the exact ABI are in [FPGA DDR provider](FPGA_DDR_PROVIDER.md).
+
+1. **Output ABI resolved without an RTL rebuild.** The qualified full512
+   image selects `rk_cmac_array_dma`/`rk_cmac_profile` with native FP16
+   output. The provider reads the documented atom layout and widens each
+   halfword exactly. This is a fixed device-layout read, not result
+   arithmetic: the GEMM itself remains entirely in the FPGA.
+2. **Provider tiling.** `ai=align32(K)`; N tiles are at most
+   `min(ai, floor(180224/ai))` and 32-aligned; M tiles respect the 320 KiB
+   input, 12-bank and live-aperture bounds. K is never split, so there is no
+   cross-task accumulation. Prepared weights keep the full native packing
+   in host memory and upload one tile at a time.
+3. **DDR service.** Explicit 1 MiB window at `0x10000000`, first-fit
+   reclaiming allocator, `RKCD`/`RKAD` identity checks, readback-before-ACK,
+   and successive provider clients under one lease and bridge.
+4. **Gate removed.** `freerknpu_limits` is deleted from the provider and
+   the `ggml-freerknpu` adapter. `RKFPGA_MIN_CASES` is deleted; the FPGA
+   path uses the shared 86-case floor. The adapter's base predicate
+   (`M≤512`, `K≤4096`, contiguous F16 weights/F32 activations) is now the
+   only shape gate.
+5. **Writer corrected from the RTL for large logical shapes.**
+   `rk_cmac_profile` clamps `stride` to 52 for `ai>416` and the atom notch
+   to 103 for `ao>416`; the C provider and `compact_writer.py` now emit
+   those values. The 11 production streams remain byte-exact.
+
+### Remaining gates
+
+- the 86-case `test-backend-ops -b FreeRKNPU -o MUL_MAT` run
+  (`test-matmul` is already PASS on hardware).
+- Per-case comparison against the silicon logs, paired model smoke, and the
+  third Actions job feeding `ci/llama/three_way.py`.
+- Runner provisioning: token/group, `hardware` / `fpga-hardware`
+  environments and required reviewers.
+
+## Original workflow baseline
 
 Verified the [hardware workflow](https://github.com/allbilly/freerknpu/blob/be91d45487c7941a61db634d2558efe6870cdfcf/.github/workflows/hardware.yml),
 [caller](https://github.com/allbilly/freerknpu/blob/be91d45487c7941a61db634d2558efe6870cdfcf/.github/workflows/build.yml)
@@ -68,29 +112,22 @@ This is the first blocking fact, established without a board:
   executed GEMM fixtures. `ci/llama/compact_writer.py` is that encoder;
   `make llama-ci-test` enforces the equality.
 
-Consequence: do not rebuild the image or weaken the page. Add a
-target-specific compact writer (and N=32 padding, row-major input, output
-stride extraction) inside the FreeRKNPU FPGA path, validated against these
-11 streams. The silicon paths stay untouched. This replaces the earlier
-"M1 N16 K32 if compatible" assumption, which is now false.
-
-The CI evidence machinery is implemented and host-tested: stream contract,
-compact writer, receipt collector and three-target verifier
-(`make llama-ci-test`, 33 tests). The remaining work is the C provider,
-board service and the physical run.
+The [C provider](../tools/backend/fpga/provider.c) uses that writer for two
+service profiles: the compact single-task image (FP32 row-major output) and
+the qualified full512 DDR image (native FP16 atom output, widened exactly by
+the provider). It pads N to 32-channel blocks, tiles M/N without splitting K,
+packs row-major input and reads each tile back before ACK. The 11-stream
+equality check applies to the reference encoder. The host suite
+(`make llama-ci-test`, 42 tests at review) also covers provider tiling,
+allocator reuse, the supervised service, receipt collector and three-target
+verifier. These checks do not establish RTL or GGML parity.
 
 ## 0. Freeze the shared test contract first
 
-- [ ] Export the passing case IDs and parameters from both silicon logs.
-  Audit the FreeRKNPU final writer's actual raw commands, offsets, task
-  links, BO sizes and output format for a small case. Compare with the
-  unified GEMM profiles `M2 N2 K1`, `M1 N16 K32`, `M2 N16 K32`, `M4 N32 K64`.
-  Start with `M1 N16 K32` if compatible; if absent in GGML, add a shared
-  case to the fork for all three. Freeze deterministic operands and a CPU
-  oracle; archive input hashes to prove equality between architectures.
-  **Audit done:** the writer is not compatible; the compact reference
-  writer is exact for 11/11 streams. Case-ID export is blocked on the
-  historical run artifacts (GitHub returned 401 without credentials).
+- [ ] Export passing case IDs and parameters from both silicon logs.
+  Historical artifacts returned HTTP 401; retrieve with authorized access
+  or collect fresh paired logs at the candidate pins. Freeze deterministic
+  operands and a CPU oracle; archive input hashes across architectures.
 - [ ] Pin the existing CI F16 GGUF by URL, license and SHA-256. On CPU,
   capture the actual prefill and single-token decode graphs using
   `test-export-graph-ops` and a scheduler trace. Record op, input/output
@@ -113,15 +150,14 @@ board service and the physical run.
   transformations. Require hardware handling for needed transformations;
   if missing, qualify new RTL before admitting that shape. Preserve the
   silicon paths and existing numerical tolerances. **Result:** the
-  FreeRKNPU writer is rejected; implement the compact writer inside the
-  FPGA path. Its reference is byte-exact against 11 production streams.
+  FreeRKNPU writer is rejected; the FPGA path has its own encoder.
 - [ ] Feed the compact writer's words and mapped BOs into simulation
   first. Validate every field, alignment, descriptor, bank bounds and
   completion/ACK. Reject unsupported fields and shapes explicitly. A passing
   standalone EW ADD or a prerecorded RK3588 GEMM cannot satisfy this gate.
   The existing four GEMM fixtures remain the hardware reference; a new
   GGML-shaped fixture must be generated from real operands, not replayed.
-- [ ] Expose a versioned runtime package with a narrow C ABI. The adapter
+- [x] Expose a versioned runtime package (`freerknpu 0.2.1`) with a narrow C ABI. The adapter
   invokes encoding; the transport accepts only validated final words, BO
   bytes and submission metadata. A supervised local service owns the lease,
   checks board/image and limits access to approved windows. No direct
@@ -133,16 +169,11 @@ board service and the physical run.
 
 ## 2. Extend FreeRKNPU without duplicating the GGML adapter
 
-- [ ] Add a default-off FPGA transport build option in `freerknpu`, driver
-  parsing, open/close, BO lifecycle, submission and completion. Extend
-  `test-matmul` and `scripts/ci_llamacpp.sh` (currently accepts only
-  `rknpu|rocket`). Expose runtime capabilities to `ggml-freerknpu` so
-  `supports_op` never advertises unsupported FPGA shapes. Keep the exact
-  runtime package version check synchronized in both repositories.
-  **Done:** `freerknpu_limits` is a weak optional symbol; the adapter
-  enforces M/N/K, K_padded >= N_padded, row width, byte limits and CBUF
-  banks. Silicon builds are unchanged. Compiled against the installed
-  provider package.
+- [x] Add explicit `scripts/ci_llamacpp.sh --driver rknpu-fpga` selection
+  via `FREERKNPU_FPGA_PREFIX` and the provider's `test-matmul`. The interim
+  weak hook checks geometry, not aggregate live BO capacity. For example,
+  the 256 KiB weight tile above passes geometry but cannot be allocated
+  on the unified image. The hook is not proof of executable coverage.
 - [ ] Build with the option off and on; exercise registration, missing
   runtime, absent board, wrong image, busy lease, unsupported nodes, timeout
   and interrupted cleanup offline with a test transport. Keep mock results
@@ -219,44 +250,6 @@ board service and the physical run.
   recurring approval separately before enabling push-triggered FPGA runs.
   Record the first three-way run URL and tested SHAs here.
 
-## State at commit `7aea72e` (2026-12-17)
-
-Implemented and host-tested (`make llama-ci-test`, 33 tests, no board):
-
-- the exact RTL-derived stream contract, with the rejected FreeRKNPU
-  fixture preserved;
-- the compact reference writer, byte-exact against 11 production streams;
-- the receipt collector and the three-target verifier, including stale-run,
-  skip, extra-case, missing-target, cleanup and pin-mismatch mutations;
-- the `llama-ci-test` target and the evidence README.
-
-Not implemented yet:
-
-- the full-DDR board path and the real-NPU shape contract. The compact
-  `MailboxBoard` path is now hardware-validated (2026-12-17): five cases
-  passed through the real provider and service on the loaded `a64e2a27`
-  image, all seven page identities checked, 5 submissions at amount 45,
-  `hardware_accessed=true`, clean exit and released lease. Log:
-  `build/fpga-ci/hardware-20261217T031352Z-retry`. This is compact-profile
-  coverage only, not the 86-case suite;
-- a GGML-shaped operand fixture and simulation;
-- the third Actions job and the protected runner;
-- the full-DDR image load and qualification needed to remove
-  `freerknpu_limits` and accept the real-NPU M/N/K contract.
-
-Blocked on user-only input:
-
-- historical `rknpu`/`rocket` artifacts: GitHub returned 401 without
-  credentials, so the exact case IDs cannot be exported yet;
-- a runner token/group, the `hardware` / `fpga-hardware` environments and
-  required reviewers;
-- explicit authorization for the first supervised FPGA qualification run,
-  including the separately audited SRAM load.
-
-The provider now exists at `tools/backend/fpga/`: compact writer, N=32
-weight padding, row-major input, output-stride extraction and a Unix-socket
-transport carrying only validated final words plus BO bytes. The next
-engineering step is the supervised service that maps those BOs into the
-accepted image's 64 KiB window, reuses the existing lease/image/bridge
-gates, and executes op=2. It must pass an audited offline staging check
-before any authorized board run.
+Runner provisioning requires a runner token/group, the `hardware` and
+`fpga-hardware` environments, and required reviewers. These are dependencies
+for hosted dispatch; offline ABI, tiling and service work can proceed now.
