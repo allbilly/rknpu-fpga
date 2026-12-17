@@ -1,5 +1,7 @@
 # RK-NPU FPGA: first register-stream RTL slice
 
+[Linux PC handoff, offline BPI candidate and PCIe next steps](docs/PC_HANDOFF.md)
+
 Evidence links under `build/` refer to workspace-local receipts and are not
 included in a source checkout. Portable records are linked through
 `verification/runs/` indexes. Some newer framework/layout/reset and production
