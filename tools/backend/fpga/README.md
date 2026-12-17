@@ -22,6 +22,26 @@ length. Ops are `HELLO`, `ALLOC`, `WRITE`, `READ`, `SUBMIT`, `FREE`, `CLOSE`.
 rejects a mismatch. `SUBMIT` carries a BO handle, offset and the 45-QWORD body
 amount, never tensor operations.
 
+## Durable artifacts
+
+The provider install and the llama.cpp adapter build used for CI evidence live
+under the gitignored `build/fpga-ci/` workspace directory:
+
+```sh
+cmake -S tools/backend/fpga -B build/fpga-ci/provider \
+  -DCMAKE_INSTALL_PREFIX="$PWD/build/fpga-ci/install" \
+  -DFREERKNPU_HEADER=/home/fedora/freerknpu/include/freerknpu.h
+cmake --build build/fpga-ci/provider -j8
+cmake --install build/fpga-ci/provider
+cmake -S /home/fedora/llama.cpp -B build/fpga-ci/llama \
+  -DGGML_FREERKNPU=ON -DCMAKE_PREFIX_PATH="$PWD/build/fpga-ci/install" \
+  -DLLAMA_BUILD_TESTS=OFF -DLLAMA_CURL=OFF -DGGML_NATIVE=OFF
+cmake --build build/fpga-ci/llama --target ggml-freerknpu -j8
+```
+
+Only disposable unit-test fixtures may use `/tmp`. Source changes and the
+provider package used by the adapter stay in the repositories or `build/`.
+
 ## Host test
 
 `tests/ci/test_fpga_provider.py` builds the library, starts
