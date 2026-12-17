@@ -107,6 +107,45 @@ class ServiceEndToEnd(unittest.TestCase):
         finally:
             proc.communicate(timeout=10)
 
+    def test_verify_pages_unlocks_writes(self):
+        from tools.host import fpga_service
+        from tools.host import run_unified_hardware as runner
+
+        class Guarded:
+            def __init__(self):
+                self.reads = {
+                    runner.PAGE_RKCV: runner.ID_RKCV,
+                    runner.PAGE_RKCM: runner.ID_RKCM,
+                    runner.PAGE_RKEW: runner.ID_RKEW,
+                    runner.PAGE_RKEI: runner.ID_RKEI,
+                    runner.PAGE_RKOP: runner.ID_RKOP,
+                    runner.BAND_BASE: runner.BAND_ID_BASE,
+                    runner.BAND_LAST_PAGE: runner.BAND_ID_BASE + 18,
+                }
+                self._verified = False
+                self.writes = []
+
+            def read_word(self, address):
+                return self.reads[address]
+
+            def write_word(self, address, value):
+                if not self._verified:
+                    raise RuntimeError('Page identity must be verified before writes')
+                self.writes.append((address, value))
+
+        session = Guarded()
+        with self.assertRaises(RuntimeError):
+            session.write_word(0, 0)
+        identities = fpga_service.verify_pages(session)
+        self.assertEqual(len(identities), 7)
+        session.write_word(0, 1)
+        self.assertEqual(session.writes, [(0, 1)])
+
+        bad = Guarded()
+        bad.reads[runner.PAGE_RKCM] = 0
+        with self.assertRaises(RuntimeError):
+            fpga_service.verify_pages(bad)
+
     def test_allocator_refuses_overflow(self):
         proc, endpoint, _log = start(self.tmp)
         try:

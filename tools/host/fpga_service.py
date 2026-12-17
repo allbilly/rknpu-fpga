@@ -118,6 +118,33 @@ class LoopbackBoard:
         return {'tag': tag, 'tasks': 1, 'shape': report['shape']}
 
 
+def verify_pages(session) -> dict:
+    """Verify the unified page identities before the first write.
+
+    MailboxSession refuses writes until this has happened. The verified
+    unified runner does the same in `Suite.identities()`; the service must
+    not skip it.
+    """
+    from tools.host import run_unified_hardware as runner
+    checks = (
+        ('conv', runner.PAGE_RKCV, runner.ID_RKCV),
+        ('gemm', runner.PAGE_RKCM, runner.ID_RKCM),
+        ('ew', runner.PAGE_RKEW, runner.ID_RKEW),
+        ('ew_int', runner.PAGE_RKEI, runner.ID_RKEI),
+        ('rkop', runner.PAGE_RKOP, runner.ID_RKOP),
+        ('pool_page0', runner.BAND_BASE, runner.BAND_ID_BASE),
+        ('pool_page18', runner.BAND_LAST_PAGE, runner.BAND_ID_BASE + 18),
+    )
+    seen = {}
+    for name, base, ident in checks:
+        value = session.read_word(base)
+        if value != ident:
+            raise RuntimeError(f'page identity {name}: {value:08x} != {ident:08x}')
+        seen[name] = f'{value:08x}'
+    session._verified = True
+    return seen
+
+
 class MailboxBoard:
     hardware_accessed = True
 
@@ -361,6 +388,9 @@ def main(argv: list[str] | None = None) -> int:
                                          args.out)
         session = hw.MailboxSession(context['link'])
         session.attach()
+        identities = verify_pages(session)
+        (args.out / 'identities.json').write_text(
+            json.dumps(identities, indent=2, sort_keys=True) + '\n')
         service = Service(MailboxBoard(session), image=args.image,
                           tag=args.source_tag, log=args.out / 'submissions.json')
         serve(args.endpoint, service)
