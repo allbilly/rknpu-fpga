@@ -232,12 +232,17 @@ Implemented and host-tested (`make llama-ci-test`, 33 tests, no board):
 
 Not implemented yet:
 
-- the real-board path of the supervised service. Its loopback path,
-  admission, allocator and wire protocol are implemented and tested through
-  the real C provider (`make llama-ci-test`, 39 tests); the MailboxBoard
-  adapter is written but has not touched hardware;
+- the full-DDR board path and the real-NPU shape contract. The compact
+  `MailboxBoard` path is now hardware-validated (2026-12-17): five cases
+  passed through the real provider and service on the loaded `a64e2a27`
+  image, all seven page identities checked, 5 submissions at amount 45,
+  `hardware_accessed=true`, clean exit and released lease. Log:
+  `build/fpga-ci/hardware-20261217T031352Z-retry`. This is compact-profile
+  coverage only, not the 86-case suite;
 - a GGML-shaped operand fixture and simulation;
-- the third Actions job and the protected runner.
+- the third Actions job and the protected runner;
+- the full-DDR image load and qualification needed to remove
+  `freerknpu_limits` and accept the real-NPU M/N/K contract.
 
 Blocked on user-only input:
 

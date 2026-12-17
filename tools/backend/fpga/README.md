@@ -55,5 +55,10 @@ make llama-ci-test
 ```
 
 The fake board is not hardware evidence. A pass proves packing, encoding,
-framing and extraction agree with an independent model; the first physical run
-still requires the supervised service and an authorized loaded image.
+framing and extraction agree with an independent model.
+
+The real service was validated on the loaded `a64e2a27` image on
+2026-12-17: five cases, 5 submissions at amount 45, all seven page
+identities, clean exit and released lease
+(`build/fpga-ci/hardware-20261217T031352Z-retry`). This is compact-profile
+coverage only; the DDR/real-NPU contract remains open.
