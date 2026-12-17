@@ -185,6 +185,7 @@ def main(argv: list[str] | None = None) -> int:
                         help='rerun the first failed m=100,n=9,k=16 GGML case only')
     parser.add_argument('--stories', type=Path, help='paired TinyStories-260K F16 smoke only')
     parser.add_argument('--loopback', action='store_true')
+    parser.add_argument('--direct-usb', action='store_true')
     parser.add_argument('--suite-timeout', type=float)
     parser.add_argument('--connections', type=int)
     args = parser.parse_args(argv)
@@ -192,8 +193,10 @@ def main(argv: list[str] | None = None) -> int:
         args.suite_timeout = 7200 if args.stories or args.focused else 86400
     if args.focused and (args.provider_only or args.stories):
         parser.error('focused requires the operator suite')
-    if args.loopback and (not args.stories or args.load):
-        parser.error('loopback requires --stories and excludes --load')
+    if args.loopback and (not args.stories or args.load or args.direct_usb):
+        parser.error('loopback requires --stories and excludes --load and --direct-usb')
+    if args.direct_usb:
+        import usb.core
     if args.stories:
         # Registration probes the device, then the scheduler opens its owner.
         args.connections = 2
@@ -209,12 +212,15 @@ def main(argv: list[str] | None = None) -> int:
     out.mkdir(parents=True, exist_ok=False)
     record = {'schema': 'fpga-ddr-freerknpu-run-v1', 'utc': stamp,
               'image': IMAGE, 'source_tag': TAG, 'target': TARGET,
-              'hardware_accessed': False, 'flash_written': False}
+              'hardware_accessed': False, 'flash_written': False,
+              'direct_usb': args.direct_usb}
+    if args.direct_usb:
+        record['pyusb'] = usb.__version__
     record['revision'] = subprocess.check_output(
         ['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
     record['source_sha256'] = {name: sha(ROOT / name) for name in (
         'fpga/host/native_rpc.tcl.in', 'tools/host/native_link.py',
-        'tools/host/transport.py', 'tools/host/fpga_service.py',
+        'tools/host/transport.py', 'tools/host/fpga_service.py', 'tools/host/dlc10.py',
         'tools/host/fpga_ddr_run.py', 'tools/backend/fpga/provider.c',
         'tools/backend/fpga/stories.cpp')}
     record['provider_sha256'] = sha(PROVIDER / 'lib64/libfreerknpu.so')
@@ -234,6 +240,7 @@ def main(argv: list[str] | None = None) -> int:
         [sys.executable, str(ROOT / 'tools/host/fpga_service.py'),
          '--profile', 'ddr', '--endpoint', str(endpoint),
          *(['--loopback'] if args.loopback else []),
+         *(['--direct-usb', '--bridge-timeout', '240'] if args.direct_usb else []),
          '--authorized', '--authorization-note',
          'User requested the plan implementation and FPGA test; replay of the '
          'audited full512 volatile-SRAM image; no program/reset/flash by the service',
@@ -316,6 +323,9 @@ def main(argv: list[str] | None = None) -> int:
         (out / 'run.json').write_text(json.dumps(record, indent=2, sort_keys=True) + '\n')
     print(json.dumps(record, indent=2, sort_keys=True))
     ok = record['service_exit'] == 0 and (args.skip_matmul or record['test_matmul_rc'] == 0)
+    if args.direct_usb and ok:
+        stats = json.loads((out / 'service' / 'usb.json').read_text())
+        ok = stats['closed'] and not stats['failed'] and stats['transfers'] > 0
     if not args.provider_only and not args.stories:
         ok = (ok and record['suite_rc'] == 0 and record['backend_ok']
               and record['mul_mat_ok'] >= (1 if args.focused else 86))

@@ -125,6 +125,35 @@ the median 4 KiB write plus read improved from 5.360 s to 3.786 s. Each
 trial checked exact readback and an unaligned overwrite with intact neighbors.
 This is a small local sample; it does not measure model throughput.
 
+### Optional DLC10 direct USB path
+
+`--direct-usb` keeps the shared lease while Vivado checks the target, DNA,
+loaded tag and raw mailbox. The service closes the bridge and its owned
+server, checks that the sole initialized `03fd:0008` cable still has the
+same USB node, claims interface 0 and repeats IDCODE and both DDR ABI checks.
+The cable has no USB serial descriptor. The handoff assumes physical custody
+of the same cable. No firmware upload, USB reset or FPGA programming occurs.
+
+The A6 encoding follows `XilinxPlatformCableUSB::write` and `setClkFreq`
+in the local openFPGALoader source: zero-based count, speed class `0x12`
+(3 MHz requested), OUT `0x02`, IN `0x86`. The mailbox return synchronizer
+(`rtl/vendor/opentpu/otpu_jtag_mailbox.sv`) needs TCK edges before capture.
+One packet carries the original request, 64 idle clocks and one zero poll.
+Late replies use the existing zero-poll path; a short USB transfer poisons
+the owner. PyUSB 1.3.1 and libusb are needed only for this mode.
+
+The [direct USB measurements](../build/fpga-ci/transport-bench-20261217T094947Z/result.json)
+used alternating individual and combined scans, three trials per path,
+checking 4 KiB readback and an unaligned write with untouched neighbors.
+Median combined write plus read was 0.469 s (17.1 KiB/s), compared to
+0.587 s for separate USB scans and 3.786 s for the earlier Tcl bridge.
+The USB measurements exclude the initial Vivado audit and shutdown.
+The [final reply-only capture](../build/fpga-ci/transport-bench-20261217T095343Z/result.json)
+returned only the 640 poll bits and reduced the combined median to 0.401 s
+(20.0 KiB/s). This is 9.45× versus optimized Tcl and 13.37× versus the
+original 5.360 s. The existing bridge remains the default. These are raw
+transfer tests; the model and operator receipts below used the Tcl bridge.
+
 For the static-backend llama.cpp build (`b0300b99f`), build `llama` in
 `build/fpga-ci/llama`, install this provider under `build/fpga-ci/install`,
 then run from the repository root:

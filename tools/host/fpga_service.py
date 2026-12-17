@@ -472,6 +472,8 @@ def check_ddr(args) -> int:
         raise ValueError('DDR source tag does not match the reviewed receipt')
     if not bitstream.is_file():
         raise ValueError(f'missing reviewed bitstream: {bitstream}')
+    if hw.sha_file(bitstream) != args.image:
+        raise ValueError('local DDR bitstream digest differs from receipt')
     hw.validate_lease(args.lease)
     hw.parse_target(args.target)
     print(json.dumps({'status': 'PASS_DDR_SERVICE_CHECK', 'hardware_accessed': False,
@@ -481,10 +483,21 @@ def check_ddr(args) -> int:
     return 0
 
 
+def close_ddr_bridge(hw, context, out):
+    cleanup = hw.close_bridge_hardware(context, None)
+    (out / 'cleanup.json').write_text(json.dumps(cleanup, indent=2) + '\n')
+    if not (context['record']['bridge_clean_quit'] and
+            context['record']['owned_hw_server_stopped'] and
+            cleanup['bridge_returncode'] == 0):
+        raise RuntimeError('unclean DDR bridge shutdown')
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--endpoint', type=Path, required=True)
     parser.add_argument('--profile', choices=('compact', 'ddr'), default='compact')
+    parser.add_argument('--direct-usb', action='store_true',
+                        help='DDR only: hand off the audited DLC10 to PyUSB under the same lease')
     parser.add_argument('--image')
     parser.add_argument('--source-tag')
     parser.add_argument('--out', type=Path, default=ROOT / 'build/fpga-service')
@@ -498,6 +511,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('--bridge-timeout', type=float, default=120.0)
     parser.add_argument('--connections', type=int, default=1)
     args = parser.parse_args(argv)
+    if args.direct_usb and (args.profile != 'ddr' or args.loopback):
+        parser.error('--direct-usb requires physical DDR')
     if args.image is None:
         args.image = DDR_IMAGE if args.profile == 'ddr' else DEFAULT_IMAGE
     if args.source_tag is None:
@@ -526,19 +541,36 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     from tools.host import run_jtag_dual_hardware as hw
     if args.profile == 'ddr':
+        if args.direct_usb:
+            if (args.lease != '/home/fedora/ypcb/build/hardware-locks/ypcb-jtag.lock' or
+                    args.target != 'localhost:3125/xilinx_tcf/Xilinx/80802026a77a01'):
+                raise ValueError('direct USB requires the audited DLC10 target and shared lease')
+            check_ddr(args)
         fd = hw.acquire_lease(args.lease)
-        context = transport = session = None
+        context = transport = direct = None
         try:
             target = hw.parse_target(args.target)
+            if args.direct_usb:
+                from tools.host.dlc10 import Dlc10
+                hw.check_ports(target['port'], args.bridge_port)
+                cable = hw.check_cable()
             context = hw.run_bridge_hardware(
                 SimpleNamespace(bridge_port=args.bridge_port,
                                 bridge_timeout=args.bridge_timeout),
                 target, None, {'present': True,
                                'expected_usr_access': args.source_tag}, args.out)
             from tools.ddr.dual_transport import DualDdrRawTransport
+            link = context['link']
+            if args.direct_usb:
+                audit, context = context, None
+                close_ddr_bridge(hw, audit, args.out)
+                (args.out / 'audit.json').write_text(json.dumps(audit['record'], indent=2) + '\n')
+                if hw.check_cable()['usb_node'] != cable['usb_node']:
+                    raise RuntimeError('DLC10 changed during handoff')
+                direct = link = Dlc10(cable['usb_node'], args.bridge_port)
             transport = DualDdrRawTransport(
                 host='127.0.0.1', port=args.bridge_port,
-                timeout=60.0, link=context['link'])
+                timeout=60.0, link=link)
             transport.bridge_poll = True
             board = FullDdrBoard(transport)
             service = Service(board, image=args.image, tag=args.source_tag,
@@ -551,15 +583,17 @@ def main(argv: list[str] | None = None) -> int:
             # The transport borrows the bridge link. QUIT must precede close.
             try:
                 if context is not None:
-                    cleanup = hw.close_bridge_hardware(context, session)
-                    (args.out / 'cleanup.json').write_text(json.dumps(cleanup, indent=2) + '\n')
-                    if not (context['record']['bridge_clean_quit'] and
-                            context['record']['owned_hw_server_stopped']):
-                        raise RuntimeError('unclean DDR bridge shutdown')
+                    close_ddr_bridge(hw, context, args.out)
             finally:
                 try:
                     if transport is not None:
                         transport.close()
+                    if direct is not None:
+                        direct.close()
+                        (args.out / 'usb.json').write_text(json.dumps({
+                            'node': cable['usb_node'], 'transfers': direct.transfers,
+                            'failed': direct.failed, 'closed': direct.dev is None,
+                            'requested_hz': direct.actual_frequency_hz}, indent=2) + '\n')
                 finally:
                     hw.release_lease(fd, args.lease)
     from tools.host import run_unified_hardware as runner
