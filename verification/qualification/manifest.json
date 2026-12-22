@@ -1,0 +1,981 @@
+{
+  "schema": 1,
+  "reviewed": "2026-12-22",
+  "scope": "Inventory of the supported and candidate RK3588 RTL path. Status describes evidence available in this checkout: `qualified_sim` means a checked simulation target covers the listed sources, not that the FPGA or RK silicon is qualified. `candidate` means source-backed but partial. `platform` is FPGA/DDR infrastructure, `experimental` is outside the supported path, and `vendor` is third-party source kept for cross-checking. Every row states what it does not establish.",
+  "numerics_contract": "docs/NUMERICAL_CONTRACT.md",
+  "lessons": [
+    {
+      "id": "unified-oracle",
+      "disposition": "implemented",
+      "artifacts": ["model/oracle.py", "model/pool.py", "model/cmac.py", "model/conv.py", "tests/test_oracle.py"],
+      "note": "One registry fronts the EW models, integer and captured FP16 PPU reductions, CMAC product/CACC references and captured conv fixture oracles, with every entry bound to its RTL mirror. Control-only embedded tests remain test-local and are indexed by this matrix."
+    },
+    {
+      "id": "oracle-rtl-coverage-gate",
+      "disposition": "implemented",
+      "artifacts": ["tools/qualification/audit.py", "verification/qualification/manifest.json", "tests/qualification/test_audit.py"],
+      "note": "The gate fails on unowned RTL, a missing oracle path, a duplicate owner, an empty unverified list or a hardware claim without evidence; mutation tests prove each failure."
+    },
+    {
+      "id": "numerical-contracts",
+      "disposition": "blocked",
+      "blocked_on": "hardware-differential-numerics",
+      "artifacts": ["docs/NUMERICAL_CONTRACT.md", "docs/INTERFACE.md", "docs/FDIV.md", "model/oracle.py", "tests/test_oracle.py"],
+      "note": "The contract is consolidated, indexed and machine-checked: every model oracle is linked, each operation states its captured/candidate/unsupported status, and no policy is promoted without a new device capture. The only remaining step is silicon differential testing, which needs an authorized hardware target."
+    },
+    {
+      "id": "uniform-sim-harness",
+      "disposition": "implemented",
+      "artifacts": ["verification/cocotb/Makefile", "verification/cocotb/harness.py", "verification/cocotb/test_ew_fp16_alu.py", "verification/cocotb/test_cmac_product.py", "verification/cocotb/test_ppu_pool_int.py", "tools/qualification/run.py", "tests/qualification/test_run.py"],
+      "note": "A cocotb harness now mirrors the ANE sim/Makefile pattern: one shared utility module, per-top source lists and oracle-backed test modules for the EW FP16 ALU, CMAC product and integer PPU reducer, run under Verilator and Icarus by `make cocotb-test` / `cocotb-test-icarus`. The qualification runner keeps dispatching every family through one source-bound receipt schema; system-level SV benches remain authoritative until a family is migrated."
+    },
+    {
+      "id": "record-replay-corpus",
+      "disposition": "implemented",
+      "artifacts": ["verification/qualification/manifest.json", "tools/qualification/run.py", "tools/qualification/differential.py", "tools/merged/run_ew_page_corpus.py", "tools/ppu/run_pool_corpus.py"],
+      "note": "Every replay entry point is indexed with exact argv, capture dependencies, inputs and scope; the gate checks coverage and tools/qualification/run.py dispatches entries with source-bound receipts. Replayed here: ew-page (Verilator; Icarus cannot elaborate tb_ew_page.sv), image-a-plan, image-b-plan, ew-int-page, demo-software-model and pool-corpus PASS. dispatcher-corpus is a strict full-corpus sweep and stays red until documented blocked cases are supported (45/57 entries, 45/47 runnable, 10 skipped; the two INT8 conv cases fail closed at staging, docs/INT8_BIAS_CONTRACT.md). conv-simple-dma exceeds the tool's 900 s per-run cap on this host; completed modes are byte-exact. The FPGA-versus-Verilator benchmark remains a separate blocked item (fpga-vs-verilator-bulk-benchmark)."
+    },
+    {
+      "id": "fault-injection",
+      "disposition": "already_present",
+      "artifacts": ["tests/tb_dma.sv", "tests/tb_host_axi.sv", "tests/tb_job_control.sv", "tests/test_oracle.py"],
+      "note": "Existing benches inject bus errors, dropped replies and reset/reload phases; the oracle test adds sticky-fault coverage at the model boundary."
+    },
+    {
+      "id": "independent-cross-check",
+      "disposition": "already_present",
+      "artifacts": ["verification/qualification/manifest.json", "docs/CMAC_NVDLA_CORE_CANDIDATE.md", "tests/conv/fixtures"],
+      "note": "NVDLA donor source, frozen vendor GEMM/conv fixtures and RK3588 device captures are kept as separate cross-checks; donor agreement is never treated as RK3588 evidence."
+    },
+    {
+      "id": "open-source-fpga-flow",
+      "disposition": "already_present",
+      "artifacts": ["tools/run_synth.py", "tools/run_openxc7.py", "Makefile"],
+      "note": "Yosys and openXC7 remain fast sanity flows beside the Vivado target; neither substitutes for target timing."
+    },
+    {
+      "id": "metric-hygiene",
+      "disposition": "implemented",
+      "artifacts": ["tools/qualification/audit.py", "docs/REMAINING_WORK.md"],
+      "note": "Every family must state what it does not establish, and a hardware-qualified row requires named evidence. Status and simulator modes are counted in the generated report."
+    },
+    {
+      "id": "remaining-work-doc",
+      "disposition": "implemented",
+      "artifacts": ["docs/REMAINING_WORK.md", "tools/qualification/audit.py"],
+      "note": "The document is generated from the manifest and drift-checked, so the todo list cannot silently diverge from the matrix."
+    }
+  ],
+  "families": [
+    {
+      "id": "ew-fp16-alu",
+      "title": "FP16 EW arithmetic leaf (ADD/SUB/MUL/MAX/FDIV)",
+      "rtl": ["rtl/rk_fp16_alu.sv"],
+      "oracle": {"kind": "python_model", "paths": ["model/half.py"], "entry": "alu"},
+      "simulation": {
+        "make_targets": ["rtl-test", "four-state-test"],
+        "tests": ["tests/tb_fp16.sv", "tests/test_fdiv.py", "tests/test_model.py"],
+        "simulators": ["verilator", "iverilog"]
+      },
+      "captures": ["fdiv-systematic"],
+      "replay": [],
+      "cross_check": ["fdiv-capture-vectors", "rk3588-device-captures"],
+      "hardware": {"status": "documented", "evidence": ["docs/INTERFACE.md", "docs/FDIV.md"]},
+      "status": "qualified_sim",
+      "unverified": [
+        "Special-value results are bound to captured cases, not a complete silicon specification.",
+        "NaN payloads and IEEE exception flags are neither preserved nor exposed.",
+        "No hardware differential test covers generated vector sets or a changed RTL revision."
+      ],
+      "notes": "The Python oracle is independent of both the C++ integer datapath and the SystemVerilog. FDIV is the captured RK_FDIV_3G_RNE candidate, not IEEE RNE."
+    },
+    {
+      "id": "ew-core-dma",
+      "title": "EW raw-command core, DMA and AXI host endpoint",
+      "rtl": [
+        "rtl/rk_ew_regs.sv", "rtl/rk_ew_engine.sv", "rtl/rk_ew_core.sv",
+        "rtl/rk_ew_dma.sv", "rtl/rk_ew_axi.sv", "rtl/rk_ew_axi_bridge.sv",
+        "rtl/rk_ew_aperture.sv", "rtl/rk_job_control.sv", "rtl/rk_axi_mem.sv"
+      ],
+      "oracle": {
+        "kind": "python_model",
+        "paths": ["model/profile.py", "model/sim.py", "model/dma.py"],
+        "entry": "RKEmulator"
+      },
+      "simulation": {
+        "make_targets": [
+          "rtl-test", "four-state-test", "dual-endpoint-test",
+          "dual-endpoint-four-state-test", "dual-endpoint-contract-test",
+          "host-frame-mailbox-test", "host-frame-owner-test"
+        ],
+        "tests": [
+          "tests/tb_ew.sv", "tests/tb_dma.sv", "tests/tb_host_axi.sv",
+          "tests/tb_job_control.sv", "tests/merged/test_op_dispatch.py",
+          "tests/merged/test_dual_transport.py"
+        ],
+        "simulators": ["verilator", "iverilog"]
+      },
+      "captures": ["ew-fp16"],
+      "replay": [
+        "tools/merged/run_ew_page_corpus.py",
+        "tools/merged/run_image_a_replay.py",
+        "tools/merged/run_image_b_replay.py"
+      ],
+      "cross_check": ["rk3588-device-captures"],
+      "hardware": {
+        "status": "documented",
+        "evidence": ["docs/INTERFACE.md", "docs/LLAMA_CPP_HARDWARE_CI.md"]
+      },
+      "status": "qualified_sim",
+      "unverified": [
+        "This is a narrow supported FP16 command profile, not complete RK3588 register coverage.",
+        "Nonzero linked PC fields are accepted only on the separate DMA top, not the raw-word core.",
+        "The AXI endpoint is not an implemented PCIe BAR.",
+        "Hardware results are configuration-specific and do not transfer to a changed bitstream."
+      ],
+      "notes": "Unsupported fields remain explicit errors; an invalid register write is sticky until reset even if followed by a valid value."
+    },
+    {
+      "id": "ew-int",
+      "title": "Integer EW page, aperture and DMA",
+      "rtl": [
+        "rtl/rk_ew_int_aperture.sv", "rtl/rk_ew_int_dma.sv",
+        "rtl/rk_ew_int_engine.sv", "rtl/rk_ew_int_page_axi.sv",
+        "rtl/rk_ew_int_regs.sv", "rtl/rk_int_alu.sv"
+      ],
+      "oracle": {
+        "kind": "python_model",
+        "paths": ["model/int_alu.py", "model/int_sim.py", "model/int_profile.py"],
+        "entry": "IntEmulator"
+      },
+      "simulation": {
+        "make_targets": ["rtl-test", "four-state-test"],
+        "tests": [
+          "tests/tb_ew_int.sv", "tests/tb_ew_int_page.sv",
+          "tests/merged/test_ew_int_aperture_audit.py",
+          "tests/merged/test_image_b_ew_int_contract.py"
+        ],
+        "simulators": ["verilator", "iverilog"]
+      },
+      "captures": ["ew-int"],
+      "replay": ["tools/merged/run_ew_int_page_replay.py"],
+      "cross_check": ["rk3588-device-captures"],
+      "hardware": {"status": "not_established", "evidence": []},
+      "status": "qualified_sim",
+      "unverified": [
+        "The integer dtype and saturation set is the supported subset, not every RK3588 integer mode.",
+        "No physical FPGA or RK3588 run is bound to this row in this audit.",
+        "The captured page is one device case, not a full operator corpus."
+      ],
+      "notes": "Integer ALU semantics are mirrored by model/int_alu.py and exercised beside the RTL page replay."
+    },
+    {
+      "id": "ew-demo-bram",
+      "title": "BRAM demo, startup reset and EW demonstration tops",
+      "rtl": [
+        "rtl/rk_bram.sv", "rtl/rk_demo_rom.sv", "rtl/rk_ew_demo.sv",
+        "rtl/rk_demo_memory.sv", "rtl/rk_dma_demo_rom.sv",
+        "rtl/rk_ew_dma_demo.sv", "rtl/rk_startup_reset.sv"
+      ],
+      "oracle": {"kind": "none", "paths": [], "entry": ""},
+      "simulation": {
+        "make_targets": ["rtl-test", "four-state-test"],
+        "tests": [
+          "tests/tb_demo.sv", "tests/tb_bram.sv", "tests/tb_demo_fault.sv",
+          "tests/tb_dma_demo.sv", "tests/tb_demo_memory.sv",
+          "tests/tb_startup_reset.sv"
+        ],
+        "simulators": ["verilator", "iverilog"]
+      },
+      "captures": [],
+      "replay": ["tools/replay_demo.py"],
+      "cross_check": [],
+      "hardware": {"status": "not_established", "evidence": []},
+      "status": "qualified_sim",
+      "unverified": [
+        "The BRAM demo is a fixed demonstration image, not a general host memory path.",
+        "Cross-port collisions are undefined by this project.",
+        "No numerical oracle applies: this row verifies control and memory behavior only."
+      ],
+      "notes": "Four-state simulation treats unknown readback as a mismatch; that is not an electrical metastability detector."
+    },
+    {
+      "id": "host-axil",
+      "title": "AXI-Lite bridges, error slave and memory slave",
+      "rtl": [
+        "rtl/rk_axil_cdc.sv", "rtl/rk_axil_dual_transport.sv",
+        "rtl/rk_axil_error_slave.sv", "rtl/rk_axil_mem_bridge.sv",
+        "rtl/rk_axi_mem_slave.sv"
+      ],
+      "oracle": {"kind": "none", "paths": [], "entry": ""},
+      "simulation": {
+        "make_targets": [
+          "axil-mem-bridge-test", "axi-mem-slave-test",
+          "jtag-axil-bridge-test", "dual-endpoint-contract-test"
+        ],
+        "tests": ["tests/tb_axil_mem_bridge.sv", "tests/tb_axi_mem.sv"],
+        "simulators": ["verilator", "iverilog"]
+      },
+      "captures": [],
+      "replay": [],
+      "cross_check": [],
+      "hardware": {"status": "not_established", "evidence": []},
+      "status": "qualified_sim",
+      "unverified": [
+        "Protocol simulation does not establish electrical timing or PCIe transport.",
+        "The error slave is a test device, not a production memory controller."
+      ],
+      "notes": "These bridges are transport infrastructure; their tests are protocol-level."
+    },
+    {
+      "id": "op-dispatch",
+      "title": "Operation dispatcher and sequencer",
+      "rtl": ["rtl/rk_op_dispatch.sv", "rtl/rk_op_dispatch_sequencer.sv"],
+      "oracle": {
+        "kind": "embedded_test",
+        "paths": ["tests/merged/test_op_dispatch.py"],
+        "entry": ""
+      },
+      "simulation": {
+        "make_targets": [
+          "rtl-test", "four-state-test", "unified-top-scaffold-test",
+          "unified-top-conv-test", "unified-top-pool-test",
+          "unified-top-gemm-test", "unified-top-mixed-test",
+          "corpus-oracle-test", "case-ledger-test"
+        ],
+        "tests": [
+          "tests/tb_op_dispatch.sv", "tests/tb_op_dispatch_page.sv",
+          "tests/tb_op_dispatch_integration.sv",
+          "tests/merged/test_unified_dispatch_lanes.py"
+        ],
+        "simulators": ["verilator", "iverilog"]
+      },
+      "captures": [],
+      "replay": ["tools/merged/run_dispatcher_corpus.py"],
+      "cross_check": ["rk3588-device-captures"],
+      "hardware": {
+        "status": "documented",
+        "evidence": ["docs/LLAMA_CPP_HARDWARE_CI.md"]
+      },
+      "status": "qualified_sim",
+      "unverified": [
+        "The merged unified top is a scaffold for the tested lanes, not a complete RK3588 operation set.",
+        "Corpus comparison uses the device BO, not the logical host repack; a host-repack comparison would be a defect.",
+        "Hardware results are configuration-specific."
+      ],
+      "notes": "The dispatcher corpus gate exists because comparing a row-scattered surface against a logical repack once produced false row-placement failures."
+    },
+    {
+      "id": "cmac-front",
+      "title": "CMAC profile/address/reader and exact FP16 product front",
+      "rtl": [
+        "rtl/rk_cmac_profile.sv", "rtl/rk_cmac_address.sv",
+        "rtl/rk_cmac_reader.sv", "rtl/rk_cmac_operand_front.sv",
+        "rtl/rk_fp16_product.sv", "rtl/rk_cmac_product_front.sv"
+      ],
+      "oracle": {
+        "kind": "python_model",
+        "paths": ["model/cmac.py", "tools/gen_fp16_product_vectors.py", "tools/gen_cmac_vectors.py"],
+        "entry": "fp16_product_bits"
+      },
+      "simulation": {
+        "make_targets": ["cmac-test", "cmac-four-state-test"],
+        "tests": [
+          "tests/tb_cmac_address.sv", "tests/tb_cmac_operand_front.sv",
+          "tests/tb_cmac_product_front.sv", "tests/tb_fp16_product.sv"
+        ],
+        "simulators": ["verilator", "iverilog"]
+      },
+      "captures": [],
+      "replay": [],
+      "cross_check": [],
+      "hardware": {"status": "not_established", "evidence": []},
+      "status": "qualified_sim",
+      "unverified": [
+        "The product front has no accumulation, output conversion or memory write.",
+        "There is no established RK-compatible reduction order or exceptional-value policy.",
+        "The address-only leaf is not connected to the raw-command execution path."
+      ],
+      "notes": "The exact finite FP16-to-FP32 product is proven for the synthetic vectors; special values remain candidate behavior."
+    },
+    {
+      "id": "cmac-array",
+      "title": "CMAC array, frame output, GEMM AXI and job control",
+      "rtl": [
+        "rtl/cmac/rk_cmac_array_axi.sv", "rtl/cmac/rk_cmac_array_core.sv",
+        "rtl/cmac/rk_cmac_array_datapath.sv", "rtl/cmac/rk_cmac_array_dma.sv",
+        "rtl/cmac/rk_cmac_array_front.sv", "rtl/cmac/rk_cmac_axi_mem.sv",
+        "rtl/cmac/rk_cmac_fp16_array.sv", "rtl/cmac/rk_cmac_fp16_cell.sv",
+        "rtl/cmac/rk_cmac_frame_output.sv", "rtl/cmac/rk_cmac_gemm_axi.sv",
+        "rtl/cmac/rk_cmac_job_control.sv", "rtl/cmac/rk_cmac_rw_arbiter.sv"
+      ],
+      "oracle": {
+        "kind": "python_model",
+        "paths": ["tools/cmac/check_array_core_model.py", "tools/cmac/cacc_reference.py"],
+        "entry": "add"
+      },
+      "simulation": {
+        "make_targets": ["cmac-gemm-fp32-test", "cmac-gemm-fp32-four-state-test"],
+        "tests": [
+          "tests/cmac/tb_cmac_array_core.sv", "tests/cmac/tb_cmac_array_front.sv",
+          "tests/cmac/tb_cmac_array_datapath.sv", "tests/cmac/tb_cmac_gemm_fp32.sv"
+        ],
+        "simulators": ["verilator", "iverilog"]
+      },
+      "captures": [],
+      "replay": [],
+      "cross_check": ["nvdla-vendor-source"],
+      "hardware": {"status": "not_established", "evidence": []},
+      "status": "candidate",
+      "unverified": [
+        "The array is a partial GEMM path, not a completed RK3588 tensor engine.",
+        "Reduction order and exceptional-value policy are not established against silicon.",
+        "No end-to-end application workload is bound to this row."
+      ],
+      "notes": "The NVDLA donor is used for comparable MAC/accumulation structure, not as an RK3588 specification."
+    },
+    {
+      "id": "cmac-output",
+      "title": "CMAC output conversion and FP32 writer",
+      "rtl": [
+        "rtl/cmac/rk_cmac_fp32_writer.sv", "rtl/cmac/rk_cmac_output_fp32.sv",
+        "rtl/cmac/rk_cmac_writer.sv"
+      ],
+      "oracle": {
+        "kind": "python_model",
+        "paths": ["tools/cmac/cacc_reference.py"],
+        "entry": "final"
+      },
+      "simulation": {
+        "make_targets": ["cmac-fp32-writer-test", "cmac-output-fp32-test"],
+        "tests": ["tests/cmac/tb_cmac_fp32_writer.sv", "tests/cmac/tb_cmac_output_fp32.sv"],
+        "simulators": ["verilator"]
+      },
+      "captures": [],
+      "replay": [],
+      "cross_check": [],
+      "hardware": {"status": "not_established", "evidence": []},
+      "status": "candidate",
+      "unverified": [
+        "Output rounding and saturation are candidate behavior without silicon differential tests.",
+        "The writer is not qualified as a complete accumulator-to-memory path."
+      ],
+      "notes": "Separate from the exact-product front: this row converts accumulated values."
+    },
+    {
+      "id": "cmac-nvdla",
+      "title": "NVDLA-derived CMAC/CACC donor wrappers",
+      "rtl": [
+        "rtl/cmac/rk_nvdla_cacc.sv", "rtl/cmac/rk_nvdla_cmac_group.sv",
+        "rtl/cmac/rk_nvdla_cmac_pipe.sv", "rtl/cmac/rk_nvdla_fp32_to_fp16.sv",
+        "rtl/cmac/rk_cmac_nvdla_axi.sv", "rtl/cmac/rk_cmac_nvdla_core.sv",
+        "rtl/cmac/rk_cmac_nvdla_dma.sv", "rtl/cmac/rk_cmac_output_nvdla.sv"
+      ],
+      "oracle": {
+        "kind": "python_model",
+        "paths": ["tools/cmac/check_nvdla_mac_cell.py", "tools/cmac/cacc_reference.py"],
+        "entry": "add"
+      },
+      "simulation": {
+        "make_targets": ["cmac-test", "cmac-four-state-test"],
+        "tests": [
+          "tests/cmac/tb_cmac_nvdla_core.sv", "tests/cmac/tb_cmac_nvdla_dma.sv",
+          "tests/cmac/tb_cmac_nvdla_axi.sv", "tests/cmac/tb_nvdla_fp16_mac.sv"
+        ],
+        "simulators": ["verilator", "iverilog"]
+      },
+      "captures": [],
+      "replay": [],
+      "cross_check": ["nvdla-vendor-source"],
+      "hardware": {"status": "not_established", "evidence": []},
+      "status": "candidate",
+      "unverified": [
+        "NVDLA semantics are a donor reference, not RK3588 behavior.",
+        "The wrapper is not a complete NPU and has no application-level replay."
+      ],
+      "notes": "Vendor source is retained under rtl/vendor/nvdla; the wrappers are ours."
+    },
+    {
+      "id": "cmac-demo",
+      "title": "CMAC BRAM demonstration tops",
+      "rtl": [
+        "rtl/cmac/rk_cmac_array_bram_demo.sv", "rtl/cmac/rk_cmac_array_demo_rom.sv",
+        "rtl/cmac/rk_cmac_bram_demo.sv", "rtl/cmac/rk_cmac_demo_memory.sv",
+        "rtl/cmac/rk_cmac_demo_rom.sv"
+      ],
+      "oracle": {"kind": "none", "paths": [], "entry": ""},
+      "simulation": {
+        "make_targets": [],
+        "tests": [
+          "tests/cmac/tb_cmac_array_bram_demo.sv", "tests/cmac/tb_cmac_bram_demo.sv",
+          "tests/cmac/tb_cmac_demo_memory.sv"
+        ],
+        "simulators": ["verilator"]
+      },
+      "captures": [],
+      "replay": [],
+      "cross_check": [],
+      "hardware": {"status": "not_established", "evidence": []},
+      "status": "candidate",
+      "unverified": [
+        "Demonstration ROM images are fixed and not a general workload input.",
+        "No Makefile target binds these benches to the default test gate."
+      ],
+      "notes": "Kept for board bring-up demonstrations."
+    },
+    {
+      "id": "shared-cacc",
+      "title": "Shared FP16 CACC array",
+      "rtl": [
+        "rtl/cmac/shared_cacc/rk_cacc_fp16_array.sv",
+        "rtl/cmac/shared_cacc/rk_cmac_array_front.sv",
+        "rtl/cmac/rk_cacc_fp16_array.sv", "rtl/cmac/rk_cmac_cacc_fp16_array.sv"
+      ],
+      "oracle": {"kind": "python_model", "paths": ["tools/cmac/cacc_reference.py"], "entry": "add"},
+      "simulation": {
+        "make_targets": ["cmac-test", "cmac-four-state-test"],
+        "tests": ["tests/cmac/tb_cacc_fp16_array.sv", "tests/cmac/tb_cmac_cacc_fp16_array.sv"],
+        "simulators": ["verilator", "iverilog"]
+      },
+      "captures": [],
+      "replay": [],
+      "cross_check": [],
+      "hardware": {"status": "not_established", "evidence": []},
+      "status": "candidate",
+      "unverified": [
+        "Accumulator width, rounding and saturation are not established against RK3588 captures.",
+        "No application-level GEMM result depends on this row yet."
+      ],
+      "notes": "Shared by the NVDLA-derived and native array fronts."
+    },
+    {
+      "id": "conv-simple",
+      "title": "Conv-simple AXI/DMA path",
+      "rtl": [
+        "rtl/cmac/rk_conv_simple_axi.sv", "rtl/cmac/rk_conv_simple_core.sv",
+        "rtl/cmac/rk_conv_simple_demo_rom.sv", "rtl/cmac/rk_conv_simple_dma.sv",
+        "rtl/cmac/rk_conv_simple_profile.sv", "rtl/cmac/rk_conv_simple_self_test.sv"
+      ],
+      "oracle": {
+        "kind": "python_model",
+        "paths": ["model/conv.py", "tools/conv/freeze_simple_fixtures.py"],
+        "entry": "simple_oracle"
+      },
+      "simulation": {
+        "make_targets": [
+          "conv-simple-test", "conv-simple-four-state-test", "conv-simple-contract-test",
+          "conv-simple-dma-test", "conv-simple-dma-four-state-test",
+          "conv-simple-fixture-test", "conv-simple-fp32-test", "conv-simple-lint"
+        ],
+        "tests": [
+          "tests/conv/tb_conv_simple.sv", "tests/conv/tb_conv_simple_dma.sv",
+          "tests/conv/tb_conv_simple_fp32.sv",
+          "tests/conv/test_conv_simple_contract.py"
+        ],
+        "simulators": ["verilator", "iverilog"]
+      },
+      "captures": ["conv-simple"],
+      "replay": ["tools/conv/run_conv_simple_dma.py"],
+      "cross_check": ["rk3588-device-captures"],
+      "hardware": {
+        "status": "documented",
+        "evidence": ["docs/CONV_SIMPLE_FIXTURES.md", "docs/LLAMA_CPP_HARDWARE_CI.md"]
+      },
+      "status": "qualified_sim",
+      "unverified": [
+        "The frozen profiles are four captured shapes, not general convolution.",
+        "Numerical agreement is bounded by the fixture comparison mode and tolerance recorded per case.",
+        "Hardware results are configuration-specific."
+      ],
+      "notes": "Whole-device-BO comparison is preferred over logical host repacks."
+    },
+    {
+      "id": "conv-3x3",
+      "title": "Captured 3x3 convolution profiles (stride/pad/group/split-OC/depthwise)",
+      "rtl": [
+        "rtl/cmac/rk_conv_3x3_c4_dma.sv", "rtl/cmac/rk_conv_3x3_depthwise_c3_core.sv",
+        "rtl/cmac/rk_conv_3x3_grouped_c2_core.sv", "rtl/cmac/rk_conv_3x3_pad1_zero_frame_c4_core.sv",
+        "rtl/cmac/rk_conv_3x3_splitoc_c16_core.sv", "rtl/cmac/rk_conv_3x3_stride2_c4_core.sv",
+        "rtl/cmac/rk_conv_3x3_valid_c4_core.sv", "rtl/cmac/rk_conv_3x3_valid_c4_front.sv",
+        "rtl/cmac/rk_conv_3x3_valid_c4_profile.sv"
+      ],
+      "oracle": {
+        "kind": "python_model",
+        "paths": ["model/conv.py", "tests/conv/test_3x3_valid_c4_contract.py", "tools/conv/freeze_vendor_fixtures.py"],
+        "entry": "vendor_oracle"
+      },
+      "simulation": {
+        "make_targets": [
+          "conv-3x3-valid-c4-test", "conv-3x3-stride2-c4-test",
+          "conv-3x3-pad1-zero-frame-c4-test", "conv-3x3-c4-dma-test",
+          "conv-3x3-grouped-c2-test", "conv-3x3-splitoc-c16-test",
+          "conv-3x3-depthwise-c3-test", "conv-gemm-vendor-fixture-test"
+        ],
+        "tests": [
+          "tests/conv/tb_conv_3x3_valid_c4.sv", "tests/conv/tb_conv_3x3_c4_dma.sv",
+          "tests/conv/test_conv_gemm_vendor_fixture_contract.py"
+        ],
+        "simulators": ["verilator", "iverilog"]
+      },
+      "captures": ["conv-gemm-vendor"],
+      "replay": [],
+      "cross_check": ["conv-gemm-vendor-fixtures", "rk3588-device-captures", "nvdla-vendor-source"],
+      "hardware": {"status": "not_established", "evidence": []},
+      "status": "qualified_sim",
+      "unverified": [
+        "Each profile is one captured geometry; general 3x3 convolution remains unsupported.",
+        "Vendor GEMM/conv fixtures are frozen captures, not a silicon specification.",
+        "Padding and special-value policy remain candidate behavior."
+      ],
+      "notes": "The vendor fixture test rejects cases that cannot be oracle-recomputed rather than silently repacking them."
+    },
+    {
+      "id": "conv-array",
+      "title": "Conv array front, output atom and frame stage",
+      "rtl": [
+        "rtl/cmac/rk_conv_array_core.sv", "rtl/cmac/rk_conv_array_front.sv",
+        "rtl/cmac/rk_conv_output_atom.sv", "rtl/cmac/rk_conv_output_c1c2_fp32.sv",
+        "rtl/cmac/rk_conv_profile.sv", "rtl/cmac/rk_frame_stage.sv"
+      ],
+      "oracle": {"kind": "none", "paths": [], "entry": ""},
+      "simulation": {
+        "make_targets": ["conv-first-case-test"],
+        "tests": ["tools/conv/test_first_case.py"],
+        "simulators": ["verilator", "iverilog"]
+      },
+      "captures": ["conv-fp16"],
+      "replay": [],
+      "cross_check": ["rk3588-device-captures"],
+      "hardware": {"status": "not_established", "evidence": []},
+      "status": "candidate",
+      "unverified": [
+        "The first-case runtime equivalence is one captured case.",
+        "No independent numerical oracle covers every output-atom mode.",
+        "FP32 output conversion is not established against silicon."
+      ],
+      "notes": "The capture is diagnostic evidence; it does not qualify the whole conv runtime."
+    },
+    {
+      "id": "conv-runtime",
+      "title": "Conv runtime FP16/INT8 core and page AXI",
+      "rtl": ["rtl/cmac/experimental/runtime/**/*.sv"],
+      "oracle": {
+        "kind": "python_model",
+        "paths": ["tests/conv/runtime/conv_runtime_model.py"],
+        "entry": "decode"
+      },
+      "simulation": {
+        "make_targets": [
+          "conv-runtime-fp32-pack-contract-test", "conv-runtime-input-pixel-bound-test"
+        ],
+        "tests": [
+          "tests/conv/runtime/tb_conv_runtime_equiv.sv",
+          "tests/conv/runtime/run_runtime_equiv.py"
+        ],
+        "simulators": ["verilator"]
+      },
+      "captures": [],
+      "replay": [],
+      "cross_check": [],
+      "hardware": {"status": "not_established", "evidence": []},
+      "status": "candidate",
+      "unverified": [
+        "The runtime core is experimental and not on the merged supported top.",
+        "Pack and pixel-bound contracts are host-side; they do not prove RTL numerics.",
+        "No device capture is bound to this row."
+      ],
+      "notes": "The directory is named experimental by the project; this inventory does not promote it."
+    },
+    {
+      "id": "ppu-pool",
+      "title": "PPU pooling leaves, raw profiles and raw DMA",
+      "rtl": ["rtl/ppu/**/*.sv"],
+      "oracle": {
+        "kind": "python_model",
+        "paths": ["model/pool.py", "tests/ppu_pooling/test_pool_fixture_set_contract.py"],
+        "entry": "reduce_2x2_stride2"
+      },
+      "simulation": {
+        "make_targets": [
+          "ppu-fixture-set-contract-test", "ppu-max-test", "ppu-max-four-state-test",
+          "ppu-max-pad1-test", "ppu-max-pad1-four-state-test", "ppu-avg-test",
+          "ppu-avg-four-state-test", "ppu-min-test", "ppu-min-four-state-test",
+          "ppu-index-test", "ppu-index-four-state-test", "ppu-c3-tail-test",
+          "ppu-c3-tail-four-state-test", "ppu-global-raw-dma-test",
+          "ppu-global-raw-dma-four-state-test", "ppu-avg-global3x5-test",
+          "ppu-avg-global3x5-four-state-test", "ppu-global-avg-raw-dma-test",
+          "ppu-global-avg-raw-dma-four-state-test", "ppu-int-k2s2-test",
+          "ppu-int-k2s2-four-state-test", "ppu-i8-dma-contract-test",
+          "ppu-board-test", "ppu-board-four-state-test", "ppu-board-lint"
+        ],
+        "tests": ["tests/ppu_pooling", "tools/ppu/run_pool_corpus.py"],
+        "simulators": ["verilator", "iverilog"]
+      },
+      "captures": ["pooling"],
+      "replay": ["tools/ppu/run_pool_corpus.py"],
+      "cross_check": ["rk3588-device-captures"],
+      "hardware": {"status": "not_established", "evidence": []},
+      "status": "qualified_sim",
+      "unverified": [
+        "Each leaf covers a captured geometry; general pooling is not established.",
+        "NaN, negative zero and non-finite inputs are refused by several oracles rather than modelled.",
+        "Average-pooling reciprocal and rounding remain candidate behavior.",
+        "The board image is not a measured FPGA result in this audit."
+      ],
+      "notes": "Seven source-backed RK3588 cases plus separate global/int leaves; the oracle is embedded in the fixture-set contract test."
+    },
+    {
+      "id": "host-transport",
+      "title": "JTAG/USB host mailboxes, frame ownership and PCIe reset logic",
+      "rtl": ["rtl/host/**/*.sv"],
+      "oracle": {"kind": "none", "paths": [], "entry": ""},
+      "simulation": {
+        "make_targets": [
+          "host-jtag-test", "host-jtag-four-state-test", "host-jtag-preparation-test",
+          "host-frame-mailbox-test", "host-frame-mailbox-admission-test",
+          "host-frame-owner-test", "host-frame-frontend-test",
+          "host-transport-epoch-test", "host-retained-mailbox-test",
+          "host-pcie-bridge-reset-test", "host-pcie-components-test"
+        ],
+        "tests": ["tests/host", "tests/tb_host_axi.sv"],
+        "simulators": ["verilator", "iverilog"]
+      },
+      "captures": [],
+      "replay": [],
+      "cross_check": [],
+      "hardware": {
+        "status": "documented",
+        "evidence": ["docs/LLAMA_CPP_HARDWARE_CI.md", "docs/PC_HANDOFF.md"]
+      },
+      "status": "qualified_sim",
+      "unverified": [
+        "The host-side transport is not an implemented PCIe BAR.",
+        "Physical transfer latency and DMA burst benefits remain open.",
+        "Hardware results are configuration-specific."
+      ],
+      "notes": "Mailbox ownership and epoch guards exist to prevent stale-frame reuse across submissions."
+    },
+    {
+      "id": "backend-layout",
+      "title": "Backend tensor layout and encoder boundary",
+      "rtl": ["rtl/layout/rk_layout_dma.sv"],
+      "oracle": {
+        "kind": "python_model",
+        "paths": ["tools/backend/layout.py"],
+        "entry": "encode"
+      },
+      "simulation": {
+        "make_targets": ["backend-layout-test"],
+        "tests": ["tests/backend_layout/test_encoder.py", "tests/backend_layout/tb_layout_dma.sv"],
+        "simulators": ["verilator"]
+      },
+      "captures": [],
+      "replay": [],
+      "cross_check": ["rk3588-device-captures"],
+      "hardware": {"status": "not_established", "evidence": []},
+      "status": "qualified_sim",
+      "unverified": [
+        "Only the tested layouts are supported; an unknown layout must remain an error.",
+        "The backend is pinned; another revision is not covered."
+      ],
+      "notes": "The FPGA path must not adopt CPU arithmetic or layout repair from the host runtime."
+    },
+    {
+      "id": "tinystories",
+      "title": "TinyStories shared BRAM and JTAG dual path",
+      "rtl": ["rtl/tinystories/**/*.sv"],
+      "oracle": {"kind": "none", "paths": [], "entry": ""},
+      "simulation": {
+        "make_targets": ["tinystories-preparation-test", "tinystories-memory-test"],
+        "tests": ["tests/tinystories"],
+        "simulators": ["verilator"]
+      },
+      "captures": [],
+      "replay": [],
+      "cross_check": [],
+      "hardware": {
+        "status": "documented",
+        "evidence": ["docs/LLAMA_CPP_HARDWARE_CI.md"]
+      },
+      "status": "candidate",
+      "unverified": [
+        "TinyStories-260K is one small model, not a general llama.cpp qualification.",
+        "Hardware parity after CH1 expansion is a separate gate."
+      ],
+      "notes": "Application bring-up path; numerical correctness still comes from the executor rows above."
+    },
+    {
+      "id": "ddr-platform",
+      "title": "DDR endpoints, MIG coordination, capacity and fault-injection framework",
+      "rtl": ["rtl/ddr/**/*.sv"],
+      "oracle": {"kind": "none", "paths": [], "entry": ""},
+      "simulation": {
+        "make_targets": [
+          "ddr-endpoint-controls", "ddr-host-controls", "ddr-dual-controls",
+          "ddr-capacity-controls", "ddr-capacity-parent-controls",
+          "ddr-session-quiet-test", "ddr-whole-reset-control-test",
+          "ddr-fi-client-controls", "ddr-dual-host-npu-test", "process-controls"
+        ],
+        "tests": ["tests/ddr"],
+        "simulators": ["verilator", "iverilog"]
+      },
+      "captures": [],
+      "replay": [],
+      "cross_check": [],
+      "hardware": {
+        "status": "documented",
+        "evidence": ["docs/DDR_FPGA_TEST.md", "docs/PC_HANDOFF.md", "verification/runs"]
+      },
+      "status": "platform",
+      "unverified": [
+        "The PCIe snapshot subtree is a published vendor snapshot, not our design.",
+        "Injected ECC and recovery behavior is not fully qualified on physical hardware.",
+        "Capacity simulation is not physical capacity.",
+        "A DDR result for one bitstream does not transfer to another."
+      ],
+      "notes": "The DDR framework is large; this row intentionally treats it as platform infrastructure with bounded evidence."
+    },
+    {
+      "id": "fpga-board",
+      "title": "YPCB_00338_1P1 board and merged FPGA tops",
+      "rtl": ["fpga/**/*.sv"],
+      "oracle": {"kind": "none", "paths": [], "entry": ""},
+      "simulation": {
+        "make_targets": ["conv-board-test", "ppu-board-test", "dual-endpoint-test"],
+        "tests": ["tests/tb_ypcb.sv", "tests/tb_ypcb_merged_top.sv", "tests/tb_ypcb_dual_endpoint.sv"],
+        "simulators": ["verilator", "iverilog"]
+      },
+      "captures": [],
+      "replay": [],
+      "cross_check": [],
+      "hardware": {
+        "status": "documented",
+        "evidence": ["docs/LLAMA_CPP_HARDWARE_CI.md", "docs/PC_HANDOFF.md", "docs/BOARD_RUN_PREP.md"]
+      },
+      "status": "platform",
+      "unverified": [
+        "The target is the YPCB_00338_1P1 carrier with Kintex-7 xc7k480tffg1156-2; 'K8' is a codename, not a part number.",
+        "The Orange Pi 5 RK3588 is a separate read-only diagnostic target and does not qualify FPGA execution.",
+        "Board results are bound to a bitstream hash and configuration; they do not transfer to changed RTL.",
+        "Physical timing, power and thermal results are not asserted by this matrix."
+      ],
+      "notes": "Portable receipts live under verification/runs; build/ receipts are workspace-local and excluded from a source checkout."
+    },
+    {
+      "id": "vendor-opentpu",
+      "title": "OpenTPU JTAG mailbox donor",
+      "rtl": ["rtl/vendor/opentpu/**/*.sv"],
+      "oracle": {"kind": "none", "paths": [], "entry": ""},
+      "simulation": {"make_targets": [], "tests": [], "simulators": []},
+      "captures": [],
+      "replay": [],
+      "cross_check": [],
+      "hardware": {"status": "not_established", "evidence": []},
+      "status": "vendor",
+      "unverified": [
+        "Third-party source; this matrix makes no claim about its correctness or provenance beyond the checkout."
+      ],
+      "notes": "Retained donor code, not part of the supported execution path."
+    },
+    {
+      "id": "cmac-experimental",
+      "title": "Experimental CMAC arithmetic variants",
+      "rtl": ["rtl/cmac/experimental/*.sv"],
+      "oracle": {
+        "kind": "python_model",
+        "paths": ["tools/cmac/check_array_core_model.py"],
+        "entry": "verify"
+      },
+      "simulation": {"make_targets": [], "tests": [], "simulators": []},
+      "captures": [],
+      "replay": [],
+      "cross_check": ["nvdla-vendor-source"],
+      "hardware": {"status": "not_established", "evidence": []},
+      "status": "experimental",
+      "unverified": [
+        "These variants are experiments, not the supported path.",
+        "No Makefile gate binds them to the default test target."
+      ],
+      "notes": "Kept for arithmetic exploration; promotion requires source evidence, contracts and tests."
+    }
+  ],
+  "unclaimed_rtl": [],
+  "replay_corpus": [
+    {
+      "id": "ew-page",
+      "family": "ew-core-dma",
+      "path": "tools/merged/run_ew_page_corpus.py",
+      "argv": ["--family", "ew-fp16", "--sim", "verilator"],
+      "captures": ["ew-fp16"],
+      "inputs": ["tests/tb_ew_page.sv", "tools/merged/stage_ew_page_case.py"],
+      "kind": "rtl_simulation",
+      "scope": "EW FP16 page-level replay under Verilator; not hardware. Icarus 13 cannot elaborate tb_ew_page.sv (unpacked-array task ports), so four-state coverage is not claimed for this entry."
+    },
+    {
+      "id": "image-a-plan",
+      "family": "ew-core-dma",
+      "path": "tools/merged/run_image_a_replay.py",
+      "argv": ["--mode", "fixtures"],
+      "captures": ["conv-simple", "conv-gemm-vendor"],
+      "inputs": ["tests/conv/fixtures", "tools/merged/vivado_merged_image.py"],
+      "kind": "offline_plan",
+      "scope": "Complete-BO staging plan for the Image-A conv window; does not execute RTL."
+    },
+    {
+      "id": "image-b-plan",
+      "family": "ew-core-dma",
+      "path": "tools/merged/run_image_b_replay.py",
+      "argv": ["--mode", "fixtures"],
+      "captures": ["pooling", "ew-fp16", "fdiv-systematic", "ew-int"],
+      "inputs": ["tests/ppu_pooling/fixtures", "tests/backend_ew_captures.json"],
+      "kind": "offline_plan",
+      "scope": "Complete-BO staging plan for the Image-B pooling/EW window; does not execute RTL."
+    },
+    {
+      "id": "ew-int-page",
+      "family": "ew-int",
+      "path": "tools/merged/run_ew_int_page_replay.py",
+      "argv": ["--simulator", "both"],
+      "captures": ["ew-int"],
+      "inputs": ["tests/tb_ew_int_page.sv", "tools/merged/ew_int_aperture_audit.py"],
+      "kind": "rtl_simulation",
+      "scope": "EW integer page-level replay in both simulators; not hardware."
+    },
+    {
+      "id": "demo-software-model",
+      "family": "ew-demo-bram",
+      "path": "tools/replay_demo.py",
+      "argv": [],
+      "captures": [],
+      "inputs": ["tests/demo_fixture.json", "tests/dma_demo_fixture.json"],
+      "kind": "software_model",
+      "scope": "Fixed demo ROM workload through the Python EW/DMA emulators only."
+    },
+    {
+      "id": "dispatcher-corpus",
+      "family": "op-dispatch",
+      "path": "tools/merged/run_dispatcher_corpus.py",
+      "argv": ["--all"],
+      "captures": ["conv-simple", "conv-gemm-vendor", "pooling", "ew-int"],
+      "inputs": ["tests/conv/fixtures", "tests/ppu_pooling/fixtures"],
+      "kind": "rtl_simulation",
+      "scope": "Dispatcher sweep for conv-simple, GEMM, pooling and ew-int; Verilator only. This is a strict full-corpus sweep: the runner exits nonzero while any manifest case is documented-blocked, and its report separates runnable passes from skips. The two INT8 conv cases fail closed at staging (no bias bank; docs/INT8_BIAS_CONTRACT.md)."
+    },
+    {
+      "id": "conv-simple-dma",
+      "family": "conv-simple",
+      "path": "tools/conv/run_conv_simple_dma.py",
+      "argv": ["--simulator", "both"],
+      "captures": ["conv-simple"],
+      "inputs": ["tests/conv/fixtures", "tests/conv/tb_conv_simple_dma.sv"],
+      "kind": "rtl_simulation",
+      "scope": "Conv-simple descriptor endpoint replay in both simulators; not hardware."
+    },
+    {
+      "id": "pool-corpus",
+      "family": "ppu-pool",
+      "path": "tools/ppu/run_pool_corpus.py",
+      "argv": ["--simulator", "both"],
+      "captures": ["pooling"],
+      "inputs": ["tests/ppu_pooling/fixtures", "tests/tb_ypcb_ppu_corpus.sv"],
+      "kind": "rtl_simulation",
+      "scope": "Frozen pooling corpus through the AXI4-Lite page in both simulators; not hardware."
+    }
+  ],
+  "cross_checks": [
+    {
+      "id": "nvdla-vendor-source",
+      "status": "vendor_source",
+      "paths": ["rtl/vendor/nvdla", "docs/CMAC_NVDLA_CORE_CANDIDATE.md"],
+      "note": "NVDLA is a structural donor. Its semantics are not RK3588 semantics."
+    },
+    {
+      "id": "conv-gemm-vendor-fixtures",
+      "status": "captured_fixture",
+      "paths": ["tests/conv/fixtures", "docs/CONV_GEMM_VENDOR_FIXTURES.md"],
+      "note": "Frozen vendor GEMM/conv captures with recomputed oracles where possible; unrecomputable cases are rejected explicitly."
+    },
+    {
+      "id": "rk3588-device-captures",
+      "status": "captured_fixture",
+      "paths": ["tests/backend_ew_captures.json", "tests/backend_cmac_captures.json"],
+      "note": "Captured device BOs are the comparison oracle; logical host repacks are not substituted."
+    },
+    {
+      "id": "fdiv-capture-vectors",
+      "status": "captured_fixture",
+      "paths": ["tests/fdiv_capture_vectors.json", "docs/FDIV.md"],
+      "note": "The FDIV oracle is bound to captured lanes and remains a candidate silicon contract."
+    }
+  ],
+  "flows": [
+    {
+      "id": "cocotb-harness",
+      "status": "available",
+      "make_targets": ["cocotb-test", "cocotb-test-icarus"],
+      "paths": ["verification/cocotb/Makefile", "verification/cocotb/requirements.txt"],
+      "note": "Uniform Python-driven harness for leaf numerics; Verilator by default, SIM=icarus supported. Needs cocotb on PATH (verification/cocotb/README.md)."
+    },
+    {
+      "id": "verilator-sim",
+      "status": "available",
+      "make_targets": ["rtl-test"],
+      "paths": ["tools/run_rtl.py"],
+      "note": "Primary fast simulator; -Wall warnings are fatal in the runner."
+    },
+    {
+      "id": "iverilog-four-state",
+      "status": "available",
+      "make_targets": ["four-state-test"],
+      "paths": ["tools/run_rtl.py"],
+      "note": "Four-state replay complement, not a replacement for Verilator."
+    },
+    {
+      "id": "yosys-synthesis",
+      "status": "available",
+      "make_targets": ["synth-check", "host-synth-check"],
+      "paths": ["tools/run_synth.py", "tools/run_host_synth.py"],
+      "note": "Fast sanity synthesis only; not the Vivado target flow."
+    },
+    {
+      "id": "openxc7",
+      "status": "available",
+      "make_targets": ["openxc7-check"],
+      "paths": ["tools/run_openxc7.py"],
+      "note": "Open-source mapping check. This audit did not run it."
+    },
+    {
+      "id": "vivado-target",
+      "status": "not_run",
+      "make_targets": ["fpga"],
+      "paths": ["fpga/ypcb_ew_startup_top.sv"],
+      "note": "Authoritative timing/bitstream flow; requires licensed Vivado and was not run here."
+    }
+  ],
+  "blocked": [
+    {
+      "id": "hardware-differential-numerics",
+      "reason": "Special-value, rounding and saturation policies are candidates bound to captured cases; differential testing needs an authorized hardware target.",
+      "plan": "Generate the deterministic raw-bit corpus with `make qualification-differential`, replay it on the YPCB FPGA (or an authorized RK3588 rknpu capture session) and under Verilator, then compare with `make qualification-differential-compare RESULTS=...`; bind the result to source revision, bitstream hash, seeds and tool versions.",
+      "requires": "YPCB_00338_1P1 / xc7k480tffg1156-2 card access, or an authorized RK3588 rknpu capture session"
+    },
+    {
+      "id": "fpga-vs-verilator-bulk-benchmark",
+      "reason": "The FPGA is a verification accelerator only if an identical workload is measured end to end against Verilator, including host transfer and checking overhead.",
+      "plan": "Record one workload archive, replay it under Verilator and on the FPGA, report simulation cycles, wall time, transfer time and checking time separately, and claim no speedup without the measurement.",
+      "requires": "YPCB card plus a built bitstream and host transport"
+    },
+    {
+      "id": "expanded-ch1-hardware-parity",
+      "reason": "TinyStories and 86/86 GGML results predate CH1 expansion; the expanded configuration needs its own qualification.",
+      "plan": "Repeat the documented three-way hardware CI on the expanded CH1 bitstream, preserving bitstream hash, target identity and every receipt.",
+      "requires": "YPCB card, cable and the current CH1 bitstream"
+    },
+    {
+      "id": "pcie-bringup",
+      "reason": "The AXI endpoint is not an implemented PCIe BAR; PCIe transport remains a plan.",
+      "plan": "Define the BAR/address map, bind it to the host driver contract, and validate with real DMA on the card before claiming PCIe.",
+      "requires": "YPCB card with PCIe host setup and a driver-side contract"
+    }
+  ]
+}

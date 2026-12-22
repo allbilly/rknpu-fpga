@@ -28,38 +28,19 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import math
 from pathlib import Path
 import shutil
-import struct
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from model.half import from_bits, to_bits  # noqa: E402
+from model.conv import SIMPLE_LAYOUTS as LAYOUTS, simple_oracle  # noqa: E402
 
 BUNDLES = ROOT / 'build/rk3588-example-captures/conv-simple/cases'
 RESULTS = ROOT / 'build/rk3588-example-captures/results'
 FIXTURES = ROOT / 'tests/conv/fixtures'
 FAMILY = ROOT / 'build/rk3588-example-captures/conv-simple/manifest.json'
 SOURCE_FILES = ('input.bin', 'weight.bin', 'expected.bin', 'regcmd.bin', 'job.json')
-
-# Per-case packing facts, taken from the family manifest `layout` and
-# `shape` fields. Anything not listed here is refused rather than guessed.
-LAYOUTS = {
-    'conv_simple_fp16_1x1_c4_h8_w8_oc16': dict(
-        in_c=4, kh=1, kw=1, align_c=8, c2_in=4, c2_out=4, fp16_output=False),
-    'conv_simple_fp16_3x3_c4_h8_w8_oc16': dict(
-        in_c=4, kh=3, kw=3, align_c=8, c2_in=4, c2_out=8, fp16_output=True),
-    'conv_simple_fp16_5x5_c4_h8_w8_oc16': dict(
-        in_c=4, kh=5, kw=5, align_c=8, c2_in=4, c2_out=8, fp16_output=True),
-    'conv_simple_fp16_3x3_c16_h8_w8_oc32': dict(
-        in_c=16, kh=3, kw=3, align_c=16, c2_in=8, c2_out=8, fp16_output=True),
-    'conv_simple_fp16_1x1_c32_h8_w8_oc32': dict(
-        in_c=32, kh=1, kw=1, align_c=32, c2_in=8, c2_out=4, fp16_output=False),
-}
-IN_H = IN_W = 8
-
 
 def sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -76,64 +57,18 @@ def find_device_dir(case: str) -> Path:
 def oracle(case: str, bundle: Path) -> bytes:
     """Recompute the captured output BO from the packed operands.
 
-    This mirrors the documented device layout exactly:
-      input  [c1][H][width_stride][c2] or NHWC [H][width][c2]
-      weight [oc_chunk][kh][kw][oc_lane][align_c]
-      output [c1][out_width_stride][c2], stride rounded up to 4 atoms.
+    The arithmetic lives in ``model/conv.py`` so the freezer and the unified
+    oracle registry share one implementation.
     """
-    facts = LAYOUTS[case]
-    in_c, kh, kw = facts['in_c'], facts['kh'], facts['kw']
-    align_c, c2_in, c2_out = facts['align_c'], facts['c2_in'], facts['c2_out']
-    raw = (bundle / 'input.bin').read_bytes()
-    weights = (bundle / 'weight.bin').read_bytes()
-    if len(raw) % 2 or len(weights) % 2:
-        raise SystemExit(f'{case}: operand BUFs are not whole FP16 elements')
-    x = [from_bits(v) for v in struct.unpack(f'<{len(raw)//2}H', raw)]
-    w = [from_bits(v) for v in struct.unpack(f'<{len(weights)//2}H', weights)]
-    expected = (bundle / 'expected.bin').read_bytes()
-    bpe = 2 if facts['fp16_output'] else 4
-    out_h, out_w = IN_H - kh + 1, IN_W - kw + 1
-    stride = ((out_h * out_w + 3) // 4) * 4
-    out_c = len(expected) // (stride * bpe)
-    if out_c < 1 or out_c * stride * bpe != len(expected):
-        raise SystemExit(f'{case}: expected.bin does not match the atom geometry')
-
-    def pixel(y: int, xpos: int) -> list[float]:
-        if in_c <= c2_in:  # NHWC: [H][width_stride][c2]
-            base = (y * IN_W + xpos) * c2_in
-            return [x[base + c] for c in range(in_c)]
-        return [x[(((c // c2_in) * IN_H + y) * IN_W + xpos) * c2_in + (c % c2_in)]
-                for c in range(in_c)]
-
-    def weight_index(oc: int, ky: int, kx: int, c: int) -> int:
-        return (((oc // 16) * (kh * kw) + ky * kw + kx) * 16 + (oc % 16)) * align_c + c
-
-    planes = []
-    for oc in range(out_c):
-        plane = []
-        for y in range(out_h):
-            for xpos in range(out_w):
-                acc = 0.0
-                for ky in range(kh):
-                    for kx in range(kw):
-                        px = pixel(y + ky, xpos + kx)
-                        for c in range(in_c):
-                            acc += px[c] * w[weight_index(oc, ky, kx, c)]
-                plane.append(acc)
-        planes.append(plane)
-
-    packed = []
-    for c1 in range(out_c // c2_out):
-        for position in range(stride):
-            for c2 in range(c2_out):
-                value = planes[c1 * c2_out + c2][position] if position < out_h * out_w else 0.0
-                if facts['fp16_output']:
-                    packed.append(to_bits(value))
-                else:
-                    packed.extend(struct.pack('<f', value))
-    if facts['fp16_output']:
-        return b''.join(struct.pack('<H', v) for v in packed)
-    return bytes(packed)
+    try:
+        return simple_oracle(
+            case,
+            (bundle / 'input.bin').read_bytes(),
+            (bundle / 'weight.bin').read_bytes(),
+            (bundle / 'expected.bin').read_bytes(),
+        )
+    except ValueError as error:
+        raise SystemExit(str(error)) from error
 
 
 def freeze(case: str, row: dict) -> Path:

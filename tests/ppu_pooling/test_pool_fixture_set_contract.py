@@ -21,6 +21,8 @@ import json
 from pathlib import Path
 import unittest
 
+from model import pool
+
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = ROOT / 'tests/ppu_pooling/fixtures'
 FAMILY = ROOT / 'build/rk3588-example-captures/pooling/manifest.json'
@@ -268,12 +270,9 @@ class PoolingNumericOracleTests(unittest.TestCase):
         source = (fixture / 'in.bin').read_bytes()
         expected = (fixture / 'expected.bin').read_bytes()
         channels = ppu['channels']
-        elements = [self.s8(source[index]) for index in range(channels)]
-        for pixel in (1, 2, 3):
-            base = pixel * channels
-            elements = [max(elements[c], self.s8(source[base + c]))
-                        for c in range(channels)]
-        produced = bytes(value & 0xFF for value in elements)
+        values = [pool.signed8(source[index]) for index in range(4 * channels)]
+        produced = bytes(value & 0xFF
+                         for value in pool.reduce_2x2_stride2(values, channels, 'max'))
         self.assertEqual(produced, expected[:channels])
 
     def test_int8_min_2x2_stride2_matches_recomputation(self) -> None:
@@ -283,12 +282,9 @@ class PoolingNumericOracleTests(unittest.TestCase):
         source = (fixture / 'in.bin').read_bytes()
         expected = (fixture / 'expected.bin').read_bytes()
         channels = manifest['ppu']['channels']
-        elements = [self.s8(source[index]) for index in range(channels)]
-        for pixel in (1, 2, 3):
-            base = pixel * channels
-            elements = [min(elements[c], self.s8(source[base + c]))
-                        for c in range(channels)]
-        produced = bytes(value & 0xFF for value in elements)
+        values = [pool.signed8(source[index]) for index in range(4 * channels)]
+        produced = bytes(value & 0xFF
+                         for value in pool.reduce_2x2_stride2(values, channels, 'min'))
         self.assertEqual(produced, expected[:channels])
 
     def test_int16_max_2x2_stride2_matches_recomputation(self) -> None:
@@ -299,10 +295,7 @@ class PoolingNumericOracleTests(unittest.TestCase):
         source = struct.unpack('<32h', (fixture / 'in.bin').read_bytes()[:64])
         expected = struct.unpack('<8h', (fixture / 'expected.bin').read_bytes()[:16])
         channels = manifest['ppu']['channels']
-        elements = list(source[:channels])
-        for pixel in (1, 2, 3):
-            base = pixel * channels
-            elements = [max(elements[c], source[base + c]) for c in range(channels)]
+        elements = pool.reduce_2x2_stride2(list(source), channels, 'max')
         self.assertEqual(tuple(elements), expected)
 
     def test_int16_min_2x2_stride2_matches_recomputation(self) -> None:
@@ -313,10 +306,7 @@ class PoolingNumericOracleTests(unittest.TestCase):
         source = struct.unpack('<32h', (fixture / 'in.bin').read_bytes()[:64])
         expected = struct.unpack('<8h', (fixture / 'expected.bin').read_bytes()[:16])
         channels = manifest['ppu']['channels']
-        elements = list(source[:channels])
-        for pixel in (1, 2, 3):
-            base = pixel * channels
-            elements = [min(elements[c], source[base + c]) for c in range(channels)]
+        elements = pool.reduce_2x2_stride2(list(source), channels, 'min')
         self.assertEqual(tuple(elements), expected)
 
     def test_int8_average_q16_matches_integer_mean(self) -> None:
@@ -332,13 +322,11 @@ class PoolingNumericOracleTests(unittest.TestCase):
         source = (fixture / 'in.bin').read_bytes()
         expected = (fixture / 'expected.bin').read_bytes()
         channels = manifest['ppu']['channels']
-        for channel in range(channels):
-            total = sum(self.s8(source[pixel * channels + channel])
-                        for pixel in range(4))
-            # Captured semantics: mean = (sum * recip) >> 17, truncating.
-            mean = (total * recip) >> 17
-            self.assertEqual(mean & 0xFF, expected[channel],
-                             (channel, total, mean))
+        values = [pool.signed8(source[pixel * channels + channel])
+                  for pixel in range(4) for channel in range(channels)]
+        # Captured semantics: mean = (sum * recip) >> 17, truncating.
+        for channel, mean in enumerate(pool.average_q16(values, channels, recip)):
+            self.assertEqual(mean & 0xFF, expected[channel], (channel, mean))
 
     def test_unknown_dtype_is_not_silently_accepted(self) -> None:
         rows = family_rows()

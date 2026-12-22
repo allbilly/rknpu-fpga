@@ -13,12 +13,14 @@ from pathlib import Path
 import platform
 import re
 import shutil
-import struct
 import subprocess
 import sys
 import time
 
 ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from model.pool import fp16_min_2x2s1_c8_h4w4  # noqa: E402
 CASE = 'fp16_min_k2s1_valid_c8_h4w4'
 FIXTURE = ROOT / 'tests/ppu_pooling/fixtures' / CASE
 MANIFEST = FIXTURE / 'manifest.json'
@@ -132,23 +134,7 @@ def validate_contract(manifest: dict) -> None:
 
 def source_oracle(input_bo: bytes) -> bytes:
     """Finite captured-data equivalent of pooling.py's per-window np.min."""
-    if len(input_bo) != BO_BYTES:
-        raise ValueError('input BO must be exactly 4096 bytes')
-    words = [int.from_bytes(input_bo[i:i + 2], 'little')
-             for i in range(0, INPUT_BYTES, 2)]
-    if any(((word >> 10) & 0x1f) == 0x1f for word in words):
-        raise ValueError('non-finite input is outside the captured numerical contract')
-    if 0x8000 in words:
-        raise ValueError('negative zero is outside the captured numerical contract')
-    values = struct.unpack('<128e', input_bo[:INPUT_BYTES])
-    outputs = []
-    for y in range(3):
-        for x in range(3):
-            for channel in range(8):
-                window = [values[(y + dy) * 32 + (x + dx) * 8 + channel]
-                          for dy in range(2) for dx in range(2)]
-                outputs.append(min(window))
-    return struct.pack('<72e', *outputs)
+    return fp16_min_2x2s1_c8_h4w4(input_bo)
 
 
 def fixture_check() -> dict:

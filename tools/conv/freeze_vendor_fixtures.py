@@ -38,6 +38,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
+from model.conv import gemm_surface, vendor_oracle  # noqa: E402
 from model.half import from_bits  # noqa: E402
 
 BUNDLES = ROOT / 'build/rk3588-example-captures/conv-gemm-vendor/cases'
@@ -59,30 +60,6 @@ def find_device_dir(case: str) -> Path:
         if (directory / 'output.bin').is_file() and (directory / 'capture.json').is_file():
             return directory
     raise SystemExit(f'no device capture for {case}')
-
-
-def gemm_surface(row: dict, bundle: Path) -> tuple[list[float], int]:
-    layout = row['gemm_layout']
-    m, n, k = layout['m'], layout['n'], layout['k']
-    align_in, align_out = layout['align_in'], layout['align_out']
-    raw = (bundle / 'input.bin').read_bytes()
-    weights = (bundle / 'weight.bin').read_bytes()
-    inputs = struct.unpack(f'<{len(raw)//2}H', raw)
-    w = struct.unpack(f'<{len(weights)//2}H', weights)
-    k_chunks = align_in // 32
-
-    def weight_index(oc: int, kk: int) -> int:
-        return (((oc // 16) * k_chunks + (kk // 32)) * 16 + (oc % 16)) * 32 + (kk % 32)
-
-    values = []
-    for row_index in range(m):
-        x = [from_bits(inputs[row_index * align_in + i]) for i in range(k)]
-        for oc in range(align_out):
-            acc = 0.0
-            for kk in range(k):
-                acc += x[kk] * from_bits(w[weight_index(oc, kk)])
-            values.append(acc)
-    return values, align_out
 
 
 def conv_logical_surface(row: dict, bundle: Path) -> list[float]:
@@ -139,56 +116,18 @@ def conv_logical_surface(row: dict, bundle: Path) -> list[float]:
     return planes, out_h, out_w
 
 
-def host_oracle_repack(case: str, row: dict, bundle: Path) -> tuple[bytes, dict]:
-    """Repack the capture's logical NCHW host oracle into the device surface.
-
-    This is an *agreement* check, not an independent recomputation: the logical
-    values come from the bundle's own `expected.bin`. It proves that the
-    capture's oracle and its packing are self-consistent, which is what a
-    replayed fixture needs. The manifest records the weaker provenance.
-    """
-    layout = row['conv_layout']
-    shape = row['oracle']['shape']
-    out_c, out_h, out_w = shape[1], shape[2], shape[3]
-    stride = layout['out_width_stride']
-    c2 = layout['unpack_c2']
-    logical = struct.unpack(f'<{len((bundle / "expected.bin").read_bytes())//2}H',
-                            (bundle / 'expected.bin').read_bytes())
-    if len(logical) != out_c * out_h * out_w:
-        raise SystemExit(f'{case}: expected.bin is not the stated NCHW tensor')
-    hardware = layout['hardware_output_elements']
-    if layout['grouped_spatial']:
-        plane_stride = hardware // ((out_c + c2 - 1) // c2)
-        packed = [0] * hardware
-        for p1 in range((out_c + c2 - 1) // c2):
-            base = p1 * plane_stride
-            for p in range(out_h * out_w):
-                for cc in range(c2):
-                    ch = p1 * c2 + cc
-                    if ch < out_c:
-                        packed[base + p * c2 + cc] = logical[ch * out_h * out_w + p]
-    else:
-        packed = []
-        for p1 in range((out_c + c2 - 1) // c2):
-            for p in range(stride):
-                for cc in range(c2):
-                    ch = p1 * c2 + cc
-                    packed.append(logical[ch * out_h * out_w + p]
-                                  if (ch < out_c and p < out_h * out_w) else 0)
-    return (b''.join(struct.pack('<H', v) for v in packed),
-            {'kind': 'conv_host_oracle_repack', 'values': len(packed),
-             'c2': c2, 'stride': stride,
-             'provenance': 'logical NCHW host oracle repacked, not recomputed from operands'})
-
-
 def oracle(case: str, row: dict, bundle: Path) -> tuple[bytes, dict]:
     """Recompute the captured output BO. Returns (bytes, comparison facts)."""
-    if 'gemm_layout' in row:
-        values, width = gemm_surface(row, bundle)
-        packed = b''.join(struct.pack('<f', v) for v in values)
-        return packed, {'kind': 'gemm', 'values': len(values), 'width': width}
-
-    return host_oracle_repack(case, row, bundle)
+    try:
+        return vendor_oracle(
+            case,
+            row,
+            (bundle / 'input.bin').read_bytes(),
+            (bundle / 'weight.bin').read_bytes(),
+            (bundle / 'expected.bin').read_bytes(),
+        )
+    except ValueError as error:
+        raise SystemExit(str(error)) from error
 
 
 def f16_bits(value: float) -> int:

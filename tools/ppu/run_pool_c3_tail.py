@@ -13,12 +13,14 @@ from pathlib import Path
 import platform
 import re
 import shutil
-import struct
 import subprocess
 import sys
 import time
 
 ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from model.pool import fp16_max_2x2s2_c3_tail_h2w2  # noqa: E402
 CASE = 'fp16_max_k2s2_c3_tail_h2w2'
 FIXTURE = ROOT / 'tests/ppu_pooling/fixtures' / CASE
 MANIFEST = FIXTURE / 'manifest.json'
@@ -147,25 +149,7 @@ def validate_contract(manifest: dict) -> None:
 
 def source_oracle(input_bo: bytes) -> bytes:
     """Source pool_reference MAX for C3 plus the pinned five-lane tail."""
-    if len(input_bo) != BO_BYTES:
-        raise ValueError('input BO must be exactly 4096 bytes')
-    words = [int.from_bytes(input_bo[i:i + 2], 'little')
-             for i in range(0, INPUT_BYTES, 2)]
-    if any(((word >> 10) & 0x1f) == 0x1f for word in words):
-        raise ValueError('non-finite input is outside the captured contract')
-    if any(word in (0x0000, 0x8000) for word in words):
-        raise ValueError('zero values are outside this exact C3 input contract')
-    values = struct.unpack('<32e', input_bo[:INPUT_BYTES])
-    logical = []
-    for position in range(4):
-        atom = values[position * PHYSICAL_LANES:(position + 1) * PHYSICAL_LANES]
-        logical.append(atom[:LOGICAL_CHANNELS])
-        if any(value != -99.0 for value in atom[LOGICAL_CHANNELS:]):
-            raise ValueError(f'physical input tail at position {position} is not all -99')
-    maxima = [max(logical[position][channel] for position in range(4))
-              for channel in range(LOGICAL_CHANNELS)]
-    output_atom = maxima + [-99.0] * (PHYSICAL_LANES - LOGICAL_CHANNELS)
-    return struct.pack('<8e', *output_atom)
+    return fp16_max_2x2s2_c3_tail_h2w2(input_bo)
 
 
 def fixture_check() -> dict:

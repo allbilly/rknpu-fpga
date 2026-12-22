@@ -2,6 +2,10 @@
 
 [Linux PC handoff, offline BPI candidate and PCIe next steps](docs/PC_HANDOFF.md)
 
+Numerical policy: [docs/NUMERICAL_CONTRACT.md](docs/NUMERICAL_CONTRACT.md).
+Qualification status and remaining work: [docs/REMAINING_WORK.md](docs/REMAINING_WORK.md).
+Uniform leaf-numerics harness: [verification/cocotb](verification/cocotb) (`make cocotb-test`).
+
 Evidence links under `build/` refer to workspace-local receipts and are not
 included in a source checkout. Portable records are linked through
 `verification/runs/` indexes. Some newer framework/layout/reset and production

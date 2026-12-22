@@ -51,7 +51,7 @@ PPU_RAW_DMA_RTL = $(PPU_C3_PROFILE_RTL) $(PPU_C8_PROFILE_RTL) $(PPU_PAD1_PROFILE
 .PHONY: jtag-axil-bridge-test jtag-dual-test jtag-dual-four-state-test jtag-dual-image
 .PHONY: cmac-fp32-writer-test cmac-output-fp32-test cmac-gemm-fp32-test cmac-gemm-fp32-four-state-test
 .PHONY: conv-simple-fp32-test axi-mem-slave-test gemm-fp32-axi-test
-.PHONY: conv-runtime-fp32-pack-contract-test conv-runtime-input-pixel-bound-test corpus-oracle-test case-ledger-test unified-top-scaffold-test unified-top-conv-test unified-top-pool-test unified-top-gemm-test unified-top-gemm-contract-test unified-top-mixed-test unified-top-mixed-contract-test
+.PHONY: conv-runtime-fp32-pack-contract-test conv-runtime-input-pixel-bound-test corpus-oracle-test case-ledger-test qualification-audit qualification-report qualification-doc-check qualification-test qualification-run-list qualification-run-family qualification-run-replay cocotb-test cocotb-test-icarus qualification-differential qualification-differential-compare unified-top-scaffold-test unified-top-conv-test unified-top-pool-test unified-top-gemm-test unified-top-gemm-contract-test unified-top-mixed-test unified-top-mixed-contract-test
 .PHONY: llama-ci-test llama-stories-driver
 all: model-test
 LLAMA_SRC ?= ../llama.cpp
@@ -72,6 +72,7 @@ test: conv-runtime-fp32-pack-contract-test
 test: conv-runtime-input-pixel-bound-test
 test: corpus-oracle-test
 test: case-ledger-test
+test: qualification-test
 test: unified-top-gemm-contract-test
 test: unified-top-mixed-contract-test
 test: unified-top-scaffold-test
@@ -175,6 +176,39 @@ corpus-oracle-test:
 	$(PYTHON) -m unittest tests.merged.test_corpus_oracle -v
 case-ledger-test:
 	$(PYTHON) -m unittest tests.merged.test_case_ledger -v
+# Inventory gate: every RTL source is claimed, every evidence path exists and
+# every family states what it does not establish. It records no new result.
+qualification-audit:
+	$(PYTHON) tools/qualification/audit.py
+qualification-report:
+	$(PYTHON) tools/qualification/audit.py --render
+qualification-doc-check:
+	$(PYTHON) tools/qualification/audit.py --check docs/REMAINING_WORK.md
+qualification-test: qualification-audit qualification-doc-check
+	$(PYTHON) -m unittest tests.qualification.test_audit tests.qualification.test_run tests.qualification.test_differential -v
+qualification-run-list:
+	$(PYTHON) tools/qualification/run.py --list
+qualification-run-family:
+	@test -n "$(FAMILY)" || { echo "FAMILY=<id> [<id>...] is required" >&2; exit 2; }
+	$(PYTHON) tools/qualification/run.py $(foreach f,$(FAMILY),--family $(f))
+qualification-run-replay:
+	@test -n "$(REPLAY)" || { echo "REPLAY=<id> [<id>...] is required" >&2; exit 2; }
+	$(PYTHON) tools/qualification/run.py $(foreach r,$(REPLAY),--replay $(r))
+# Raw-bit differential corpus: deterministic vectors plus oracle expectations.
+# The hardware replay itself stays blocked until the card is available.
+qualification-differential:
+	$(PYTHON) tools/qualification/differential.py generate build/differential/corpus.json
+qualification-differential-compare:
+	@test -n "$(RESULTS)" || { echo "RESULTS=<results.json> is required" >&2; exit 2; }
+	$(PYTHON) tools/qualification/differential.py compare build/differential/corpus.json $(RESULTS)
+# Uniform cocotb harness for leaf numerics. It needs cocotb on PATH; see
+# verification/cocotb/README.md. The SV benches stay authoritative elsewhere.
+cocotb-test:
+	@command -v cocotb-config >/dev/null || { echo "cocotb-config not found; see verification/cocotb/README.md" >&2; exit 2; }
+	$(MAKE) -C verification/cocotb test
+cocotb-test-icarus:
+	@command -v cocotb-config >/dev/null || { echo "cocotb-config not found; see verification/cocotb/README.md" >&2; exit 2; }
+	$(MAKE) -C verification/cocotb test SIM=icarus
 # Host-only gates for the three-way FreeRKNPU hardware CI. No cable, lease or
 # target access: a pass here only admits structure, never a physical result.
 llama-ci-test:
