@@ -1,0 +1,21 @@
+{
+  "profile": "ypcb_numerics_replay",
+  "description": "Pin-free host-drivable numerics-replay image: the USER2 JTAG mailbox drives the bare AXI4-Lite register map of fpga/ypcb_numerics_replay_top.sv (FP16 ALU, FP16 product, and two INT8 2x2 stride-2 pool reducers), replaying the raw-bit differential corpus vector-by-vector through ID/GO/STATUS/RESULT lines. Synthesis and implementation gates only; no board access, no PCIe/MIG/DDR, no flash.",
+  "top": "ypcb_numerics_replay_jtag_top",
+  "part": "xc7k480tffg1156-2",
+  "clock_period_ns": 20.0,
+  "tck_period_ns": 166.666,
+  "jtag_chain": 2,
+  "constraints": "fpga/ypcb_numerics_replay.xdc",
+  "cdc": "fpga/host/mailbox_cdc.tcl",
+  "sources": [
+    "rtl/vendor/opentpu/otpu_jtag_mailbox.sv",
+    "rtl/host/rk_jtag_axil_bridge.sv",
+    "rtl/rk_startup_reset.sv",
+    "rtl/rk_fp16_alu.sv",
+    "rtl/rk_fp16_product.sv",
+    "rtl/ppu/rk_ppu_pool_int_k2s2.sv",
+    "fpga/ypcb_numerics_replay_top.sv",
+    "fpga/ypcb_numerics_replay_jtag_top.sv"
+  ]
+}

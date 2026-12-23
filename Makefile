@@ -201,6 +201,27 @@ qualification-differential:
 qualification-differential-compare:
 	@test -n "$(RESULTS)" || { echo "RESULTS=<results.json> is required" >&2; exit 2; }
 	$(PYTHON) tools/qualification/differential.py compare build/differential/corpus.json $(RESULTS)
+# Numerics-replay image: simulation protocol gate, lint, and (opt-in) full
+# synthesis/place/route that never programs. Hardware replay is a separate
+# authorized step (tools/host/run_numerics_replay_hardware.py).
+.PHONY: numerics-replay-sim-test numerics-replay-lint numerics-replay-image-render numerics-replay-image
+numerics-replay-sim-test:
+	$(PYTHON) tools/numerics/run_numerics_replay_sim.py
+numerics-replay-lint: generated-check
+	@command -v verilator >/dev/null || { echo 'UNAVAILABLE: Verilator is required for RTL lint.' >&2; exit 2; }
+	verilator --lint-only -Wall --top-module ypcb_numerics_replay_top rtl/rk_startup_reset.sv \
+		rtl/rk_fp16_alu.sv rtl/rk_fp16_product.sv rtl/ppu/rk_ppu_pool_int_k2s2.sv \
+		fpga/ypcb_numerics_replay_top.sv
+numerics-replay-image-render:
+	$(PYTHON) tools/numerics/vivado_numerics_replay.py render
+# Full synthesis/place/route of the numerics-replay image. Opt-in; never
+# programs the card. RK_LED_ACTIVE_LOW is explicit after observing the board.
+numerics-replay-image: generated-check
+	@command -v vivado >/dev/null || test -x /home/fedora/vivado/2026.1/Vivado/bin/vivado || { echo 'UNAVAILABLE: Vivado is required.' >&2; exit 2; }
+	@test -n "$(RK_CONFIRM_BOARD)" || { echo 'UNAVAILABLE: set RK_CONFIRM_BOARD=YPCB_00338_1P1.' >&2; exit 2; }
+	RK_CONFIRM_BOARD=YPCB_00338_1P1 RK_CONFIG_VOLTAGE=1.8 RK_CFGBVS=GND \
+	RK_EMIT_BITSTREAM=1 RK_LED_ACTIVE_LOW=0 \
+	$(PYTHON) tools/numerics/vivado_numerics_replay.py run --out build/numerics-replay-image/$(shell date -u +%Y%m%dT%H%M%SZ)
 # Uniform cocotb harness for leaf numerics. It needs cocotb on PATH; see
 # verification/cocotb/README.md. The SV benches stay authoritative elsewhere.
 cocotb-test:
