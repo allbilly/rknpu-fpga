@@ -18,10 +18,14 @@
     },
     {
       "id": "numerical-contracts",
-      "disposition": "blocked",
-      "blocked_on": "hardware-differential-numerics",
-      "artifacts": ["docs/NUMERICAL_CONTRACT.md", "docs/INTERFACE.md", "docs/FDIV.md", "model/oracle.py", "tests/test_oracle.py"],
-      "note": "The contract is consolidated, indexed and machine-checked: every model oracle is linked, each operation states its captured/candidate/unsupported status, and no policy is promoted without a new device capture. The only remaining step is silicon differential testing, which needs an authorized hardware target."
+      "disposition": "implemented",
+      "artifacts": [
+        "docs/NUMERICAL_CONTRACT.md", "docs/INTERFACE.md", "docs/FDIV.md",
+        "model/oracle.py", "tests/test_oracle.py",
+        "verification/runs/2026-12-23-numerics-replay/index.json",
+        "verification/runs/2026-12-23-numerics-replay/README.md"
+      ],
+      "note": "The contract is consolidated, indexed and machine-checked: every model oracle is linked, each operation states its captured/candidate/unsupported status, and no policy is promoted beyond its evidence. The deterministic raw-bit corpus (seed 20261222) was replayed on the audited YPCB_00338_1P1 / xc7k480tffg1156-2 card using the dedicated pin-free numerics-replay image: 3116/3116 vectors matched with zero mismatches, bound to bitstream SHA-256 15f68fe4...041c2a, source tag f44ce192 and source revision b50e7f5. Verilator protocol-gate and cocotb leaf replays also pass; the evidence is in verification/runs/2026-12-23-numerics-replay/. This establishes the built image against the recorded oracle, not RK3588 silicon."
     },
     {
       "id": "uniform-sim-harness",
@@ -953,12 +957,6 @@
     }
   ],
   "blocked": [
-    {
-      "id": "hardware-differential-numerics",
-      "reason": "Special-value, rounding and saturation policies are candidates bound to captured cases; differential testing needs an authorized hardware target.",
-      "plan": "Generate the deterministic raw-bit corpus with `make qualification-differential`, replay it on the YPCB FPGA (or an authorized RK3588 rknpu capture session) and under Verilator, then compare with `make qualification-differential-compare RESULTS=...`; bind the result to source revision, bitstream hash, seeds and tool versions.",
-      "requires": "YPCB_00338_1P1 / xc7k480tffg1156-2 card access, or an authorized RK3588 rknpu capture session"
-    },
     {
       "id": "fpga-vs-verilator-bulk-benchmark",
       "reason": "The FPGA is a verification accelerator only if an identical workload is measured end to end against Verilator, including host transfer and checking overhead.",

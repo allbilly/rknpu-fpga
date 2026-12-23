@@ -1,0 +1,83 @@
+{
+  "bitstream": "rk_numerics_replay.bit",
+  "bitstream_emitted": true,
+  "bitstream_sha256": "15f68fe4fbc5294e091384c2bb1e84bc0e155fe1e8fe164f7bdf7609cc041c2a",
+  "clock_period_ns": 20.0,
+  "commands": [
+    {
+      "argv": [
+        "/home/fedora/vivado/2026.1/Vivado/bin/vivado",
+        "-mode",
+        "batch",
+        "-source",
+        "/home/fedora/rknpu-fpga/build/numerics-replay-image/20261223T043349Z/build.tcl",
+        "-log",
+        "/home/fedora/rknpu-fpga/build/numerics-replay-image/20261223T043349Z/vivado.log",
+        "-journal",
+        "/home/fedora/rknpu-fpga/build/numerics-replay-image/20261223T043349Z/vivado.jou"
+      ],
+      "returncode": 0,
+      "seconds": 3013.646
+    }
+  ],
+  "finished_utc": "2026-12-23T05:24:04Z",
+  "hardware_accessed": false,
+  "mode": "full",
+  "part": "xc7k480tffg1156-2",
+  "profile": "ypcb_numerics_replay",
+  "reports": {
+    "drc_rows": [
+      "| DPIP-1 | Warning  | Input pipelining       | 4      |",
+      "| DPOP-1 | Warning  | PREG Output pipelining | 1      |",
+      "| DPOP-2 | Warning  | MREG Output pipelining | 2      |"
+    ],
+    "ramb36e1": 0,
+    "slice_luts": 5923,
+    "timing_met": true,
+    "whs_ns": 0.009,
+    "wns_ns": 1.032
+  },
+  "run_parameters": {
+    "general_maxThreads": 1,
+    "note": "Build-tool thread count only; timing/DRC/results unchanged."
+  },
+  "schema": 1,
+  "scope": "Pin-free numerics-replay image: the USER2 JTAG mailbox drives the bare AXI4-Lite register map of the FP16 ALU, FP16 product and two INT8 pool reducers, replaying the raw-bit differential corpus. Synthesis and implementation only; no board run.",
+  "source_hashes": {
+    "fpga/host/mailbox_cdc.tcl": "b548b3be4ba4134f7d82cb40c598093fabc9d2a9a28dee012e149cdbeb116804",
+    "fpga/numerics_replay/build_numerics_replay.tcl.in": "65a454a42118fbfb10afabbd68a65c4a43f027351f587740c956102befa92d50",
+    "fpga/numerics_replay/sources.json": "abc2a7dc100094b093c9789cbde35cc85b972a18903bdee72a8e69960a2375b1",
+    "fpga/ypcb_numerics_replay.xdc": "ba76c5c79d1b5175526b1458113e82121421584c3e2824f8fda1abf51c822b46",
+    "fpga/ypcb_numerics_replay_jtag_top.sv": "99ed3e96069f8eea5a57244d45bb52e506e2ac8666a1a92379b96c299acb2e37",
+    "fpga/ypcb_numerics_replay_top.sv": "52a6a9b4268cfdc3dd2dadb93bb8becc3c7577b41c3bfb89df622f7b78daf998",
+    "rtl/host/rk_jtag_axil_bridge.sv": "ce3dfe1d8e303cef9dad6c8e3aa02a0ea8ba8bbf6f424c22e8e64ab92154f1f3",
+    "rtl/ppu/rk_ppu_pool_int_k2s2.sv": "96988972ae07796a163153f188002f499d96b289bccd3705989c5e182c10045b",
+    "rtl/rk_fp16_alu.sv": "303075d4321852c863d396c53a383db4821d8337cfc3b765109faade37205b88",
+    "rtl/rk_fp16_product.sv": "0b5b28ffc202dd7a22ed8be53bb1a98d4ffbabb6e9c1e45447dfcb50e4af12c3",
+    "rtl/rk_startup_reset.sv": "884afddfc59f0216a112990b63623251f3a951279ef6c5ea7ebb84e1a5d1bf09",
+    "rtl/vendor/opentpu/otpu_jtag_mailbox.sv": "46f4a1148419279262fd274726eba0ab1f35285b91bf58138bc1997e692aeec9",
+    "tools/numerics/vivado_numerics_replay.py": "94a3590cb00cd1ace0d1b6b8fbffd41caecc7a39c9ed36dc186556d853dff31b"
+  },
+  "source_hashes_after": {
+    "fpga/host/mailbox_cdc.tcl": "b548b3be4ba4134f7d82cb40c598093fabc9d2a9a28dee012e149cdbeb116804",
+    "fpga/numerics_replay/build_numerics_replay.tcl.in": "65a454a42118fbfb10afabbd68a65c4a43f027351f587740c956102befa92d50",
+    "fpga/numerics_replay/sources.json": "abc2a7dc100094b093c9789cbde35cc85b972a18903bdee72a8e69960a2375b1",
+    "fpga/ypcb_numerics_replay.xdc": "ba76c5c79d1b5175526b1458113e82121421584c3e2824f8fda1abf51c822b46",
+    "fpga/ypcb_numerics_replay_jtag_top.sv": "99ed3e96069f8eea5a57244d45bb52e506e2ac8666a1a92379b96c299acb2e37",
+    "fpga/ypcb_numerics_replay_top.sv": "52a6a9b4268cfdc3dd2dadb93bb8becc3c7577b41c3bfb89df622f7b78daf998",
+    "rtl/host/rk_jtag_axil_bridge.sv": "ce3dfe1d8e303cef9dad6c8e3aa02a0ea8ba8bbf6f424c22e8e64ab92154f1f3",
+    "rtl/ppu/rk_ppu_pool_int_k2s2.sv": "96988972ae07796a163153f188002f499d96b289bccd3705989c5e182c10045b",
+    "rtl/rk_fp16_alu.sv": "303075d4321852c863d396c53a383db4821d8337cfc3b765109faade37205b88",
+    "rtl/rk_fp16_product.sv": "0b5b28ffc202dd7a22ed8be53bb1a98d4ffbabb6e9c1e45447dfcb50e4af12c3",
+    "rtl/rk_startup_reset.sv": "884afddfc59f0216a112990b63623251f3a951279ef6c5ea7ebb84e1a5d1bf09",
+    "rtl/vendor/opentpu/otpu_jtag_mailbox.sv": "46f4a1148419279262fd274726eba0ab1f35285b91bf58138bc1997e692aeec9",
+    "tools/numerics/vivado_numerics_replay.py": "94a3590cb00cd1ace0d1b6b8fbffd41caecc7a39c9ed36dc186556d853dff31b"
+  },
+  "source_manifest_sha256": "f44ce192f36591cf93eac319abf25b9ac2db733754244d63fa2b014f3e33d6c0",
+  "source_match": true,
+  "source_tag": "f44ce192",
+  "started_utc": "2026-12-23T04:33:50Z",
+  "status": "PASS",
+  "top": "ypcb_numerics_replay_jtag_top",
+  "vivado_executed": true
+}

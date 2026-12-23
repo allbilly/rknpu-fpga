@@ -16,10 +16,10 @@ a new execution result.
 - Oracle kinds: embedded_test: 1, none: 9, python_model: 14
 - Simulator modes named: iverilog: 17, verilator: 22
 - Hardware status: documented: 8, not_established: 16
-- RTL inventory: 316/316 files claimed
+- RTL inventory: 318/318 files claimed
 - Capture families declared: 7
 - Replay corpus entries: 8
-- Blocked items: 4; cross-checks: 4; flows: 6
+- Blocked items: 3; cross-checks: 4; flows: 6
 
 ## Lessons reviewed from the ANE reference
 
@@ -27,7 +27,7 @@ a new execution result.
 |---|---|---|---|
 | `unified-oracle` | implemented | `model/oracle.py`, `model/pool.py`, `model/cmac.py`, `model/conv.py`, `tests/test_oracle.py` | One registry fronts the EW models, integer and captured FP16 PPU reductions, CMAC product/CACC references and captured conv fixture oracles, with every entry bound to its RTL mirror. Control-only embedded tests remain test-local and are indexed by this matrix. |
 | `oracle-rtl-coverage-gate` | implemented | `tools/qualification/audit.py`, `verification/qualification/manifest.json`, `tests/qualification/test_audit.py` | The gate fails on unowned RTL, a missing oracle path, a duplicate owner, an empty unverified list or a hardware claim without evidence; mutation tests prove each failure. |
-| `numerical-contracts` | blocked | `docs/NUMERICAL_CONTRACT.md`, `docs/INTERFACE.md`, `docs/FDIV.md`, `model/oracle.py`, `tests/test_oracle.py` | The contract is consolidated, indexed and machine-checked: every model oracle is linked, each operation states its captured/candidate/unsupported status, and no policy is promoted without a new device capture. The only remaining step is silicon differential testing, which needs an authorized hardware target. Blocked on `hardware-differential-numerics`. |
+| `numerical-contracts` | implemented | `docs/NUMERICAL_CONTRACT.md`, `docs/INTERFACE.md`, `docs/FDIV.md`, `model/oracle.py`, `tests/test_oracle.py`, `verification/runs/2026-12-23-numerics-replay/index.json`, `verification/runs/2026-12-23-numerics-replay/README.md` | The contract is consolidated, indexed and machine-checked: every model oracle is linked, each operation states its captured/candidate/unsupported status, and no policy is promoted beyond its evidence. The deterministic raw-bit corpus (seed 20261222) was replayed on the audited YPCB_00338_1P1 / xc7k480tffg1156-2 card using the dedicated pin-free numerics-replay image: 3116/3116 vectors matched with zero mismatches, bound to bitstream SHA-256 15f68fe4...041c2a, source tag f44ce192 and source revision b50e7f5. Verilator protocol-gate and cocotb leaf replays also pass; the evidence is in verification/runs/2026-12-23-numerics-replay/. This establishes the built image against the recorded oracle, not RK3588 silicon. |
 | `uniform-sim-harness` | implemented | `verification/cocotb/Makefile`, `verification/cocotb/harness.py`, `verification/cocotb/test_ew_fp16_alu.py`, `verification/cocotb/test_cmac_product.py`, `verification/cocotb/test_ppu_pool_int.py`, `tools/qualification/run.py`, `tests/qualification/test_run.py` | A cocotb harness now mirrors the ANE sim/Makefile pattern: one shared utility module, per-top source lists and oracle-backed test modules for the EW FP16 ALU, CMAC product and integer PPU reducer, run under Verilator and Icarus by `make cocotb-test` / `cocotb-test-icarus`. The qualification runner keeps dispatching every family through one source-bound receipt schema; system-level SV benches remain authoritative until a family is migrated. |
 | `record-replay-corpus` | implemented | `verification/qualification/manifest.json`, `tools/qualification/run.py`, `tools/qualification/differential.py`, `tools/merged/run_ew_page_corpus.py`, `tools/ppu/run_pool_corpus.py` | Every replay entry point is indexed with exact argv, capture dependencies, inputs and scope; the gate checks coverage and tools/qualification/run.py dispatches entries with source-bound receipts. Replayed here: ew-page (Verilator; Icarus cannot elaborate tb_ew_page.sv), image-a-plan, image-b-plan, ew-int-page, demo-software-model and pool-corpus PASS. dispatcher-corpus is a strict full-corpus sweep and stays red until documented blocked cases are supported (45/57 entries, 45/47 runnable, 10 skipped; the two INT8 conv cases fail closed at staging, docs/INT8_BIAS_CONTRACT.md). conv-simple-dma exceeds the tool's 900 s per-run cap on this host; completed modes are byte-exact. The FPGA-versus-Verilator benchmark remains a separate blocked item (fpga-vs-verilator-bulk-benchmark). |
 | `fault-injection` | already_present | `tests/tb_dma.sv`, `tests/tb_host_axi.sv`, `tests/tb_job_control.sv`, `tests/test_oracle.py` | Existing benches inject bus errors, dropped replies and reset/reload phases; the oracle test adds sticky-fault coverage at the model boundary. |
@@ -332,12 +332,6 @@ Kept for arithmetic exploration; promotion requires source evidence, contracts a
 | `pool-corpus` | `ppu-pool` | rtl_simulation | `python3 tools/ppu/run_pool_corpus.py --simulator both` | pooling | Frozen pooling corpus through the AXI4-Lite page in both simulators; not hardware. |
 
 ## Blocked
-
-### `hardware-differential-numerics`
-
-- Requires: YPCB_00338_1P1 / xc7k480tffg1156-2 card access, or an authorized RK3588 rknpu capture session
-- Reason: Special-value, rounding and saturation policies are candidates bound to captured cases; differential testing needs an authorized hardware target.
-- Plan: Generate the deterministic raw-bit corpus with `make qualification-differential`, replay it on the YPCB FPGA (or an authorized RK3588 rknpu capture session) and under Verilator, then compare with `make qualification-differential-compare RESULTS=...`; bind the result to source revision, bitstream hash, seeds and tool versions.
 
 ### `fpga-vs-verilator-bulk-benchmark`
 

@@ -127,9 +127,19 @@ qualification-differential-compare RESULTS=<file>` rejects length, value and
 corpus-hash mismatches. A results file is labelled hardware evidence only when
 it names the audited YPCB target, a 64-hex bitstream hash and the corpus source
 revision; otherwise it is labelled simulation. The corpus binds the vector set
-and seeds, not a silicon result: no hardware replay has been recorded. The
-corpus has been replayed through the cocotb harness under both Verilator and
-Icarus with zero mismatches; that is simulation evidence only.
+and seeds. The corpus has been replayed through the cocotb harness under both
+Verilator and Icarus with zero mismatches, and on 2026-12-23 a source-bound
+hardware replay was recorded on the audited YPCB_00338_1P1 /
+`xc7k480tffg1156-2` card using the dedicated pin-free numerics-replay image:
+bitstream SHA-256 `15f68fe4fbc5294e091384c2bb1e84bc0e155fe1e8fe164f7bdf7609cc041c2a`,
+source tag `f44ce192`, source revision `b50e7f5`, seed `20261222` and corpus
+SHA-256 `cb5a05c0...b451`. All 3116 vectors (2280 FP16 ALU, 756 CMAC
+product, 40 PPU INT8 MAX, 40 PPU INT8 MIN) matched with zero mismatches.
+Evidence is indexed in
+[`verification/runs/2026-12-23-numerics-replay/index.json`](../verification/runs/2026-12-23-numerics-replay/index.json).
+That replay establishes the built FPGA image against the recorded oracle; it
+is not a new RK3588 silicon capture and does not promote candidate policies to
+captured.
 
 The uniform cocotb harness in [`verification/cocotb/`](../verification/cocotb/)
 drives the same leaf oracles against RTL under Verilator and Icarus
@@ -137,7 +147,10 @@ drives the same leaf oracles against RTL under Verilator and Icarus
 
 ## What this contract does not establish
 
-- No numerical policy is qualified on physical FPGA hardware by this document.
+- The FPGA hardware differential replay validates the recorded image against
+  the registered oracle for the deterministic corpus; it does not establish
+  any numerical policy against RK3588 silicon beyond the captured evidence,
+  and it does not transfer to changed RTL or another bitstream.
 - Verilator and Icarus simulation do not validate the FPGA, DDR or RK silicon.
 - NVDLA agreement does not imply RK3588 agreement.
 - A passing command acknowledgement does not imply a numerically correct BO.

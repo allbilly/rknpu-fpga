@@ -1,0 +1,216 @@
+{
+  "authorization": {
+    "authorized": true,
+    "note": "YPCB card free now; allow to use fpga, contineu"
+  },
+  "bitstream": {
+    "build_receipt_status": "PASS",
+    "bytes": 18735226,
+    "flash_written": false,
+    "load_volatile_sram": true,
+    "name": "rk_numerics_replay.bit",
+    "sha256": "15f68fe4fbc5294e091384c2bb1e84bc0e155fe1e8fe164f7bdf7609cc041c2a",
+    "usr_access": "f44ce192"
+  },
+  "corpus": {
+    "seed": 20261222,
+    "sha256": "cb5a05c0788a8a50f2230fda74d84b24260a84f18a737327abe20c0eced2b451",
+    "vectors": {
+      "cmac-product": 756,
+      "fp16-alu": 2280,
+      "ppu-int-max": 40,
+      "ppu-int-min": 40
+    }
+  },
+  "created_utc": "2026-12-23T05:40:20Z",
+  "files": {
+    "differential/cocotb-results.json": {
+      "bytes": 81107,
+      "sha256": "fc6a1109413f5d21982a4175410d97dc565e525c6b169cf7bb8da2bf8874410d",
+      "source": "build/differential/cocotb-results-cb5a05c0.json"
+    },
+    "differential/corpus.json": {
+      "bytes": 444047,
+      "sha256": "8956d8e6f3c070ec613fce4534ce52052aaf6b5aa20372350382b831f18cbb00",
+      "source": "build/differential/corpus.json"
+    },
+    "differential/hardware-results.json": {
+      "bytes": 81213,
+      "sha256": "a0bb4924453d240d17745663f4247293c0947afc9ee073d92d5d8925a6dfbdbb",
+      "source": "build/differential/numerics-replay-hardware-results.json"
+    },
+    "hardware/bridge/bridge-stdout.log": {
+      "bytes": 2163,
+      "sha256": "de55b59ff776ca7438f6d365879a0e4ca94b63627d8af09c34696d8da2f09442",
+      "source": "build/numerics-replay-hardware/20261223T052812Z-hardware/bridge/bridge-stdout.log"
+    },
+    "hardware/bridge/bridge.tcl": {
+      "bytes": 8454,
+      "sha256": "dfe427f16ce11f88c745ce449d9af73121b82259d771dec143a9f44e63b8f4d4",
+      "source": "build/numerics-replay-hardware/20261223T052812Z-hardware/bridge/bridge.tcl"
+    },
+    "hardware/bridge/hw-server.log": {
+      "bytes": 370,
+      "sha256": "6a9c0ef23b7ed2afcef59ac9143005758bd3a8872ac17b4ca61fae48d499dae4",
+      "source": "build/numerics-replay-hardware/20261223T052812Z-hardware/bridge/hw-server.log"
+    },
+    "hardware/bridge/ready.txt": {
+      "bytes": 39,
+      "sha256": "54b0df6f5e96563c0609c8e10cfa66bc39ddc732b30d18295961a64ab47e34b7",
+      "source": "build/numerics-replay-hardware/20261223T052812Z-hardware/bridge/ready.txt"
+    },
+    "hardware/cmac-product.json": {
+      "bytes": 8785,
+      "sha256": "1e87265b37f061a4fa06606e798bb1bed52acd4c98773eadb262652fb2df45f2",
+      "source": "build/numerics-replay-hardware/20261223T052812Z-hardware/cmac-product.json"
+    },
+    "hardware/fp16-alu.json": {
+      "bytes": 15149,
+      "sha256": "a0601c33393235f892a6182a7a04ea2b8cbe63ae4ef05d6a69a77c019bdc340f",
+      "source": "build/numerics-replay-hardware/20261223T052812Z-hardware/fp16-alu.json"
+    },
+    "hardware/ppu-int-max.json": {
+      "bytes": 2893,
+      "sha256": "162b7fbb3e2a8659d8e889da2922c3bad6f4a02e583dcfa589c056ac5433809f",
+      "source": "build/numerics-replay-hardware/20261223T052812Z-hardware/ppu-int-max.json"
+    },
+    "hardware/ppu-int-min.json": {
+      "bytes": 3461,
+      "sha256": "3635dac510667e33984be747c690d91409f09c984aff019a6b39b9b22ddc524b",
+      "source": "build/numerics-replay-hardware/20261223T052812Z-hardware/ppu-int-min.json"
+    },
+    "hardware/receipt.json": {
+      "bytes": 54450,
+      "sha256": "dda8edf1ff52a97396c506aba7ebf5b84935a54ed803728209e8676b9dc5a527",
+      "source": "build/numerics-replay-hardware/20261223T052812Z-hardware/receipt.json"
+    },
+    "image/check_timing.rpt": {
+      "bytes": 3265,
+      "sha256": "f4a0f5c0d82e105ba8d794cce445845631c8a24c2e31529cb56c2f5cf9265a2e",
+      "source": "build/numerics-replay-image/20261223T043349Z/implementation/check_timing.rpt"
+    },
+    "image/drc.rpt": {
+      "bytes": 4342,
+      "sha256": "b7be29a5f573a4ba8d0660609d58eaa2e4aecc86ea9ee4ca5a3a1fc1de2e10b2",
+      "source": "build/numerics-replay-image/20261223T043349Z/implementation/drc.rpt"
+    },
+    "image/inputs.json": {
+      "bytes": 4749,
+      "sha256": "e680de79432905be8536a6fe129ce6901ffe9726e6644e586bee2a8482243433",
+      "source": "build/numerics-replay-image/20261223T043349Z/inputs.json"
+    },
+    "image/mailbox_cdc.rpt": {
+      "bytes": 186310,
+      "sha256": "eb2fc38a124de8e6a064973a0a4328dd74bef515bb5cf910159ca7d8db122b57",
+      "source": "build/numerics-replay-image/20261223T043349Z/implementation/mailbox_cdc.rpt"
+    },
+    "image/timing.rpt": {
+      "bytes": 77968,
+      "sha256": "2b4085bf3cc4394f2ae6acdce62f6fb41ea7ee3c0204a59d75ef10c3707c887b",
+      "source": "build/numerics-replay-image/20261223T043349Z/implementation/timing.rpt"
+    },
+    "image/utilization.rpt": {
+      "bytes": 11375,
+      "sha256": "f811e870042728af86d5706216dbcdebc9867f734ebe32e2b8e5001dc8a09ac4",
+      "source": "build/numerics-replay-image/20261223T043349Z/implementation/utilization.rpt"
+    },
+    "image/utilization_synth.rpt": {
+      "bytes": 9209,
+      "sha256": "ac887b08a8101116e3b9de745661ee31da2cbf8a9e1e06289349c504340d4d0f",
+      "source": "build/numerics-replay-image/20261223T043349Z/implementation/utilization_synth.rpt"
+    },
+    "load/artifacts.sha256": {
+      "bytes": 573,
+      "sha256": "761e2b9c964953f76c53c334a056e30411e206d90fb8c3619aec7307c4ce8adf",
+      "source": "build/numerics-replay-load/20261223T052423Z/load-numerics-replay/artifacts.sha256"
+    },
+    "load/bitstream.sha256": {
+      "bytes": 173,
+      "sha256": "a470ab2a4c27803deb09f32ed68d4588533c176eb2aaad57a8992b3d68032c79",
+      "source": "build/numerics-replay-load/20261223T052423Z/load-numerics-replay/bitstream.sha256"
+    },
+    "load/hw-server.log": {
+      "bytes": 370,
+      "sha256": "6a9c0ef23b7ed2afcef59ac9143005758bd3a8872ac17b4ca61fae48d499dae4",
+      "source": "build/numerics-replay-load/20261223T052423Z/load-numerics-replay/hw-server.log"
+    },
+    "load/program-tcl.sha256": {
+      "bytes": 78,
+      "sha256": "92b758e21c72cfa0477065c24d8ebf26bfafee8c70c33f609575234d24b427e2",
+      "source": "build/numerics-replay-load/20261223T052423Z/load-numerics-replay/program-tcl.sha256"
+    },
+    "load/program.tcl": {
+      "bytes": 4165,
+      "sha256": "f744704840e7b7e68f8bd43535f15a1d061f7e4881418633e4b0522fe1147e61",
+      "source": "build/numerics-replay-load/20261223T052423Z/load-numerics-replay/program.tcl"
+    },
+    "load/program.tsv": {
+      "bytes": 352,
+      "sha256": "159597db568eeae2677df616fc58dc35f1422cdfb9d1c62cf58fc2a4435de317",
+      "source": "build/numerics-replay-load/20261223T052423Z/load-numerics-replay/program.tsv"
+    },
+    "load/vivado.log": {
+      "bytes": 7348,
+      "sha256": "256603e57078127e93c6bc5335c337544ce881d5c5b094283a53c887021e7aff",
+      "source": "build/numerics-replay-load/20261223T052423Z/load-numerics-replay/vivado.log"
+    },
+    "preflight/preflight-post.json": {
+      "bytes": 50362,
+      "sha256": "9c6032b2a99578852147708efa64f3f9023b1e24f5253a07bde7eb9d8e811c2b",
+      "source": "/tmp/opencode/jtag_preflight_post.json/receipt.json"
+    },
+    "preflight/preflight-ready.json": {
+      "bytes": 50302,
+      "sha256": "8d599387c807e077e33a4e6fa877b9b7187fa6c33c23576c0c2ab78e9a4b979d",
+      "source": "/tmp/opencode/jtag_preflight2.json/receipt.json"
+    },
+    "sim/report.json": {
+      "bytes": 26062,
+      "sha256": "702ab7fcdc1eb58028287a6e3f324b1b380330630c80093f192801c0c8277295",
+      "source": "build/numerics-replay-sim/20261223T043349Z-gate/report.json"
+    }
+  },
+  "hardware_replay": {
+    "commands": 16944,
+    "mismatches": 0,
+    "opcodes_used": [
+      1,
+      2
+    ],
+    "receipt_sha256": "dda8edf1ff52a97396c506aba7ebf5b84935a54ed803728209e8676b9dc5a527",
+    "status": "PASS",
+    "vectors": 3116
+  },
+  "post_state": {
+    "cable_ready": true,
+    "hw_server_running": false,
+    "lease_held": false
+  },
+  "schema": 1,
+  "scope": "Closes qualification lesson numerical-contracts with a full raw-bit differential replay of the dedicated numerics-replay image on the audited YPCB_00338_1P1 / xc7k480tffg1156-2 card, volatile SRAM load only, plus Verilator protocol-gate and cocotb leaf differential simulation evidence. No flash, fabric reset or non-volatile configuration.",
+  "simulation": {
+    "cocotb_verilator": "PASS",
+    "protocol_gate": "PASS"
+  },
+  "source": {
+    "git_commit": "b50e7f56c4c7bb3485c0c61e034282e05ccad521",
+    "source_manifest_sha256": "ca8d2ff8d6d520bc6d34b4489ff82a17fc1f9bb170bbf9e271eabdd248b4005a",
+    "source_tag": "f44ce192"
+  },
+  "status": "PASS_NUMERICS_REPLAY_HARDWARE_DIFFERENTIAL",
+  "target": {
+    "board": "YPCB_00338_1P1",
+    "cable_uri": "localhost:3125/xilinx_tcf/Xilinx/80802026a77a01",
+    "device": "xc7k480tffg1156-2",
+    "dna_port": "004E544714C705C",
+    "idcode": "23751093",
+    "tck_hz": 3000000
+  },
+  "tools": {
+    "cocotb": "2.1.0.dev0+41564633 (Python 3.11.6)",
+    "openFPGALoader": "openFPGALoader v1.0.0",
+    "python": "3.14.5",
+    "verilator": "5.048 2026-04-26",
+    "vivado": "vivado v2026.1 (64-bit)"
+  }
+}

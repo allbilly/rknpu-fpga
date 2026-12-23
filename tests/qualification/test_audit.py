@@ -52,8 +52,8 @@ class QualificationAuditTests(unittest.TestCase):
         # explicit edit here, not an accidental green run.
         self.assertEqual(summary['families'], 24)
         self.assertEqual(summary['rtl_files_claimed'], summary['rtl_files_inventory'])
-        self.assertEqual(summary['rtl_files_inventory'], 316)
-        self.assertEqual(summary['blocked'], 4)
+        self.assertEqual(summary['rtl_files_inventory'], 318)
+        self.assertEqual(summary['blocked'], 3)
         self.assertEqual(summary['replay_entries'], 8)
         self.assertEqual(summary['cross_checks'], 4)
         self.assertEqual(summary['flows'], 6)
@@ -107,18 +107,19 @@ class QualificationAuditTests(unittest.TestCase):
 
     def test_blocked_lesson_requires_a_known_blocked_item(self):
         def lesson(m):
-            return next(entry for entry in m['lessons'] if entry['id'] == 'numerical-contracts')
+            return next(entry for entry in m['lessons'] if entry['id'] == 'uniform-sim-harness')
 
         def unknown(m):
+            lesson(m)['disposition'] = 'blocked'
             lesson(m)['blocked_on'] = 'invented-blocker'
         self.assert_rejected(unknown, 'unknown blocked item')
 
         def missing(m):
-            del lesson(m)['blocked_on']
+            lesson(m)['disposition'] = 'blocked'
         self.assert_rejected(missing, 'must name its blocked item')
 
         def not_blocked(m):
-            lesson(m)['disposition'] = 'implemented'
+            lesson(m)['blocked_on'] = 'pcie-bringup'
         self.assert_rejected(not_blocked, 'only a blocked lesson')
 
     def test_unknown_cross_check_is_rejected(self):
