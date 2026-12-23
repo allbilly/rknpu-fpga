@@ -49,7 +49,11 @@ Some fixture files differ from main. Compare before applying anything.
   cases (3,558 acknowledged jobs, 1 h 58 m). `stories-hw-00449b1` matched
   CPU for TinyStories-260K prefill/decode. Both preceded the CH1 expansion.
   `ch1-full-v1` verified the 2 GiB boundary and 13 provider cases on hardware.
-  These are previous-host receipts, not new-PC results.
+  These are previous-host receipts, not new-PC results. Keep the original
+  `build/fpga-ci/ch1-full-v1/`, `build/full512-ddr-preparation/full512-image-prep-v12/`
+  and `build/fpga-bringup/full512-ddr-trained-prep-v6/` trees; the overlay
+  contains selected copies, not replacements. See
+  [retention](FPGA_DDR_PROVIDER.md#retention-for-the-ch1-boundary-run).
 * The last broad `make test` had eight `vvp` timeouts in
   `unified-top-scaffold-test`. Keep this separate from provider tests.
 * See [provider build](../tools/backend/fpga/README.md) and

@@ -111,7 +111,9 @@ that target separately and investigate before reporting a green regression.
 
 - Repeat the [86-case direct USB pass](../build/fpga-ci/parity-usb-86-v1/run.json)
   on the expanded aperture. The [2 GiB boundary test and 13 provider cases](../build/fpga-ci/ch1-full-v1/run.json)
-  passed on the expanded service.
+  passed on the expanded service; the required receipts, source-hash caveat
+  and retention set are listed in
+  [Retention for the CH1 boundary run](FPGA_DDR_PROVIDER.md#retention-for-the-ch1-boundary-run).
 - Per-case comparison against the silicon logs, paired model smoke, and the
   third Actions job feeding `ci/llama/three_way.py`.
 - Runner provisioning: token/group, `hardware` / `fpga-hardware`

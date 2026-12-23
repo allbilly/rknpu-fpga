@@ -213,6 +213,50 @@ Hardware:
   also passed; all 19 submissions had status 1812 and ACK. This sampled
   test is separate from the [capacity image sweep](DDR_CAPACITY_FPGA_TEST.md).
 
+### Retention for the CH1 boundary run
+
+The latest successful physical run is `build/fpga-ci/ch1-full-v1/`
+(2026-12-17 23:29–23:30 +0800). Preserve the complete directory and the
+artifacts it depends on when cleaning `build/`:
+
+- `build/fpga-ci/ch1-full-v1/` — primary evidence:
+  - `run.json`: image `d627b715…`, tag `5e99f881`, `boundary=PASS`,
+    `aperture=2147483648`, `provider_rc=0`, `service_rc=0`, and source
+    hashes. It records `revision=8ebd0393…`, the HEAD at run time. The
+    source changes it exercised were committed seconds later as `aed93e2`;
+    all three recorded source hashes match `aed93e2` and current `HEAD`
+    `29a1972`, not `8ebd039`. Cite the recorded hashes, not `8ebd039`
+    alone, as the tested source revision.
+  - `service/audit.json`: audited USER2 bridge, template hash
+    `bb8450df…` from `fpga/host/native_rpc.tcl.in`, generated bridge hash,
+    source tag, native link, `fabric_programmed=false`, `fabric_reset=false`,
+    `flash_written=false`.
+  - `service/submissions.json`: 19 submissions, all amount 45, status
+    `1812` (`0x714`), `ack=true`.
+  - `service/usb.json`: 9153 direct-USB transfers, `failed=false`,
+    `closed=true`.
+  - `service/cleanup.json`: `bridge_quit_ack=true`, clean
+    `PASS_NATIVE_USER2_BRIDGE_CLEAN_EXIT`, owned hw_server stopped.
+  - `test-matmul.log`: 13 provider cases PASS; `service/bridge/` holds the
+    generated script, logs and ready marker. `service.log` is the
+    precheck only (`hardware_accessed=false`), not hardware evidence.
+- `build/full512-ddr-preparation/full512-image-prep-v12/` — qualified
+  image: `emission/full512-ddr-ch1-user2.bit` (SHA-256 `d627b715…`),
+  `root-emission-review.json`, `emission-report.json` and emission reports.
+- `build/fpga-bringup/full512-ddr-trained-prep-v6/` —
+  `image-review.json`, which `fpga_service.py --profile ddr` checks for
+  image status, path, hash and tag, plus the volatile-load template
+  `physical-test/load-1/program.tcl` and baseline physical receipts.
+- `build/fpga-ci/ddr-load-20261217T044822Z/` — the earlier volatile SRAM
+  load receipt (`load/program.tsv`, `run.json`) for the same image/tag.
+- `build/fpga-ci/install/` and `build/fpga-ci/llama/` — built provider and
+  llama.cpp runner binaries used by the run's `test-matmul`.
+
+`build/fpga-ci/ch1-stories-loop-v1/` is a later loopback run
+(`hardware_accessed=false`, `loopback=true`), not physical evidence.
+`stories-hw-00449b1` and `parity-usb-86-v1` remain preceding-host physical
+receipts, not replacements for `ch1-full-v1`.
+
 ## Limits and explicit failures
 
 - no K split or cross-task accumulation;
