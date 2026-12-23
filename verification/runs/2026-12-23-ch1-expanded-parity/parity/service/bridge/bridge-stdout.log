@@ -1,0 +1,33 @@
+INFO: [Common 17-3922] A valid Vivado Design Suite BASIC license has been detected. Your current license is active and will expire on 09-oct-2027.
+
+****** Vivado v2026.1 (64-bit)
+  **** SW Build 6511674 on Tue Jun 16 11:01:26 MDT 2026
+  **** IP Build 6504888 on Tue Jun 09 09:05:25 MDT 2026
+  **** SharedData Build 6501428 on Mon Jun 08 17:34:18 MDT 2026
+  **** Start of session at: Wed Dec 23 17:10:51 2026
+    ** Copyright 1986-2022 Xilinx, Inc. All Rights Reserved.
+    ** Copyright 2022-2026 Advanced Micro Devices, Inc. All Rights Reserved.
+
+source /home/fedora/rknpu-fpga/build/fpga-ci/ch1-expanded-parity-v1/service/bridge/bridge.tcl -notrace
+open_hw_manager: Time (s): cpu = 00:01:35 ; elapsed = 00:00:23 . Memory (MB): peak = 2034.562 ; gain = 333.051 ; free physical = 9637 ; free virtual = 48071
+INFO: [Labtools 27-2285] Connecting to hw_server url TCP:localhost:3125
+INFO: [Labtools 27-3415] Connecting to cs_server url TCP:localhost:0
+INFO: [Labtools 27-3417] Launching cs_server...
+INFO: [Labtools 27-2221] Launch Output:
+
+****** Xilinx cs_server v2026.1
+  **** Build Info : #60 | 2026-06-15 19:15 UTC | a9691a9
+    ** Copyright 2017-2022 Xilinx, Inc. All Rights Reserved.
+    ** Copyright 2022-2026 Advanced Micro Devices, Inc. All Rights Reserved.
+
+
+
+connect_hw_server: Time (s): cpu = 00:00:06 ; elapsed = 00:00:15 . Memory (MB): peak = 2034.562 ; gain = 0.000 ; free physical = 9488 ; free virtual = 48007
+INFO: [Labtoolstcl 44-466] Opening hw_target localhost:3125/xilinx_tcf/Xilinx/80802026a77a01
+INFO: [Labtools 27-1434] Device xc7k480t (JTAG device index = 0) is programmed with a design that has no supported soft debug core(s) in it.
+INFO: [Labtoolstcl 44-464] Closing hw_target localhost:3125/xilinx_tcf/Xilinx/80802026a77a01
+INFO: [Labtoolstcl 44-466] Opening hw_target localhost:3125/xilinx_tcf/Xilinx/80802026a77a01
+INFO: [Labtoolstcl 44-467] Setting hw_target localhost:3125/xilinx_tcf/Xilinx/80802026a77a01 into jtag_mode
+INFO: [Labtoolstcl 44-464] Closing hw_target localhost:3125/xilinx_tcf/Xilinx/80802026a77a01
+PASS_NATIVE_USER2_BRIDGE_CLEAN_EXIT
+INFO: [Common 17-206] Exiting Vivado at Wed Dec 23 17:11:52 2026...

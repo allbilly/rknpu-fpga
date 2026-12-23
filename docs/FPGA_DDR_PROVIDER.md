@@ -19,7 +19,9 @@ RTL, program from the service or add a tensor-op interface.
 Load receipt: `build/fpga-ci/ddr-load-20261217T044822Z/load/program.tsv`
 (`PROGRAMMED=1`, `INIT_COMPLETE=1`, `DONE=1`, `USR_ACCESS=5e99f881`,
 `PASS=1`). The script rechecks the bitstream SHA, target, DNA port, raw IDCODE,
-source tag, and before/after IDCODE.
+source tag, and before/after IDCODE. The same image was reloaded volatilely on
+2026-12-23; that fresh receipt is preserved at
+`verification/runs/2026-12-23-ch1-expanded-parity/load/program.tsv`.
 
 ## Command ABI
 
@@ -212,10 +214,20 @@ Hardware:
   and output at `0x7fffff80` through the last line. The 13 provider cases
   also passed; all 19 submissions had status 1812 and ACK. This sampled
   test is separate from the [capacity image sweep](DDR_CAPACITY_FPGA_TEST.md).
+- `build/fpga-ci/ch1-expanded-stories-v3`: 2026-12-23 paired TinyStories-260K
+  F16 smoke on the expanded 2 GiB CH1 service; both phases matched CPU greedy
+  tokens 432 and 383 with logit NMSE 3.70e-7/5.30e-7, 126/126 ACKed
+  submissions at status 1812, direct USB closed cleanly (`failed=false`).
+- `build/fpga-ci/ch1-expanded-parity-v1`: 2026-12-23 `test-matmul` 13/13 PASS
+  plus **86/86** GGML `MUL_MAT` cases PASS on the same loaded image and
+  expanded service; 3,576/3,576 submissions status 1812 and ACKed, 2,169,401
+  direct-USB transfers, bridge QUIT ACK and clean exit.
+- Preserved, indexed evidence for both runs: [2026-12-23 expanded CH1
+  parity](../verification/runs/2026-12-23-ch1-expanded-parity/README.md).
 
 ### Retention for the CH1 boundary run
 
-The latest successful physical run is `build/fpga-ci/ch1-full-v1/`
+The earlier 2 GiB boundary run is `build/fpga-ci/ch1-full-v1/`
 (2026-12-17 23:29–23:30 +0800). Preserve the complete directory and the
 artifacts it depends on when cleaning `build/`:
 
@@ -256,6 +268,39 @@ artifacts it depends on when cleaning `build/`:
 (`hardware_accessed=false`, `loopback=true`), not physical evidence.
 `stories-hw-00449b1` and `parity-usb-86-v1` remain preceding-host physical
 receipts, not replacements for `ch1-full-v1`.
+
+### Retention for the expanded CH1 parity run
+
+The current expanded CH1 physical evidence is
+[verification/runs/2026-12-23-ch1-expanded-parity/](../verification/runs/2026-12-23-ch1-expanded-parity/README.md)
+(2026-12-23 09:03–11:08 UTC). Preserve this indexed bundle and the artifacts
+needed to verify or reproduce it:
+
+- `verification/runs/2026-12-23-ch1-expanded-parity/`: README, `index.json`,
+  `archive_SHA256SUMS`, preflight receipts, volatile-load receipt (`load/`),
+  TinyStories receipts (`stories/`), parity receipts (`parity/`) and image
+  review/timing/DRC excerpts (`image/`).
+- `build/fpga-ci/ch1-expanded-stories-v2/`: volatile-load outputs and
+  `load/program.tsv` (`PASS=1`, tag `5e99f881`). Its first service start
+  refused on a leftover loader-owned `hw_server`; the refusal log is preserved
+  there and in the bundle as an attempt receipt, not a hardware result.
+- `build/fpga-ci/ch1-expanded-stories-v3/`: passing TinyStories run
+  (`run.json`, `cpu.log`, `fpga.log`, `service/`).
+- `build/fpga-ci/ch1-expanded-parity-v1/`: passing 13-case provider run and
+  86-case GGML suite (`run.json`, `test-matmul.log`, `test-backend-ops.log`,
+  `service/`).
+- `build/full512-ddr-preparation/full512-image-prep-v12/` and
+  `build/fpga-bringup/full512-ddr-trained-prep-v6/`: reviewed full512 CH1
+  bitstream (`d627b715…0031`), image review and load template.
+- `build/fpga-ci/stories260K-f16-v1.gguf` (SHA-256 `4cd29bbe…ac21`),
+  `build/fpga-ci/install/` provider binary (`3d073973…f65a`),
+  `build/fpga-ci/llama/` driver binary (`dc8148cc…6b56`) and
+  `build/fpga-ci/usb-python/` PyUSB 1.3.1 path used by `--direct-usb`.
+
+Both runs record Git revision `3dd769f15b40b894e493a8d105dbd1309a52cbcf`
+and per-source hashes in `run.json`; cite those hashes rather than the bare
+revision string. The bitstream SHA-256, target URI, DNA `004E544714C705C`,
+IDCODE `23751093` and `USR_ACCESS=5e99f881` bind the receipts to this image.
 
 ## Limits and explicit failures
 

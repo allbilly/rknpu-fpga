@@ -48,6 +48,11 @@ Some fixture files differ from main. Compare before applying anything.
 * Under `build/fpga-ci/`: `parity-usb-86-v1` passed 86/86 static backend
   cases (3,558 acknowledged jobs, 1 h 58 m). `stories-hw-00449b1` matched
   CPU for TinyStories-260K prefill/decode. Both preceded the CH1 expansion.
+  **2026-12-23 update:** the expanded 2 GiB CH1 FPGA arm passed TinyStories
+  (tokens 432/383) and 86/86 GGML `MUL_MAT` with 3,576 ACKed tasks and clean
+  direct-USB shutdown; see
+  [the indexed evidence](../verification/runs/2026-12-23-ch1-expanded-parity/README.md).
+  The RK3588 `rknpu`/`rocket` arms for three-way parity remain unrun.
   `ch1-full-v1` verified the 2 GiB boundary and 13 provider cases on hardware.
   These are previous-host receipts, not new-PC results. Keep the original
   `build/fpga-ci/ch1-full-v1/`, `build/full512-ddr-preparation/full512-image-prep-v12/`

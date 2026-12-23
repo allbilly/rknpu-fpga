@@ -1,7 +1,7 @@
 # Remaining work and qualification status
 
 Generated from `verification/qualification/manifest.json` by
-`tools/qualification/audit.py --render`. Reviewed 2026-12-22.
+`tools/qualification/audit.py --render`. Reviewed 2026-12-23.
 Do not hand-edit: `make qualification-doc-check` fails on drift.
 
 Inventory of the supported and candidate RK3588 RTL path. Status describes evidence available in this checkout: `qualified_sim` means a checked simulation target covers the listed sources, not that the FPGA or RK silicon is qualified. `candidate` means source-backed but partial. `platform` is FPGA/DDR infrastructure, `experimental` is outside the supported path, and `vendor` is third-party source kept for cross-checking. Every row states what it does not establish.
@@ -275,7 +275,7 @@ The FPGA path must not adopt CPU arithmetic or layout repair from the host runti
 Status: **candidate**; hardware: **documented**.
 
 - TinyStories-260K is one small model, not a general llama.cpp qualification.
-- Hardware parity after CH1 expansion is a separate gate.
+- The 2026-12-23 physical pass is the FPGA TinyStories smoke only; the three-way RK3588 rknpu/rocket arms remain unrun.
 
 Application bring-up path; numerical correctness still comes from the executor rows above.
 
@@ -341,9 +341,9 @@ Kept for arithmetic exploration; promotion requires source evidence, contracts a
 
 ### `expanded-ch1-hardware-parity`
 
-- Requires: YPCB card, cable and the current CH1 bitstream
-- Reason: TinyStories and 86/86 GGML results predate CH1 expansion; the expanded configuration needs its own qualification.
-- Plan: Repeat the documented three-way hardware CI on the expanded CH1 bitstream, preserving bitstream hash, target identity and every receipt.
+- Requires: RK3588 Orange Pi 5 devices/runners for the rknpu and rocket arms plus hosted runner provisioning; the FPGA arm is closed by the 2026-12-23 physical run.
+- Reason: The FPGA arm passed TinyStories and 86/86 GGML MUL_MAT on the expanded 2 GiB CH1 image on 2026-12-23 (verification/runs/2026-12-23-ch1-expanded-parity/), but the documented three-way hardware CI also requires fresh RK3588 rknpu and rocket arms bound to the same candidate pins; those were not run on this FPGA-only setup.
+- Plan: Run the RK3588 rknpu and rocket hardware CI arms at the same freerknpu and llama.cpp revisions and shared inputs, compare per-case coverage, and join them with the preserved FPGA receipts through ci/llama/three_way.py.
 
 ### `pcie-bringup`
 

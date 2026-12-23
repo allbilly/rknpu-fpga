@@ -1,0 +1,53 @@
+{
+  "argv_hw_server": [
+    "/home/fedora/vivado/2026.1/Vivado/bin/hw_server",
+    "-s",
+    "tcp::3125"
+  ],
+  "argv_vivado": [
+    "/home/fedora/vivado/2026.1/Vivado/bin/vivado",
+    "-mode",
+    "batch",
+    "-nojournal",
+    "-nolog",
+    "-notrace",
+    "-source",
+    "/home/fedora/rknpu-fpga/build/fpga-ci/ch1-expanded-stories-v3/service/bridge/bridge.tcl"
+  ],
+  "tcl_sha256": "ab38d086d1fdb2edd0d784c6124b0a35e54e9237b94bd59c320a64d83a5bff66",
+  "ready_marker": "PASS_AUDITED_NATIVE_USER2_BRIDGE_READY",
+  "log": "/home/fedora/rknpu-fpga/build/fpga-ci/ch1-expanded-stories-v3/service/bridge/bridge-stdout.log",
+  "template": "fpga/host/native_rpc.tcl.in",
+  "template_sha256": "bb8450df9ddfb1c796071269f3b3a054659c1d39ae1fb89072dd3f4bed55b84f",
+  "source_tag": {
+    "present": true,
+    "expected_usr_access": "5e99f881"
+  },
+  "hw_server_pid": 2694510,
+  "bridge_pid": 2694609,
+  "ready_file_sha256": "54b0df6f5e96563c0609c8e10cfa66bc39ddc732b30d18295961a64ab47e34b7",
+  "native_link": {
+    "host": "127.0.0.1",
+    "port": 3721,
+    "actual_tck_frequency_hz": 3000000,
+    "actual_period_ns": {
+      "numerator": 1000,
+      "denominator": 3
+    }
+  },
+  "cleanup": {
+    "bridge_quit_ack": true,
+    "bridge_returncode": 0,
+    "bridge_log_sha256": "fe15a8d3f90877f4bd8024360e2a5698720f01980e1d81c0587d887d2746513e",
+    "bridge_clean_exit_marker": true,
+    "bridge_log_tail": "\nopen_hw_manager: Time (s): cpu = 00:01:35 ; elapsed = 00:00:22 . Memory (MB): peak = 2033.555 ; gain = 332.051 ; free physical = 9824 ; free virtual = 48041\nINFO: [Labtools 27-2285] Connecting to hw_server url TCP:localhost:3125\nINFO: [Labtools 27-3415] Connecting to cs_server url TCP:localhost:0\nINFO: [Labtools 27-3417] Launching cs_server...\nINFO: [Labtools 27-2221] Launch Output:\n\n****** Xilinx cs_server v2026.1\n  **** Build Info : #60 | 2026-06-15 19:15 UTC | a9691a9\n    ** Copyright 2017-2022 Xilinx, Inc. All Rights Reserved.\n    ** Copyright 2022-2026 Advanced Micro Devices, Inc. All Rights Reserved.\n\n\n\nconnect_hw_server: Time (s): cpu = 00:00:06 ; elapsed = 00:00:15 . Memory (MB): peak = 2033.555 ; gain = 0.000 ; free physical = 9640 ; free virtual = 47943\nINFO: [Labtoolstcl 44-466] Opening hw_target localhost:3125/xilinx_tcf/Xilinx/80802026a77a01\nINFO: [Labtools 27-1434] Device xc7k480t (JTAG device index = 0) is programmed with a design that has no supported soft debug core(s) in it.\nINFO: [Labtoolstcl 44-464] Closing hw_target localhost:3125/xilinx_tcf/Xilinx/80802026a77a01\nINFO: [Labtoolstcl 44-466] Opening hw_target localhost:3125/xilinx_tcf/Xilinx/80802026a77a01\nINFO: [Labtoolstcl 44-467] Setting hw_target localhost:3125/xilinx_tcf/Xilinx/80802026a77a01 into jtag_mode\nINFO: [Labtoolstcl 44-464] Closing hw_target localhost:3125/xilinx_tcf/Xilinx/80802026a77a01\nPASS_NATIVE_USER2_BRIDGE_CLEAN_EXIT\nINFO: [Common 17-206] Exiting Vivado at Wed Dec 23 17:09:10 2026...\n",
+    "owned_hw_server_exit": -15,
+    "owned_hw_server_forced_termination": false,
+    "hw_server_log_sha256": "6a9c0ef23b7ed2afcef59ac9143005758bd3a8872ac17b4ca61fae48d499dae4"
+  },
+  "bridge_clean_quit": true,
+  "owned_hw_server_stopped": true,
+  "fabric_reset": false,
+  "fabric_programmed": false,
+  "flash_written": false
+}

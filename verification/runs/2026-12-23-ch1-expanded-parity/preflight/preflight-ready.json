@@ -1,0 +1,1324 @@
+{
+  "blockers": [],
+  "cable": {
+    "lines_03fd_0008": [
+      "Bus 001 Device 043: ID 03fd:0008 Xilinx, Inc. Platform Cable USB II"
+    ],
+    "lines_03fd_0013": [],
+    "lsusb_03fd_0008": {
+      "error": null,
+      "lines": [
+        "Bus 001 Device 043: ID 03fd:0008 Xilinx, Inc. Platform Cable USB II"
+      ],
+      "returncode": 0
+    },
+    "lsusb_03fd_0013": {
+      "error": null,
+      "lines": [],
+      "returncode": 1
+    },
+    "lsusb_03fd_all": {
+      "error": null,
+      "lines": [
+        "Bus 001 Device 043: ID 03fd:0008 Xilinx, Inc. Platform Cable USB II"
+      ],
+      "returncode": 0
+    },
+    "reason": "exactly one 03fd:0008 operational DLC10",
+    "stage": "initialized",
+    "usb_node": "/dev/bus/usb/001/043"
+  },
+  "catalog": {
+    "emitted": [
+      {
+        "bitstream_sha256": "73dd0365055b4664c2d8d05af634d05a754cc333808fd2ed1c5d974706c94cf7",
+        "page_names": [
+          "conv_page",
+          "pool_page",
+          "gemm_page",
+          "conv_fp32_page"
+        ],
+        "stamp": "20261109T073000Z"
+      },
+      {
+        "bitstream_sha256": "81eef4cdcf97c3c86f34b4cce64ba3f436c4da22982950ea11e4b31fff674d39",
+        "page_names": [
+          "conv_page",
+          "pool_page",
+          "gemm_page",
+          "conv_fp32_page",
+          "conv_k5_page",
+          "conv_c16_page"
+        ],
+        "stamp": "20261109T160627Z"
+      }
+    ],
+    "preferred": {
+      "bitstream": "/home/fedora/rknpu-fpga/build/jtag-dual-image/20261109T160627Z/implementation/rk_jtag_dual.bit",
+      "bitstream_bytes": 18735215,
+      "bitstream_sha256": "81eef4cdcf97c3c86f34b4cce64ba3f436c4da22982950ea11e4b31fff674d39",
+      "page_gate_sha256": "39be1aa074d849de39ee01b1457393d86b57ecc16a66c1d9aff784c0c7e0df05",
+      "page_gate_source": "/home/fedora/rknpu-fpga/build/jtag-dual-image/20261109T160627Z/build.tcl",
+      "page_names": [
+        "conv_page",
+        "pool_page",
+        "gemm_page",
+        "conv_fp32_page",
+        "conv_k5_page",
+        "conv_c16_page"
+      ],
+      "pages": [
+        {
+          "base": 32768,
+          "identity": 1380664147,
+          "name": "conv_page"
+        },
+        {
+          "base": 36864,
+          "identity": 1380667472,
+          "name": "pool_page"
+        },
+        {
+          "base": 40960,
+          "identity": 1380664141,
+          "name": "gemm_page"
+        },
+        {
+          "base": 45056,
+          "identity": 1380664341,
+          "name": "conv_fp32_page"
+        },
+        {
+          "base": 49152,
+          "identity": 1380664342,
+          "name": "conv_k5_page"
+        },
+        {
+          "base": 53248,
+          "identity": 1380664343,
+          "name": "conv_c16_page"
+        }
+      ],
+      "part": "xc7k480tffg1156-2",
+      "receipt": "/home/fedora/rknpu-fpga/build/jtag-dual-image/20261109T160627Z/inputs.json",
+      "receipt_sha256": "574c727ca0a8ebe4940bb8f1401e8316ac6903abc932e753415281e6d48c3f9f",
+      "reports": {
+        "drc_rows": [
+          "| CHECK-3   | Warning  | Report rule limit reached  | 2      |",
+          "| DPIP-1    | Warning  | Input pipelining           | 12     |",
+          "| DPOP-1    | Warning  | PREG Output pipelining     | 6      |",
+          "| DPOP-2    | Warning  | MREG Output pipelining     | 6      |",
+          "| REQP-1839 | Warning  | RAMB36 async control check | 20     |",
+          "| REQP-1840 | Warning  | RAMB18 async control check | 20     |"
+        ],
+        "ramb36e1": 19,
+        "timing_met": true,
+        "whs_ns": 0.054,
+        "wns_ns": 3.952
+      },
+      "source_freshness": {
+        "changed": [
+          "fpga/jtag_dual.xdc",
+          "fpga/ypcb_dual_endpoint_top.sv",
+          "rtl/cmac/rk_cmac_gemm_axi.sv",
+          "rtl/cmac/rk_cmac_job_control.sv"
+        ],
+        "changed_count": 4,
+        "current_tree_matches_image_sources": false,
+        "files_recorded": 73,
+        "matched": 69,
+        "missing": [],
+        "missing_count": 0
+      },
+      "stamp": "20261109T160627Z",
+      "top": "ypcb_jtag_dual_top"
+    },
+    "preferred_modes": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6
+    ],
+    "rejected_count": 10,
+    "root": "/home/fedora/rknpu-fpga/build/jtag-dual-image"
+  },
+  "command": [
+    "/home/linuxbrew/.linuxbrew/opt/python@3.14/bin/python3.14",
+    "/home/fedora/rknpu-fpga/tools/host/jtag_preflight.py",
+    "--out",
+    "/tmp/opencode/preflight-20261223T090217Z"
+  ],
+  "configuration_written": false,
+  "environment": {
+    "cwd": "/home/fedora/rknpu-fpga",
+    "host": "fedora",
+    "python": "3.14.5"
+  },
+  "fabric_programmed": false,
+  "fabric_reset": false,
+  "finished_utc": "2026-12-23T09:02:32Z",
+  "firmware_loaded": false,
+  "flash_written": false,
+  "hardware_accessed": false,
+  "hw_server_started": false,
+  "image_inventory": [
+    {
+      "entries": [
+        {
+          "bitstreams": [
+            {
+              "bytes": 18735215,
+              "file": "/home/fedora/rknpu-fpga/build/jtag-dual-image/20261109T001500Z/implementation/rk_jtag_dual.bit",
+              "sha256": "f53ae24a241972113201e8c4f0d3de0ff845d6f7f5128935327e2277439b02e1"
+            }
+          ],
+          "directory": "/home/fedora/rknpu-fpga/build/jtag-dual-image/20261109T001500Z",
+          "name": "20261109T001500Z",
+          "page_gate": null,
+          "page_gate_error": "/home/fedora/rknpu-fpga/build/jtag-dual-image/20261109T001500Z/build.tcl: expected exactly one page-presence gate",
+          "receipts": [
+            {
+              "bitstream_emitted": true,
+              "hardware_accessed": false,
+              "part": "xc7k480tffg1156-2",
+              "profile": "ypcb_jtag_dual",
+              "receipt": "inputs.json",
+              "sha256": "4d21ca3cf6f71cb63c674f8e409ab0c6d119da2821acc12af314db61a7c4541b",
+              "status": "PASS",
+              "top": "ypcb_jtag_dual_top"
+            }
+          ]
+        },
+        {
+          "bitstreams": [
+            {
+              "bytes": 18735215,
+              "file": "/home/fedora/rknpu-fpga/build/jtag-dual-image/20261109T031500Z/implementation/rk_jtag_dual.bit",
+              "sha256": "ef2808970fb67799612dedc2bdfa46f2a0e2f2ccc9f202152d5b6234c3631142"
+            }
+          ],
+          "directory": "/home/fedora/rknpu-fpga/build/jtag-dual-image/20261109T031500Z",
+          "name": "20261109T031500Z",
+          "page_gate": null,
+          "page_gate_error": "/home/fedora/rknpu-fpga/build/jtag-dual-image/20261109T031500Z/build.tcl: expected exactly one page-presence gate",
+          "receipts": [
+            {
+              "bitstream_emitted": false,
+              "hardware_accessed": false,
+              "part": "xc7k480tffg1156-2",
+              "profile": "ypcb_jtag_dual",
+              "receipt": "inputs.json",
+              "sha256": "91091707d80a2dd387a941602e59498165c32c37d7991691cced38a6a9da380e",
+              "status": "RUNNING",
+              "top": "ypcb_jtag_dual_top"
+            }
+          ]
+        },
+        {
+          "bitstreams": [
+            {
+              "bytes": 18735215,
+              "file": "/home/fedora/rknpu-fpga/build/jtag-dual-image/20261109T040000Z/implementation/rk_jtag_dual.bit",
+              "sha256": "4e8880d9b3c9a52086ad7173630b781824ec0aa660905f5b35c68c13fe21c8bb"
+            }
+          ],
+          "directory": "/home/fedora/rknpu-fpga/build/jtag-dual-image/20261109T040000Z",
+          "name": "20261109T040000Z",
+          "page_gate": null,
+          "page_gate_error": "/home/fedora/rknpu-fpga/build/jtag-dual-image/20261109T040000Z/build.tcl: expected exactly one page-presence gate",
+          "receipts": [
+            {
+              "bitstream_emitted": true,
+              "hardware_accessed": false,
+              "part": "xc7k480tffg1156-2",
+              "profile": "ypcb_jtag_dual",
+              "receipt": "inputs.json",
+              "sha256": "0dc84337f1ef19b362eaa2008e205848cb06961eb62de07cb16cd71cdc43065b",
+              "status": "PASS",
+              "top": "ypcb_jtag_dual_top"
+            }
+          ]
+        },
+        {
+          "bitstreams": [
+            {
+              "bytes": 18735215,
+              "file": "/home/fedora/rknpu-fpga/build/jtag-dual-image/20261109T043000Z/implementation/rk_jtag_dual.bit",
+              "sha256": "f86d4d9cda6d56582c18a49adb1566acb595c75ad2f5d6d9a957ad98c7f31416"
+            }
+          ],
+          "directory": "/home/fedora/rknpu-fpga/build/jtag-dual-image/20261109T043000Z",
+          "name": "20261109T043000Z",
+          "page_gate": null,
+          "page_gate_error": "/home/fedora/rknpu-fpga/build/jtag-dual-image/20261109T043000Z/build.tcl: expected exactly one page-presence gate",
+          "receipts": [
+            {
+              "bitstream_emitted": true,
+              "hardware_accessed": false,
+              "part": "xc7k480tffg1156-2",
+              "profile": "ypcb_jtag_dual",
+              "receipt": "inputs.json",
+              "sha256": "e0b6360a9912f16f15eddba946f4c760dcef4927f30ec4aa33caa21ea0e30f85",
+              "status": "PASS",
+              "top": "ypcb_jtag_dual_top"
+            }
+          ]
+        },
+        {
+          "bitstreams": [
+            {
+              "bytes": 18735215,
+              "file": "/home/fedora/rknpu-fpga/build/jtag-dual-image/20261109T062000Z/implementation/rk_jtag_dual.bit",
+              "sha256": "c849a69c5e3ca16687c1b63a7b9bec8fcfc6c4f914087a93f059048a4c02061e"
+            }
+          ],
+          "directory": "/home/fedora/rknpu-fpga/build/jtag-dual-image/20261109T062000Z",
+          "name": "20261109T062000Z",
+          "page_gate": null,
+          "page_gate_error": "/home/fedora/rknpu-fpga/build/jtag-dual-image/20261109T062000Z/build.tcl: expected exactly one page-presence gate",
+          "receipts": [
+            {
+              "bitstream_emitted": true,
+              "hardware_accessed": false,
+              "part": "xc7k480tffg1156-2",
+              "profile": "ypcb_jtag_dual",
+              "receipt": "inputs.json",
+              "sha256": "8092eb24ae2423f6778885b21520f77ec8410d1fa5aa18a69e5b5f1482a66a1b",
+              "status": "PASS",
+              "top": "ypcb_jtag_dual_top"
+            }
+          ]
+        },
+        {
+          "bitstreams": [
+            {
+              "bytes": 18735215,
+              "file": "/home/fedora/rknpu-fpga/build/jtag-dual-image/20261109T073000Z/implementation/rk_jtag_dual.bit",
+              "sha256": "73dd0365055b4664c2d8d05af634d05a754cc333808fd2ed1c5d974706c94cf7"
+            }
+          ],
+          "directory": "/home/fedora/rknpu-fpga/build/jtag-dual-image/20261109T073000Z",
+          "name": "20261109T073000Z",
+          "page_gate": [
+            "conv_page",
+            "pool_page",
+            "gemm_page",
+            "conv_fp32_page"
+          ],
+          "receipts": [
+            {
+              "bitstream_emitted": true,
+              "hardware_accessed": false,
+              "part": "xc7k480tffg1156-2",
+              "profile": "ypcb_jtag_dual",
+              "receipt": "inputs.json",
+              "sha256": "52e69ae423d790f0b048d38d38475b92d3fd98c6f068ede17223e6d53d6929a3",
+              "status": "PASS",
+              "top": "ypcb_jtag_dual_top"
+            }
+          ]
+        },
+        {
+          "bitstreams": [],
+          "directory": "/home/fedora/rknpu-fpga/build/jtag-dual-image/20261109T120000Z",
+          "name": "20261109T120000Z",
+          "page_gate": [
+            "conv_page",
+            "pool_page",
+            "gemm_page",
+            "conv_fp32_page",
+            "conv_k5_page",
+            "conv_c16_page"
+          ],
+          "receipts": [
+            {
+              "bitstream_emitted": false,
+              "hardware_accessed": false,
+              "part": "xc7k480tffg1156-2",
+              "profile": "ypcb_jtag_dual",
+              "receipt": "inputs.json",
+              "sha256": "4bc15e5c620beafa4d20deddf9c723b3e60cbc71ecc660b93ceb22637289ecf1",
+              "status": "FAIL",
+              "top": "ypcb_jtag_dual_top"
+            }
+          ]
+        },
+        {
+          "bitstreams": [],
+          "directory": "/home/fedora/rknpu-fpga/build/jtag-dual-image/20261109T140000Z",
+          "name": "20261109T140000Z",
+          "page_gate": [
+            "conv_page",
+            "pool_page",
+            "gemm_page",
+            "conv_fp32_page",
+            "conv_k5_page",
+            "conv_c16_page"
+          ],
+          "receipts": [
+            {
+              "bitstream_emitted": false,
+              "hardware_accessed": false,
+              "part": "xc7k480tffg1156-2",
+              "profile": "ypcb_jtag_dual",
+              "receipt": "inputs.json",
+              "sha256": "a18b94c572200538cd3b8f8ee57c51428590eeb4293ff7e37de74546ff458e9f",
+              "status": "FAIL",
+              "top": "ypcb_jtag_dual_top"
+            }
+          ]
+        },
+        {
+          "bitstreams": [],
+          "directory": "/home/fedora/rknpu-fpga/build/jtag-dual-image/20261109T160000Z",
+          "name": "20261109T160000Z",
+          "page_gate": [
+            "conv_page",
+            "pool_page",
+            "gemm_page",
+            "conv_fp32_page",
+            "conv_k5_page",
+            "conv_c16_page"
+          ],
+          "receipts": [
+            {
+              "bitstream_emitted": false,
+              "hardware_accessed": false,
+              "part": "xc7k480tffg1156-2",
+              "profile": "ypcb_jtag_dual",
+              "receipt": "inputs.json",
+              "sha256": "db502ccb0700b50f86b3aba319f444fe293b75e5fdeb2e0d1f1801646867a6a3",
+              "status": "FAIL",
+              "top": "ypcb_jtag_dual_top"
+            }
+          ]
+        },
+        {
+          "bitstreams": [
+            {
+              "bytes": 18735215,
+              "file": "/home/fedora/rknpu-fpga/build/jtag-dual-image/20261109T160627Z/implementation/rk_jtag_dual.bit",
+              "sha256": "81eef4cdcf97c3c86f34b4cce64ba3f436c4da22982950ea11e4b31fff674d39"
+            }
+          ],
+          "directory": "/home/fedora/rknpu-fpga/build/jtag-dual-image/20261109T160627Z",
+          "name": "20261109T160627Z",
+          "page_gate": [
+            "conv_page",
+            "pool_page",
+            "gemm_page",
+            "conv_fp32_page",
+            "conv_k5_page",
+            "conv_c16_page"
+          ],
+          "receipts": [
+            {
+              "bitstream_emitted": true,
+              "hardware_accessed": false,
+              "part": "xc7k480tffg1156-2",
+              "profile": "ypcb_jtag_dual",
+              "receipt": "inputs.json",
+              "sha256": "574c727ca0a8ebe4940bb8f1401e8316ac6903abc932e753415281e6d48c3f9f",
+              "source_match": true,
+              "status": "PASS",
+              "top": "ypcb_jtag_dual_top"
+            }
+          ]
+        },
+        {
+          "bitstreams": [],
+          "directory": "/home/fedora/rknpu-fpga/build/jtag-dual-image/20261109T180000Z",
+          "name": "20261109T180000Z",
+          "page_gate": [
+            "conv_page",
+            "pool_page",
+            "gemm_page",
+            "conv_fp32_page",
+            "conv_k5_page",
+            "conv_c16_page"
+          ],
+          "receipts": [
+            {
+              "bitstream_emitted": false,
+              "hardware_accessed": false,
+              "part": "xc7k480tffg1156-2",
+              "profile": "ypcb_jtag_dual",
+              "receipt": "inputs.json",
+              "sha256": "d2d454777b054000f0aec7e7cbe6ac4d1bac10d45c02b5929a7aaed5ef5a0513",
+              "status": "FAIL",
+              "top": "ypcb_jtag_dual_top"
+            }
+          ]
+        },
+        {
+          "bitstreams": [],
+          "directory": "/home/fedora/rknpu-fpga/build/jtag-dual-image/20261109T200000Z",
+          "name": "20261109T200000Z",
+          "page_gate": [
+            "conv_page",
+            "pool_page",
+            "gemm_page",
+            "conv_fp32_page",
+            "conv_k5_page",
+            "conv_c16_page"
+          ],
+          "receipts": [
+            {
+              "bitstream_emitted": false,
+              "hardware_accessed": false,
+              "part": "xc7k480tffg1156-2",
+              "profile": "ypcb_jtag_dual",
+              "receipt": "inputs.json",
+              "sha256": "8b7d9b32dd04c73d02c9a6e6c48511adeb3ae3d70a1a8da26e692a1287bfc8ea",
+              "status": "RUNNING",
+              "top": "ypcb_jtag_dual_top"
+            }
+          ]
+        }
+      ],
+      "exists": true,
+      "root": "/home/fedora/rknpu-fpga/build/jtag-dual-image"
+    },
+    {
+      "entries": [
+        {
+          "bitstreams": [],
+          "directory": "/home/fedora/rknpu-fpga/build/host-jtag-preparation/1792954325220217881",
+          "name": "1792954325220217881",
+          "page_gate": null,
+          "page_gate_error": "/home/fedora/rknpu-fpga/build/host-jtag-preparation/1792954325220217881/build.tcl: expected exactly one page-presence gate",
+          "receipts": [
+            {
+              "bitstream_emitted": false,
+              "part": "xc7k480tffg1156-2",
+              "profile": "host-jtag-ew-bram",
+              "receipt": "report.json",
+              "sha256": "9c118a4233e17befc3ff6bf6b2c578e416200ce96b0694afb606b5e16344484a",
+              "status": "PREPARED_HOST_JTAG_EW_ONLY"
+            }
+          ]
+        },
+        {
+          "bitstreams": [],
+          "directory": "/home/fedora/rknpu-fpga/build/host-jtag-preparation/1792955089950486583",
+          "name": "1792955089950486583",
+          "page_gate": null,
+          "page_gate_error": "/home/fedora/rknpu-fpga/build/host-jtag-preparation/1792955089950486583/build.tcl: expected exactly one page-presence gate",
+          "receipts": [
+            {
+              "bitstream_emitted": false,
+              "part": "xc7k480tffg1156-2",
+              "profile": "host-jtag-ew-bram",
+              "receipt": "report.json",
+              "sha256": "b6f63ade9e0d06d8423fd3a52d4386da913e3b5da1bc0eb8f373aa2197317d4d",
+              "status": "PREPARED_HOST_JTAG_EW_ONLY"
+            }
+          ]
+        },
+        {
+          "bitstreams": [],
+          "directory": "/home/fedora/rknpu-fpga/build/host-jtag-preparation/1792955497024269225",
+          "name": "1792955497024269225",
+          "page_gate": null,
+          "page_gate_error": "/home/fedora/rknpu-fpga/build/host-jtag-preparation/1792955497024269225/build.tcl: expected exactly one page-presence gate",
+          "receipts": [
+            {
+              "bitstream_emitted": false,
+              "part": "xc7k480tffg1156-2",
+              "profile": "host-jtag-ew-bram",
+              "receipt": "report.json",
+              "sha256": "191dc4ae26af2925e60afe276c1b11353cf52a2484020a03158beada8d83180d",
+              "status": "PREPARED_HOST_JTAG_EW_ONLY"
+            }
+          ]
+        },
+        {
+          "bitstreams": [],
+          "directory": "/home/fedora/rknpu-fpga/build/host-jtag-preparation/1792958282044271694",
+          "name": "1792958282044271694",
+          "page_gate": null,
+          "page_gate_error": "/home/fedora/rknpu-fpga/build/host-jtag-preparation/1792958282044271694/build.tcl: expected exactly one page-presence gate",
+          "receipts": [
+            {
+              "bitstream_emitted": false,
+              "part": "xc7k480tffg1156-2",
+              "profile": "host-jtag-ew-bram",
+              "receipt": "report.json",
+              "sha256": "296a8932e92cbed7116246364ef82e020c2bd2525c9681142acca11844406053",
+              "status": "PREPARED_HOST_JTAG_EW_ONLY"
+            }
+          ]
+        },
+        {
+          "bitstreams": [],
+          "directory": "/home/fedora/rknpu-fpga/build/host-jtag-preparation/1792961642800502127",
+          "name": "1792961642800502127",
+          "page_gate": null,
+          "page_gate_error": "/home/fedora/rknpu-fpga/build/host-jtag-preparation/1792961642800502127/build.tcl: expected exactly one page-presence gate",
+          "receipts": [
+            {
+              "bitstream_emitted": false,
+              "part": "xc7k480tffg1156-2",
+              "profile": "host-jtag-ew-bram",
+              "receipt": "report.json",
+              "sha256": "5191b57b3ea9661162094045c6df61ac33db551570231317bd154dcf25404eb5",
+              "status": "PREPARED_HOST_JTAG_EW_ONLY"
+            }
+          ]
+        },
+        {
+          "bitstreams": [],
+          "directory": "/home/fedora/rknpu-fpga/build/host-jtag-preparation/1792967662198630675",
+          "name": "1792967662198630675",
+          "page_gate": null,
+          "page_gate_error": "/home/fedora/rknpu-fpga/build/host-jtag-preparation/1792967662198630675/build.tcl: expected exactly one page-presence gate",
+          "receipts": [
+            {
+              "bitstream_emitted": false,
+              "part": "xc7k480tffg1156-2",
+              "profile": "host-jtag-ew-bram",
+              "receipt": "report.json",
+              "sha256": "19280d025bdec3ccd500fdbf89710245ee370b6daa2f3525d9fcbb0207bb29df",
+              "status": "PREPARED_HOST_JTAG_EW_ONLY"
+            }
+          ]
+        },
+        {
+          "bitstreams": [],
+          "directory": "/home/fedora/rknpu-fpga/build/host-jtag-preparation/1793028398739480314",
+          "name": "1793028398739480314",
+          "page_gate": null,
+          "page_gate_error": "/home/fedora/rknpu-fpga/build/host-jtag-preparation/1793028398739480314/build.tcl: expected exactly one page-presence gate",
+          "receipts": [
+            {
+              "bitstream_emitted": false,
+              "part": "xc7k480tffg1156-2",
+              "profile": "host-jtag-ew-bram",
+              "receipt": "report.json",
+              "sha256": "5924011453869d9cf4fbe7fbd0135a783d481a0f5170be726b85bda6b9a1991c",
+              "status": "PREPARED_HOST_JTAG_EW_ONLY"
+            }
+          ]
+        },
+        {
+          "bitstreams": [],
+          "directory": "/home/fedora/rknpu-fpga/build/host-jtag-preparation/1793029573705453757",
+          "name": "1793029573705453757",
+          "page_gate": null,
+          "page_gate_error": "/home/fedora/rknpu-fpga/build/host-jtag-preparation/1793029573705453757/build.tcl: expected exactly one page-presence gate",
+          "receipts": [
+            {
+              "bitstream_emitted": false,
+              "part": "xc7k480tffg1156-2",
+              "profile": "host-jtag-ew-bram",
+              "receipt": "report.json",
+              "sha256": "e4898e31e6b7dd9d5787e5080b353b42faabc372250a550e1b7dafffd918d83f",
+              "status": "PREPARED_HOST_JTAG_EW_ONLY"
+            }
+          ]
+        },
+        {
+          "bitstreams": [],
+          "directory": "/home/fedora/rknpu-fpga/build/host-jtag-preparation/20261109T210015Z",
+          "name": "20261109T210015Z",
+          "page_gate": null,
+          "page_gate_error": "/home/fedora/rknpu-fpga/build/host-jtag-preparation/20261109T210015Z/build.tcl: expected exactly one page-presence gate",
+          "receipts": [
+            {
+              "bitstream_emitted": false,
+              "part": "xc7k480tffg1156-2",
+              "profile": "host-jtag-ew-bram",
+              "receipt": "report.json",
+              "sha256": "65095e5273cce0467b31189f5ffe7d3111d4f95653e97365cfce89d3653ca625",
+              "status": "PREPARED_HOST_JTAG_EW_ONLY"
+            }
+          ]
+        },
+        {
+          "bitstreams": [
+            {
+              "bytes": 18735213,
+              "file": "/home/fedora/rknpu-fpga/build/host-jtag-preparation/20261109T210015Z-emission/bitstream/host-user2-ew.bit",
+              "sha256": "b373ee7000cf23b727a06743b0025760610b6eba6a441af14725a1bfcf75f59a"
+            }
+          ],
+          "directory": "/home/fedora/rknpu-fpga/build/host-jtag-preparation/20261109T210015Z-emission",
+          "name": "20261109T210015Z-emission",
+          "page_gate": null,
+          "receipts": [
+            {
+              "note": "emission receipt (not a prepare-package JSON)",
+              "receipt": "REBUILD_RECEIPT.md",
+              "sha256": "1d35159595ffd07f41190e23567183eff4bef32a000a2b6f7db861451debf018"
+            }
+          ]
+        }
+      ],
+      "exists": true,
+      "root": "/home/fedora/rknpu-fpga/build/host-jtag-preparation"
+    },
+    {
+      "entries": [
+        {
+          "bitstreams": [],
+          "directory": "/home/fedora/rknpu-fpga/build/pooling-image/20261111T0027Z",
+          "name": "20261111T0027Z",
+          "page_gate": null,
+          "receipts": []
+        },
+        {
+          "bitstreams": [],
+          "directory": "/home/fedora/rknpu-fpga/build/pooling-image/20261111T0042Z",
+          "name": "20261111T0042Z",
+          "page_gate": null,
+          "receipts": []
+        },
+        {
+          "bitstreams": [],
+          "directory": "/home/fedora/rknpu-fpga/build/pooling-image/20261111T0116Z",
+          "name": "20261111T0116Z",
+          "page_gate": null,
+          "receipts": []
+        },
+        {
+          "bitstreams": [],
+          "directory": "/home/fedora/rknpu-fpga/build/pooling-image/20261111T0200Z",
+          "name": "20261111T0200Z",
+          "page_gate": null,
+          "receipts": []
+        },
+        {
+          "bitstreams": [],
+          "directory": "/home/fedora/rknpu-fpga/build/pooling-image/20261111T0235Z",
+          "name": "20261111T0235Z",
+          "page_gate": null,
+          "receipts": []
+        },
+        {
+          "bitstreams": [],
+          "directory": "/home/fedora/rknpu-fpga/build/pooling-image/ooc-fit",
+          "name": "ooc-fit",
+          "page_gate": null,
+          "receipts": []
+        },
+        {
+          "bitstreams": [],
+          "directory": "/home/fedora/rknpu-fpga/build/pooling-image/render-check",
+          "name": "render-check",
+          "page_gate": null,
+          "page_gate_error": "/home/fedora/rknpu-fpga/build/pooling-image/render-check/build.tcl: expected exactly one page-presence gate",
+          "receipts": [
+            {
+              "bitstream_emitted": false,
+              "hardware_accessed": false,
+              "part": "xc7k480tffg1156-2",
+              "profile": "ypcb_ppu_corpus",
+              "receipt": "inputs.json",
+              "sha256": "0ba31fac4d2b8ddbad1bae650ba89e0979dc6ba1495c37a6ef823d5be79acbdd",
+              "top": "ypcb_ppu_corpus_jtag_top"
+            }
+          ]
+        },
+        {
+          "bitstreams": [],
+          "directory": "/home/fedora/rknpu-fpga/build/pooling-image/sim-debug-global",
+          "name": "sim-debug-global",
+          "page_gate": null,
+          "receipts": [
+            {
+              "bitstream_emitted": false,
+              "hardware_accessed": false,
+              "receipt": "report.json",
+              "sha256": "479d38f5ab295edd4f4b25bf498bb8996b178e0deda8e9e09b22a45ffd2f2ce5",
+              "status": "PASS"
+            }
+          ]
+        },
+        {
+          "bitstreams": [],
+          "directory": "/home/fedora/rknpu-fpga/build/pooling-image/sim-iverilog-20261111T152253Z",
+          "name": "sim-iverilog-20261111T152253Z",
+          "page_gate": null,
+          "receipts": [
+            {
+              "bitstream_emitted": false,
+              "hardware_accessed": false,
+              "receipt": "report.json",
+              "sha256": "9a279ddc35272de498c94a4df2e7d7d8dce4829d3970f89148a55602a1900a52",
+              "source_match": true,
+              "status": "PASS"
+            }
+          ]
+        },
+        {
+          "bitstreams": [],
+          "directory": "/home/fedora/rknpu-fpga/build/pooling-image/sim-iverilog-20261222T062507Z",
+          "name": "sim-iverilog-20261222T062507Z",
+          "page_gate": null,
+          "receipts": [
+            {
+              "bitstream_emitted": false,
+              "hardware_accessed": false,
+              "receipt": "report.json",
+              "sha256": "b677125e766e8cfd8220410e7d4d48bb4da66f3550b0f526ace688b08aeb2137",
+              "source_match": true,
+              "status": "PASS"
+            }
+          ]
+        },
+        {
+          "bitstreams": [],
+          "directory": "/home/fedora/rknpu-fpga/build/pooling-image/sim-iverilog-20261222T065240Z",
+          "name": "sim-iverilog-20261222T065240Z",
+          "page_gate": null,
+          "receipts": [
+            {
+              "bitstream_emitted": false,
+              "hardware_accessed": false,
+              "receipt": "report.json",
+              "sha256": "27f31c4199d1e7e1ce90a98e33d3e973fba858f8c031e0a606967f4af8359871",
+              "source_match": true,
+              "status": "PASS"
+            }
+          ]
+        },
+        {
+          "bitstreams": [],
+          "directory": "/home/fedora/rknpu-fpga/build/pooling-image/sim-iverilog-all1",
+          "name": "sim-iverilog-all1",
+          "page_gate": null,
+          "receipts": [
+            {
+              "bitstream_emitted": false,
+              "hardware_accessed": false,
+              "receipt": "report.json",
+              "sha256": "8f6205abbbc7d92de8459f85c264ada5165a3dc3188d3ee806f2d38ea2ffdd9d",
+              "status": "PASS"
+            }
+          ]
+        },
+        {
+          "bitstreams": [],
+          "directory": "/home/fedora/rknpu-fpga/build/pooling-image/sim-verilator-20261111T152253Z",
+          "name": "sim-verilator-20261111T152253Z",
+          "page_gate": null,
+          "receipts": [
+            {
+              "bitstream_emitted": false,
+              "hardware_accessed": false,
+              "receipt": "report.json",
+              "sha256": "d48f9b773ed2516f5b4b0796330b2ace61d787ffb94f65c364ca6f2fed5a174f",
+              "source_match": true,
+              "status": "PASS"
+            }
+          ]
+        },
+        {
+          "bitstreams": [],
+          "directory": "/home/fedora/rknpu-fpga/build/pooling-image/sim-verilator-20261222T062507Z",
+          "name": "sim-verilator-20261222T062507Z",
+          "page_gate": null,
+          "receipts": [
+            {
+              "bitstream_emitted": false,
+              "hardware_accessed": false,
+              "receipt": "report.json",
+              "sha256": "7c7a92147a220af46de2e6cc52779378cf89600dc7a925cd7be8623ba1df9961",
+              "source_match": true,
+              "status": "PASS"
+            }
+          ]
+        },
+        {
+          "bitstreams": [],
+          "directory": "/home/fedora/rknpu-fpga/build/pooling-image/sim-verilator-20261222T065240Z",
+          "name": "sim-verilator-20261222T065240Z",
+          "page_gate": null,
+          "receipts": [
+            {
+              "bitstream_emitted": false,
+              "hardware_accessed": false,
+              "receipt": "report.json",
+              "sha256": "2e0532c6df8d0c3cf17f9da112a09b28fc6e1511ce18f91bdb857a4c584caced",
+              "source_match": true,
+              "status": "PASS"
+            }
+          ]
+        },
+        {
+          "bitstreams": [],
+          "directory": "/home/fedora/rknpu-fpga/build/pooling-image/sim-verilator-all1",
+          "name": "sim-verilator-all1",
+          "page_gate": null,
+          "receipts": [
+            {
+              "bitstream_emitted": false,
+              "hardware_accessed": false,
+              "receipt": "report.json",
+              "sha256": "1255b9f8be82b5ee7bc674e84ed70b6ed0b8909b913bc80634a9819b0f78e2f3",
+              "source_match": true,
+              "status": "PASS"
+            }
+          ]
+        },
+        {
+          "bitstreams": [],
+          "directory": "/home/fedora/rknpu-fpga/build/pooling-image/synth-20261109T211339Z-aborted-quota-bug",
+          "name": "synth-20261109T211339Z-aborted-quota-bug",
+          "page_gate": null,
+          "receipts": [
+            {
+              "bitstream_emitted": false,
+              "hardware_accessed": false,
+              "part": "xc7k480tffg1156-2",
+              "profile": "ypcb_ppu_corpus",
+              "receipt": "inputs.json",
+              "sha256": "aebe049e80b35d1e80994b89b18cbf4d3c6f3be9b641865cc56783eec5ebd267",
+              "status": "RUNNING",
+              "top": "ypcb_ppu_corpus_jtag_top"
+            }
+          ]
+        },
+        {
+          "bitstreams": [],
+          "directory": "/home/fedora/rknpu-fpga/build/pooling-image/synth-20261109T214012Z",
+          "name": "synth-20261109T214012Z",
+          "page_gate": null,
+          "receipts": [
+            {
+              "bitstream_emitted": false,
+              "hardware_accessed": false,
+              "part": "xc7k480tffg1156-2",
+              "profile": "ypcb_ppu_corpus",
+              "receipt": "inputs.json",
+              "sha256": "7df8b445af32756d600c89684d2d9d4a137f3e6c792cb8e8b8c57630bcf70318",
+              "source_match": true,
+              "status": "FAIL",
+              "top": "ypcb_ppu_corpus_jtag_top"
+            }
+          ]
+        },
+        {
+          "bitstreams": [],
+          "directory": "/home/fedora/rknpu-fpga/build/pooling-image/synth-20261109T215639Z",
+          "name": "synth-20261109T215639Z",
+          "page_gate": null,
+          "receipts": [
+            {
+              "bitstream_emitted": false,
+              "hardware_accessed": false,
+              "part": "xc7k480tffg1156-2",
+              "profile": "ypcb_ppu_corpus",
+              "receipt": "inputs.json",
+              "sha256": "26ffad2f49f159517d57a84f35bb1f89f96d7fa6bf101f1c19f517c2b03be7e7",
+              "source_match": true,
+              "status": "FAIL",
+              "top": "ypcb_ppu_corpus_jtag_top"
+            }
+          ]
+        },
+        {
+          "bitstreams": [],
+          "directory": "/home/fedora/rknpu-fpga/build/pooling-image/synth-20261109T223653Z",
+          "name": "synth-20261109T223653Z",
+          "page_gate": null,
+          "receipts": [
+            {
+              "bitstream_emitted": false,
+              "hardware_accessed": false,
+              "part": "xc7k480tffg1156-2",
+              "profile": "ypcb_ppu_corpus",
+              "receipt": "inputs.json",
+              "sha256": "f84c6fc0ee16b94a825b34c35b3aa05c29f4da22967b692dc558fa2f822d8998",
+              "source_match": true,
+              "status": "FAIL",
+              "top": "ypcb_ppu_corpus_jtag_top"
+            }
+          ]
+        },
+        {
+          "bitstreams": [],
+          "directory": "/home/fedora/rknpu-fpga/build/pooling-image/synth-20261109T224113Z",
+          "name": "synth-20261109T224113Z",
+          "page_gate": null,
+          "receipts": [
+            {
+              "bitstream_emitted": false,
+              "hardware_accessed": false,
+              "part": "xc7k480tffg1156-2",
+              "profile": "ypcb_ppu_corpus",
+              "receipt": "inputs.json",
+              "sha256": "f59279e9bc54b13bf99ee834b56dcbb2040bc337d3bd556d7fe7053a50c55d7a",
+              "source_match": true,
+              "status": "FAIL",
+              "top": "ypcb_ppu_corpus_jtag_top"
+            }
+          ]
+        },
+        {
+          "bitstreams": [],
+          "directory": "/home/fedora/rknpu-fpga/build/pooling-image/synth-20261109T224337Z",
+          "name": "synth-20261109T224337Z",
+          "page_gate": null,
+          "receipts": [
+            {
+              "bitstream_emitted": false,
+              "hardware_accessed": false,
+              "part": "xc7k480tffg1156-2",
+              "profile": "ypcb_ppu_corpus",
+              "receipt": "inputs.json",
+              "sha256": "17100191402228f25602a0d8b11fa23168df4a3b69d89aba0afa89b020b75458",
+              "source_match": true,
+              "status": "FAIL",
+              "top": "ypcb_ppu_corpus_jtag_top"
+            }
+          ]
+        },
+        {
+          "bitstreams": [],
+          "directory": "/home/fedora/rknpu-fpga/build/pooling-image/synth-20261110T141422Z",
+          "name": "synth-20261110T141422Z",
+          "page_gate": null,
+          "receipts": [
+            {
+              "bitstream_emitted": false,
+              "hardware_accessed": false,
+              "part": "xc7k480tffg1156-2",
+              "profile": "ypcb_ppu_corpus",
+              "receipt": "inputs.json",
+              "sha256": "ceb96ee99b1aff8d30f2e37ddfc7283342b0ee9e7212df2b5cb4d6edf83a550b",
+              "source_match": true,
+              "status": "PASS",
+              "top": "ypcb_ppu_corpus_jtag_top"
+            }
+          ]
+        }
+      ],
+      "exists": true,
+      "root": "/home/fedora/rknpu-fpga/build/pooling-image"
+    },
+    {
+      "entries": [
+        {
+          "bitstreams": [],
+          "directory": "/home/fedora/rknpu-fpga/build/ppu-image/20261108T015400Z",
+          "name": "20261108T015400Z",
+          "page_gate": null,
+          "page_gate_error": "/home/fedora/rknpu-fpga/build/ppu-image/20261108T015400Z/build.tcl: expected exactly one page-presence gate",
+          "receipts": [
+            {
+              "bitstream_emitted": false,
+              "hardware_accessed": false,
+              "part": "xc7k480tffg1156-2",
+              "profile": "ypcb_ppu_i8",
+              "receipt": "inputs.json",
+              "sha256": "8bbd6f7bc1e1052cc39ffe5c2d29cfd106bf5079ac6b41bdfec7de182f956dfb",
+              "status": "PASS",
+              "top": "ypcb_ppu_i8_top"
+            }
+          ]
+        },
+        {
+          "bitstreams": [
+            {
+              "bytes": 18735212,
+              "file": "/home/fedora/rknpu-fpga/build/ppu-image/20261108T160000Z/implementation/rk_ppu_i8.bit",
+              "sha256": "2f0be6284bbde73ff9601e27f0557d041906d03e645f82cb4dd8fe37836fc21e"
+            }
+          ],
+          "directory": "/home/fedora/rknpu-fpga/build/ppu-image/20261108T160000Z",
+          "name": "20261108T160000Z",
+          "page_gate": null,
+          "page_gate_error": "/home/fedora/rknpu-fpga/build/ppu-image/20261108T160000Z/build.tcl: expected exactly one page-presence gate",
+          "receipts": [
+            {
+              "bitstream_emitted": true,
+              "hardware_accessed": false,
+              "part": "xc7k480tffg1156-2",
+              "profile": "ypcb_ppu_i8",
+              "receipt": "inputs.json",
+              "sha256": "f05fcba4c3ef502a5da50a996c0c3b12fc3b6164e274a1c4270f123c86ad3781",
+              "status": "PASS",
+              "top": "ypcb_ppu_i8_top"
+            }
+          ]
+        },
+        {
+          "bitstreams": [
+            {
+              "bytes": 18735212,
+              "file": "/home/fedora/rknpu-fpga/build/ppu-image/20261108T170500Z/implementation/rk_ppu_i8.bit",
+              "sha256": "1908003f62ac4e22d2f48470fb204208311ebeced540d926f71a451ae77836a5"
+            }
+          ],
+          "directory": "/home/fedora/rknpu-fpga/build/ppu-image/20261108T170500Z",
+          "name": "20261108T170500Z",
+          "page_gate": null,
+          "page_gate_error": "/home/fedora/rknpu-fpga/build/ppu-image/20261108T170500Z/build.tcl: expected exactly one page-presence gate",
+          "receipts": [
+            {
+              "bitstream_emitted": true,
+              "hardware_accessed": false,
+              "part": "xc7k480tffg1156-2",
+              "profile": "ypcb_ppu_i8",
+              "receipt": "inputs.json",
+              "sha256": "f3263dcaef52ef773393ef6594db7f6b5d951e8f86c1ad6712d2f05b85ce7097",
+              "status": "PASS",
+              "top": "ypcb_ppu_i8_top"
+            }
+          ]
+        }
+      ],
+      "exists": true,
+      "root": "/home/fedora/rknpu-fpga/build/ppu-image"
+    }
+  ],
+  "lease": {
+    "dev_major": 0,
+    "dev_minor": 53,
+    "exists": true,
+    "held": false,
+    "ino": 9121364,
+    "lock_entries": [],
+    "path": "/home/fedora/ypcb/build/hardware-locks/ypcb-jtag.lock",
+    "size": 0,
+    "source": "stat + /proc/locks (the lease is never opened or flocked)"
+  },
+  "lease_opened": false,
+  "network_accessed": false,
+  "next_commands": [
+    {
+      "command": "lsusb -d 03fd:0013; lsusb -d 03fd:0008; lsusb -d 03fd:",
+      "expected": "exactly one 03fd:0013 (needs init) or one 03fd:0008 (ready)",
+      "requires_authorization": false,
+      "step": 0
+    },
+    {
+      "command": "# Read-only target audit (doc \u00a75): owned hw_server under the shared lease; expect DNA 004E544714C705C, IDCODE 23751093, INIT/DONE, USR_ACCESS, CFGBVS_PIN=0; then stop the server",
+      "doc": "docs/BOARD_RUN_PREP.md \u00a75",
+      "expected": "PASS_READ_ONLY_TARGET_AUDIT with one exact target URI",
+      "requires_authorization": true,
+      "step": 1
+    },
+    {
+      "command": "# Volatile JTAG load of the exact image only (doc \u00a76A audited Vivado route; \u00a76B openFPGALoader). FLASH IS FORBIDDEN. Expect INIT=1, DONE=1, IDCODE before/after, USR_ACCESS==source-tag expectation, DNA unchanged; then stop hw_server",
+      "doc": "docs/BOARD_RUN_PREP.md \u00a76",
+      "expected": "bitstream 81eef4cdcf97c3c86f34b4cce64ba3f436c4da22982950ea11e4b31fff674d39 loaded, INIT=1 DONE=1, flash_written=false",
+      "image_sha256": "81eef4cdcf97c3c86f34b4cce64ba3f436c4da22982950ea11e4b31fff674d39",
+      "requires_authorization": true,
+      "step": 2
+    },
+    {
+      "command": "python3 tools/host/run_jtag_dual_hardware.py --check --image 81eef4cdcf97c3c86f34b4cce64ba3f436c4da22982950ea11e4b31fff674d39 --target localhost:3125/xilinx_tcf/Xilinx/80802026a77a01 --lease /home/fedora/ypcb/build/hardware-locks/ypcb-jtag.lock --mode 0 --mode 1 --mode 2 --mode 3 --mode 4 --mode 5 --mode 6 --out build/board-prep/<UTC-stamp>-check",
+      "expected": "PASS_CHECK (no hardware opened); use the printed mode list",
+      "image_modes": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "requires_authorization": false,
+      "step": 3
+    },
+    {
+      "command": "python3 tools/host/run_jtag_dual_hardware.py --authorized --authorization-note '<copy the user authorization wording here>' --source-tag none --image 81eef4cdcf97c3c86f34b4cce64ba3f436c4da22982950ea11e4b31fff674d39 --target localhost:3125/xilinx_tcf/Xilinx/80802026a77a01 --lease /home/fedora/ypcb/build/hardware-locks/ypcb-jtag.lock --mode 0 --mode 1 --mode 2 --mode 3 --mode 4 --mode 5 --mode 6 --out build/board-prep/<UTC-stamp>-hardware",
+      "expected": "per-mode PASS with complete 4096-byte BO compare; mode 0 last (quarantines the bridge); keep the receipt directory",
+      "image_sha256": "81eef4cdcf97c3c86f34b4cce64ba3f436c4da22982950ea11e4b31fff674d39",
+      "modes": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "note": "--source-tag none for the current untagged image; if the build gains a BITSTREAM.CONFIG.USR_ACCESS tag, pass that 8-hex tag instead.",
+      "requires_authorization": true,
+      "step": 4
+    },
+    {
+      "command": "python3 tools/host/jtag_preflight.py",
+      "expected": "post-run read-only state: no hw_server, lease free, cable 03fd:0008",
+      "requires_authorization": false,
+      "step": 5
+    }
+  ],
+  "ports": {
+    "argv": [
+      "ss",
+      "-H",
+      "-ltn"
+    ],
+    "finished_utc": "2026-12-23T09:02:18Z",
+    "listening": [],
+    "ports": {
+      "3121": false,
+      "3122": false,
+      "3125": false,
+      "3721": false,
+      "3741": false
+    },
+    "returncode": 0,
+    "started_utc": "2026-12-23T09:02:18Z",
+    "stderr": "",
+    "stdout": "LISTEN 0      5          127.0.0.1:4330  0.0.0.0:*\nLISTEN 0      5          127.0.0.1:40717 0.0.0.0:*\nLISTEN 0      4096       127.0.0.1:631   0.0.0.0:*\nLISTEN 0      5          127.0.0.1:46895 0.0.0.0:*\nLISTEN 0      512        127.0.0.1:8888  0.0.0.0:*\nLISTEN 0      5          127.0.0.1:44321 0.0.0.0:*\nLISTEN 0      4096      127.0.0.54:53    0.0.0.0:*\nLISTEN 0      4096   127.0.0.53%lo:53    0.0.0.0:*\nLISTEN 0      128          0.0.0.0:22    0.0.0.0:*\nLISTEN 0      4096         0.0.0.0:5355  0.0.0.0:*\nLISTEN 0      5            0.0.0.0:9993  0.0.0.0:*\nLISTEN 0      5              [::1]:44321    [::]:*\nLISTEN 0      4096           [::1]:631      [::]:*\nLISTEN 0      5              [::1]:4330     [::]:*\nLISTEN 0      128             [::]:22       [::]:*\nLISTEN 0      4096            [::]:5355     [::]:*\nLISTEN 0      4096               *:9090        *:*\nLISTEN 0      5                  *:9993        *:*\n"
+  },
+  "prerequisites": {
+    "checks": [
+      {
+        "actual_sha256": "4fe1a679efcc7ed7c01e738beaf29d8a1f1201731780dfc026f724a88aee527a",
+        "exists": true,
+        "expected_sha256": "4fe1a679efcc7ed7c01e738beaf29d8a1f1201731780dfc026f724a88aee527a",
+        "matches": true,
+        "name": "boot",
+        "path": "/home/fedora/ypcb/firmware/xusb_xp2-boot.hex"
+      },
+      {
+        "actual_sha256": "f551e3c71efee0556b465dc9975d528115f9849ea143f51b5c44d6f3f4f4a9cf",
+        "exists": true,
+        "expected_sha256": "f551e3c71efee0556b465dc9975d528115f9849ea143f51b5c44d6f3f4f4a9cf",
+        "matches": true,
+        "name": "overlay",
+        "path": "/home/fedora/ypcb/firmware/xusb_xp2-overlay.hex"
+      },
+      {
+        "actual_sha256": "5f27f666e408512b4e7ba6d53bee89410b31e4cb9f7c27930dfa3db65ab2a240",
+        "exists": true,
+        "expected_sha256": "5f27f666e408512b4e7ba6d53bee89410b31e4cb9f7c27930dfa3db65ab2a240",
+        "matches": true,
+        "name": "helper",
+        "path": "/home/fedora/ypcb/ref/fxload/a3load.hex"
+      },
+      {
+        "exists": true,
+        "matches": true,
+        "name": "openFPGALoader_debug",
+        "path": "/home/fedora/ypcb/openFPGALoader/build-xpcu-debug/openFPGALoader"
+      },
+      {
+        "exists": true,
+        "matches": true,
+        "name": "stage2_helper",
+        "path": "/home/fedora/ypcb/local-overrides/ref-inspur-adventures/files/scripts/xpcu_stage2.py"
+      }
+    ],
+    "command_paths": {
+      "awk": "/usr/bin/awk",
+      "lsusb": "/usr/bin/lsusb",
+      "pgrep": "/usr/bin/pgrep",
+      "python3": "/home/linuxbrew/.linuxbrew/bin/python3",
+      "sha256sum": "/usr/bin/sha256sum"
+    },
+    "error": null,
+    "ok": true,
+    "script": "/home/fedora/ypcb/dlc10-init.sh",
+    "script_sha256": "c0e93885b7c2e86b9565f81f967427ed93c2b52eca8d72b9bb09bddb4bb421cf",
+    "ypcb_root": "/home/fedora/ypcb"
+  },
+  "prior_board_identity": {
+    "cable_serial": null,
+    "cfgbvs_pin": "0",
+    "dna_port": "004E544714C705C",
+    "idcode": "23751093",
+    "note": "prior 2026-10-26/27 evidence, not a current card reading; the preflight itself cannot read the board",
+    "prior_flash_written": false,
+    "prior_hardware_programmed": true,
+    "prior_lsusb": "Bus 001 Device 091: ID 03fd:0008 Xilinx, Inc. Platform Cable USB II",
+    "prior_target_uri": "localhost:3125/xilinx_tcf/Xilinx/80802026a77a01",
+    "sources": [
+      {
+        "path": "/home/fedora/rknpu-fpga/build/fpga-bringup/ew-startup-1792988881763089417/target-audit/device-properties.rpt",
+        "sha256": "e14f0b80e5dbb87c87822b4b623d5f4265a8964ef46bfa622b2ab087653afc08"
+      },
+      {
+        "path": "/home/fedora/rknpu-fpga/build/fpga-bringup/ew-startup-1792988881763089417/target-audit/report.json",
+        "sha256": "0c9ec622c3ee649ed3f1dd56a4863d396f3f73fbe36ec3b70cb27a3f760fbbc7"
+      },
+      {
+        "path": "/home/fedora/rknpu-fpga/verification/runs/2026-10-27-host-user2-fpga/hardware/physical-tests/report.json",
+        "sha256": "a34f9cf8a0bb8811905155a53c5235c9781837119ac8ed2da610c226706681e3"
+      }
+    ],
+    "usr_access": "00000000"
+  },
+  "processes": {
+    "all_matching": [],
+    "controllers": [],
+    "hw_server": []
+  },
+  "read_only_guarantees": "only /proc, lsusb, ss, stat/SHA-256 reads, fixed --version probes and build-receipt reads; the lease, USB nodes, sockets and hardware managers are untouched",
+  "ready_for_authorized_session": true,
+  "receipt": "/tmp/opencode/preflight-20261223T090217Z/receipt.json",
+  "schema": 1,
+  "socket_connection_opened": false,
+  "source_hashes": {
+    "tests/host/test_jtag_preflight.py": "e43f7d793d17c67466e1adbdd10d266d5087d07de7ccb9dffef0f5d93f08e3cb",
+    "tools/host/jtag_preflight.py": "8ff1a2371a7e8451f7ca80882e9b6e995d5b7404cff4babd06cb002a1407127b",
+    "tools/host/native_link.py": "7ff6826a89e3d53ac1b1188b5fd68c35ef78ed98c425955b9836186526efb339",
+    "tools/host/run_jtag_dual_hardware.py": "a1a4b56b54be7bc4a78986baabb7b1a902a34c679fa1d451921786c30f3b7007",
+    "tools/host/transport.py": "bc9551d0e7c938e45ab108d273349beb3464fc02e2ef90b999ea5073d83fe129"
+  },
+  "started_utc": "2026-12-23T09:02:18Z",
+  "status": "PASS_PREFLIGHT_READY",
+  "target": "localhost:3125/xilinx_tcf/Xilinx/80802026a77a01",
+  "tool": "tools/host/jtag_preflight.py",
+  "tools": {
+    "fxload": "Jan 16 2026 (development)",
+    "openFPGALoader": "openFPGALoader v1.0.0",
+    "paths": {
+      "flock": "/home/linuxbrew/.linuxbrew/bin/flock",
+      "fxload": "/usr/bin/fxload",
+      "hw_server": "/home/fedora/vivado/2026.1/Vivado/bin/hw_server",
+      "lsusb": "/usr/bin/lsusb",
+      "openFPGALoader": "/usr/bin/openFPGALoader",
+      "ss": "/usr/bin/ss",
+      "vivado": "/home/fedora/vivado/2026.1/Vivado/bin/vivado"
+    },
+    "probes": [
+      {
+        "argv": [
+          "/usr/bin/fxload",
+          "-V"
+        ],
+        "finished_utc": "2026-12-23T09:02:18Z",
+        "returncode": 0,
+        "started_utc": "2026-12-23T09:02:18Z",
+        "stderr": "",
+        "stdout": "Jan 16 2026 (development)\n"
+      },
+      {
+        "argv": [
+          "/usr/bin/openFPGALoader",
+          "-V"
+        ],
+        "finished_utc": "2026-12-23T09:02:18Z",
+        "returncode": 0,
+        "started_utc": "2026-12-23T09:02:18Z",
+        "stderr": "",
+        "stdout": "openFPGALoader v1.0.0\n"
+      },
+      {
+        "argv": [
+          "/home/fedora/vivado/2026.1/Vivado/bin/vivado",
+          "-version"
+        ],
+        "finished_utc": "2026-12-23T09:02:30Z",
+        "returncode": 0,
+        "started_utc": "2026-12-23T09:02:18Z",
+        "stderr": "",
+        "stdout": "vivado v2026.1 (64-bit)\nTool Version Limit: 2026.06\nSW Build 6511674 on Tue Jun 16 11:01:26 MDT 2026\nIP Build 6504888 on Tue Jun 09 09:05:25 MDT 2026\nSharedData Build 6501428 on Mon Jun 08 17:34:18 MDT 2026\nCopyright 1986-2022 Xilinx, Inc. All Rights Reserved.\nCopyright 2022-2026 Advanced Micro Devices, Inc. All Rights Reserved.\n"
+      }
+    ],
+    "python": "3.14.5",
+    "vivado": "vivado v2026.1 (64-bit)"
+  },
+  "usb_node_opened": false,
+  "vivado_hardware_manager_started": false
+}

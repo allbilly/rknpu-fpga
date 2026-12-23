@@ -10,7 +10,7 @@ registration is required for this goal.
 |---|---|---|---|
 | `rk3588 (rknpu)` | Orange Pi 5, vendor kernel | `FREERKNPU_DRIVER=rknpu` | [Passed](https://github.com/allbilly/freerknpu/actions/runs/49779174358) |
 | `rk3588 (rocket)` | Orange Pi 5, mainline kernel | `FREERKNPU_DRIVER=rocket` | Same historical run |
-| `rknpu-fpga` | YPCB_00338_1P1 / `xc7k480tffg1156-2` | `FREERKNPU_DRIVER=rknpu-fpga` | DDR `test-matmul` **13/13 PASS**; TinyStories and 86/86 GGML passed before CH1 expansion |
+| `rknpu-fpga` | YPCB_00338_1P1 / `xc7k480tffg1156-2` | `FREERKNPU_DRIVER=rknpu-fpga` | DDR `test-matmul` **13/13 PASS**; [expanded CH1 physical run](../verification/runs/2026-12-23-ch1-expanded-parity/README.md): TinyStories + **86/86 GGML PASS** |
 
 The [board regression plan](HARDWARE_CI_PLAN.md) supplies FPGA infrastructure
 and diagnostics. Its 47 replay cases are not llama.cpp tests.
@@ -25,7 +25,7 @@ and clean exit. Vivado 2026.1, build 6511674, on the loaded full512 image.
 
 | Image or source | Evidence | Status |
 |---|---|---|
-| Full512 CH1 DDR (`ypcb_ddr_dual_top`, bitstream `d627b715…`, tag `5e99f881`) | [Volatile load](../build/fpga-ci/ddr-load-20261217T044822Z/load/program.tsv): hash/target/DNA checks, `INIT=1`, `DONE=1`, `USR_ACCESS=5e99f881`, `PASS=1`. [Hardware run](../build/fpga-ci/ddr-hardware-20261217T045354Z/test-matmul.log): 12 cases PASS including `K=4096`, `N>K`, `M=512`, padded and prepared split-N; [all tasks](../build/fpga-ci/ddr-hardware-20261217T045354Z/service/submissions.json) at amount 45 with ACK after complete readback | **Parity target.** `test-matmul` passed; the 86-case suite is the remaining gate. |
+| Full512 CH1 DDR (`ypcb_ddr_dual_top`, bitstream `d627b715…`, tag `5e99f881`) | [2026-12-23 volatile load and hardware parity](../verification/runs/2026-12-23-ch1-expanded-parity/README.md): DNA/IDCODE checked, `INIT=1`, `DONE=1`, `USR_ACCESS=5e99f881`, `PASS=1`; TinyStories prefill/decode and **86/86 GGML `MUL_MAT`** passed on the expanded 2 GiB CH1 service with 3,576 ACKed tasks and clean direct-USB shutdown. Earlier [boundary run](../build/fpga-ci/ch1-full-v1/run.json) sampled 2 GiB capacity. | **FPGA parity arm complete** (2026-12-23). Three-way parity still needs fresh RK3588 `rknpu`/`rocket` arms at the same pins. |
 | Single-task unified image (`a64e2a27`, bitstream `0aaa72a1…`) | [Provider run](../build/fpga-ci/hardware-20261217T031352Z-retry/client.log): five submissions, seven page identities, clean exit | Compact-profile replay only. Its 64 KiB window cannot stage a padded `N=32,K=4096` weight tile (256 KiB). |
 | [DDR framework RTL](../rtl/ddr/framework/sources.json) | Explicit RKCD/RKAD candidate with its own unqualified top | Not used. The physically qualified full512 image already provides the required 45-word CMAC path. |
 
@@ -74,6 +74,22 @@ corrupting negative and fractional results. The corrected provider returns
 `float`; the signed fractional identity case guards against recurrence. A tile ACK
 confirms readback, not a passing GGML comparison.
 
+**2026-12-23 expanded CH1 physical results:** the reviewed image was loaded
+volatilely once (DNA `004E544714C705C`, IDCODE `23751093`, tag `5e99f881`,
+flash untouched) and the expanded 2 GiB CH1 service was exercised in
+direct-USB mode through one clean bridge lifecycle per service:
+
+- TinyStories-260K F16 matched CPU greedy tokens 432 and 383 in prefill and
+  decode (logit NMSE 3.70e-7 and 5.30e-7; 36 projections and 63 tiles per
+  phase; 126/126 submissions ACKed at status 1812).
+- Provider `test-matmul` passed 13/13 cases and `test-backend-ops
+  -b FreeRKNPU -o MUL_MAT` passed **86/86** (`Backend FreeRKNPU: OK`,
+  `suite_rc=0`). All 3,576 submissions completed at status 1812 with
+  `tasks=1` and `ack=true`; direct USB recorded 2,169,401 transfers,
+  `failed=false`, `closed=true`, with bridge QUIT ACK and clean exit.
+- Evidence, source hashes (`3dd769f`), load receipt, service receipts and
+  post-run preflight: [verification/runs/2026-12-23-ch1-expanded-parity](../verification/runs/2026-12-23-ch1-expanded-parity/README.md).
+
 1. **Measure JTAG at the mailbox.** The [baseline](../build/fpga-ci/transport-bench-20261217T055812Z/result.json)
    needed 2.30 s to write and 2.20 s to read 4 KiB, with exact readback.
    [Socket batching](../build/fpga-ci/batch-bench-20261217T060108Z/result.json)
@@ -109,15 +125,17 @@ that target separately and investigate before reporting a green regression.
 
 ### Remaining gates
 
-- Repeat the [86-case direct USB pass](../build/fpga-ci/parity-usb-86-v1/run.json)
-  on the expanded aperture. The [2 GiB boundary test and 13 provider cases](../build/fpga-ci/ch1-full-v1/run.json)
-  passed on the expanded service; the required receipts, source-hash caveat
-  and retention set are listed in
-  [Retention for the CH1 boundary run](FPGA_DDR_PROVIDER.md#retention-for-the-ch1-boundary-run).
-- Per-case comparison against the silicon logs, paired model smoke, and the
-  third Actions job feeding `ci/llama/three_way.py`.
+- Fresh RK3588 `rknpu` and `rocket` arms at the same candidate pins, per-case
+  comparison against the preserved FPGA receipts, and the third Actions job
+  feeding `ci/llama/three_way.py`. The FPGA arm (TinyStories smoke and 86/86
+  GGML on the expanded CH1 image) is closed by the
+  [2026-12-23 physical bundle](../verification/runs/2026-12-23-ch1-expanded-parity/README.md);
+  the earlier [2 GiB boundary run](../build/fpga-ci/ch1-full-v1/run.json)
+  remains separate capacity evidence.
 - Runner provisioning: token/group, `hardware` / `fpga-hardware`
   environments and required reviewers.
+- Retention: preserve the expanded CH1 build outputs and the indexed bundle as
+  listed in [Retention for the CH1 boundary run](FPGA_DDR_PROVIDER.md#retention-for-the-ch1-boundary-run).
 
 ## Original workflow baseline
 

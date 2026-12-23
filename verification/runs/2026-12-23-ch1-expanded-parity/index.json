@@ -1,0 +1,313 @@
+{
+  "authorization": {
+    "authorized": true,
+    "note": "we hv the fpga ypcb free now"
+  },
+  "bitstream": {
+    "aperture_bytes": 2147483648,
+    "bytes": 18735214,
+    "flash_written": false,
+    "load_volatile_sram": true,
+    "name": "full512-ddr-ch1-user2.bit",
+    "sha256": "d627b7155c4a4ad6b948424fbd28240a666ea6071bfe8c5d5b19f7da051b0031",
+    "top": "ypcb_ddr_dual_top",
+    "usr_access": "5e99f881"
+  },
+  "created_utc": "2026-12-23T11:10:22Z",
+  "files": {
+    "image/bitstream_drc.rpt": {
+      "bytes": 1271829,
+      "sha256": "d28a09e0ad80ba9b5a5c190061437f3cf117c14bb30217f5596e24e2c8cd703f",
+      "source": "build/full512-ddr-preparation/full512-image-prep-v12/emission/bitstream_drc.rpt"
+    },
+    "image/check_timing.rpt": {
+      "bytes": 3517,
+      "sha256": "7dc5a7b6923bc68688b8a2fb8f0f9c1acff98d02721dc8194c11d50127134ea5",
+      "source": "build/full512-ddr-preparation/full512-image-prep-v12/emission/check_timing.rpt"
+    },
+    "image/image-review.json": {
+      "bytes": 61607,
+      "sha256": "04ee9140232ebc4c2a263c66eb934c10b9b1ec83fa240a83278b244daf1efb18",
+      "source": "build/fpga-bringup/full512-ddr-trained-prep-v6/image-review.json"
+    },
+    "image/root-emission-review.json": {
+      "bytes": 870,
+      "sha256": "58c4a4aea0d0b8761557e1ef4e39f6992c3f52b98e5ecfc99018e820ab3a9e64",
+      "source": "build/full512-ddr-preparation/full512-image-prep-v12/root-emission-review.json"
+    },
+    "image/root-preparation-review.json": {
+      "bytes": 689,
+      "sha256": "de4564daa3982523e52086581634fdaba9ceba0ed3ec9fb60a5df536f994a288",
+      "source": "build/full512-ddr-preparation/full512-image-prep-v12/root-preparation-review.json"
+    },
+    "load/program-template.tcl.in": {
+      "bytes": 4619,
+      "sha256": "e7cc24ba510c9f1fb03be8816e754855a76bd20abfd05941f1685697b64014a1",
+      "source": "build/fpga-bringup/full512-ddr-trained-prep-v6/program-template.tcl.in"
+    },
+    "load/program.tcl": {
+      "bytes": 4882,
+      "sha256": "35d59e5c05245cb72e87475549eef55d26f47afedc356ea9c40f9c490760eb06",
+      "source": "build/fpga-ci/ch1-expanded-stories-v2/load/program.tcl"
+    },
+    "load/program.tsv": {
+      "bytes": 439,
+      "sha256": "bd11e600a52047c67660d74913fc708727cc64179ff1e85ae1d8cdb8a10251c6",
+      "source": "build/fpga-ci/ch1-expanded-stories-v2/load/program.tsv"
+    },
+    "load/stderr.log": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "source": "build/fpga-ci/ch1-expanded-stories-v2/load/stderr.log"
+    },
+    "load/stdout.log": {
+      "bytes": 7686,
+      "sha256": "61a8e1516fd81dfaef432e1e5311b23de122699c8cba309b47248dabdfeb76f1",
+      "source": "build/fpga-ci/ch1-expanded-stories-v2/load/stdout.log"
+    },
+    "load/vivado.jou": {
+      "bytes": 1346,
+      "sha256": "6c56d769f6051b022437350896c8221c73c9356f5b1e2ccf21f8b7b46774bad7",
+      "source": "build/fpga-ci/ch1-expanded-stories-v2/load/vivado.jou"
+    },
+    "load/vivado.log": {
+      "bytes": 8652,
+      "sha256": "fe16389e1c5839bb5117b43aa8dc218ce98d5f2bb51c60a3823e6f5598434f6a",
+      "source": "build/fpga-ci/ch1-expanded-stories-v2/load/vivado.log"
+    },
+    "parity/run.json": {
+      "bytes": 1528,
+      "sha256": "e3775e2918ffff3bf0124d13b84ad1258655bda3314a11cd8d9ad2f5d2cdeaf3",
+      "source": "build/fpga-ci/ch1-expanded-parity-v1/run.json"
+    },
+    "parity/service.log": {
+      "bytes": 484,
+      "sha256": "8bb2c9c0a469849f5f4174e2a265d7c85ac8e4c88afe002ac78f531b5ba3fc98",
+      "source": "build/fpga-ci/ch1-expanded-parity-v1/service.log"
+    },
+    "parity/service/audit.json": {
+      "bytes": 3246,
+      "sha256": "47bd67a4550f6286756a8e36a00ce99daf92300db256d854efe38bcee745c9f8",
+      "source": "build/fpga-ci/ch1-expanded-parity-v1/service/audit.json"
+    },
+    "parity/service/bridge/bridge-stdout.log": {
+      "bytes": 2149,
+      "sha256": "771e7ba8b2e8893c3e1d9527c062de3556320d27299407cb17d8022c3040daeb",
+      "source": "build/fpga-ci/ch1-expanded-parity-v1/service/bridge/bridge-stdout.log"
+    },
+    "parity/service/bridge/bridge.tcl": {
+      "bytes": 8430,
+      "sha256": "cb52e1b739137a7b0fe437a26bc37c9eef7610a041521a2f3e50538f6b66f557",
+      "source": "build/fpga-ci/ch1-expanded-parity-v1/service/bridge/bridge.tcl"
+    },
+    "parity/service/bridge/hw-server.log": {
+      "bytes": 370,
+      "sha256": "6a9c0ef23b7ed2afcef59ac9143005758bd3a8872ac17b4ca61fae48d499dae4",
+      "source": "build/fpga-ci/ch1-expanded-parity-v1/service/bridge/hw-server.log"
+    },
+    "parity/service/bridge/ready.txt": {
+      "bytes": 39,
+      "sha256": "54b0df6f5e96563c0609c8e10cfa66bc39ddc732b30d18295961a64ab47e34b7",
+      "source": "build/fpga-ci/ch1-expanded-parity-v1/service/bridge/ready.txt"
+    },
+    "parity/service/cleanup.json": {
+      "bytes": 1903,
+      "sha256": "8e4584323dc18a47ba360fe2511447a145c7bef0b68233500a3d1bdbdb594eba",
+      "source": "build/fpga-ci/ch1-expanded-parity-v1/service/cleanup.json"
+    },
+    "parity/service/submissions.json": {
+      "bytes": 1924860,
+      "sha256": "4be259086d228c405572c3a8a4da9c15cfdb5bd322d92027eae57eb6a7c3f493",
+      "source": "build/fpga-ci/ch1-expanded-parity-v1/service/submissions.json"
+    },
+    "parity/service/usb.json": {
+      "bytes": 125,
+      "sha256": "7b7ebdd643fb97979fbf1a639ae7954d53223bcb6ea072ca574a55933ce73505",
+      "source": "build/fpga-ci/ch1-expanded-parity-v1/service/usb.json"
+    },
+    "parity/test-backend-ops.log": {
+      "bytes": 639028,
+      "sha256": "56426b70c5f1118f288f8ec67d996e4ff4e0ba73133369e7b902c0cebc3e1e2d",
+      "source": "build/fpga-ci/ch1-expanded-parity-v1/test-backend-ops.log"
+    },
+    "parity/test-matmul.log": {
+      "bytes": 465,
+      "sha256": "c52a547411d88e583605f2e222f9aeca94aa6e20329c8562adf485458e5fe972",
+      "source": "build/fpga-ci/ch1-expanded-parity-v1/test-matmul.log"
+    },
+    "preflight/preflight-post.json": {
+      "bytes": 50276,
+      "sha256": "198357f23ef21cde149cade66f7bdcb705716151fd31d434c8c722d492f34030",
+      "source": "/tmp/opencode/preflight-20261223T111000Z/receipt.json"
+    },
+    "preflight/preflight-ready.json": {
+      "bytes": 50226,
+      "sha256": "53b7cac42119e63b72b7826686ff48eee7e747f208567b1433f7ae88115978bf",
+      "source": "/tmp/opencode/preflight-20261223T090217Z/receipt.json"
+    },
+    "stories/attempt-v2-load-ok-port-conflict.json": {
+      "bytes": 2460,
+      "sha256": "451eb0fa053dc7212c08c654a06009b405add8835a89cdc23502ac6068112c6a",
+      "source": "build/fpga-ci/ch1-expanded-stories-v2/run.json"
+    },
+    "stories/attempt-v2-service.log": {
+      "bytes": 1285,
+      "sha256": "9046acd89c19ae45200ea78990a862cb0999fb052f564688109b3313c5f3245f",
+      "source": "build/fpga-ci/ch1-expanded-stories-v2/service.log"
+    },
+    "stories/cpu.log": {
+      "bytes": 63714,
+      "sha256": "25c335a079f2786c371c9b21d7f9faabf69c096c563a5b7b0e384063c56925e8",
+      "source": "build/fpga-ci/ch1-expanded-stories-v3/cpu.log"
+    },
+    "stories/fpga.log": {
+      "bytes": 63682,
+      "sha256": "d54b677cf64a423a67ea0b6698ac27686a606f411dbf6a0faf358baf1f00b7cf",
+      "source": "build/fpga-ci/ch1-expanded-stories-v3/fpga.log"
+    },
+    "stories/run.json": {
+      "bytes": 1951,
+      "sha256": "d43f34627d30d262a8dfc6a6ff4ad40ee6d5084dafa9ec39dc949b71d67b19f7",
+      "source": "build/fpga-ci/ch1-expanded-stories-v3/run.json"
+    },
+    "stories/service.log": {
+      "bytes": 484,
+      "sha256": "8bb2c9c0a469849f5f4174e2a265d7c85ac8e4c88afe002ac78f531b5ba3fc98",
+      "source": "build/fpga-ci/ch1-expanded-stories-v3/service.log"
+    },
+    "stories/service/audit.json": {
+      "bytes": 3248,
+      "sha256": "ec167f9d55de8d17b34646b70311b2a21f10a7728dcdfe8ac2c6b87b9ee9b079",
+      "source": "build/fpga-ci/ch1-expanded-stories-v3/service/audit.json"
+    },
+    "stories/service/bridge/bridge-stdout.log": {
+      "bytes": 2150,
+      "sha256": "fe15a8d3f90877f4bd8024360e2a5698720f01980e1d81c0587d887d2746513e",
+      "source": "build/fpga-ci/ch1-expanded-stories-v3/service/bridge/bridge-stdout.log"
+    },
+    "stories/service/bridge/bridge.tcl": {
+      "bytes": 8432,
+      "sha256": "ab38d086d1fdb2edd0d784c6124b0a35e54e9237b94bd59c320a64d83a5bff66",
+      "source": "build/fpga-ci/ch1-expanded-stories-v3/service/bridge/bridge.tcl"
+    },
+    "stories/service/bridge/hw-server.log": {
+      "bytes": 370,
+      "sha256": "6a9c0ef23b7ed2afcef59ac9143005758bd3a8872ac17b4ca61fae48d499dae4",
+      "source": "build/fpga-ci/ch1-expanded-stories-v3/service/bridge/hw-server.log"
+    },
+    "stories/service/bridge/ready.txt": {
+      "bytes": 39,
+      "sha256": "54b0df6f5e96563c0609c8e10cfa66bc39ddc732b30d18295961a64ab47e34b7",
+      "source": "build/fpga-ci/ch1-expanded-stories-v3/service/bridge/ready.txt"
+    },
+    "stories/service/cleanup.json": {
+      "bytes": 1903,
+      "sha256": "18d298063327997703173939e5d4463b2bd746b789453526decc2282b9ef43fa",
+      "source": "build/fpga-ci/ch1-expanded-stories-v3/service/cleanup.json"
+    },
+    "stories/service/submissions.json": {
+      "bytes": 67803,
+      "sha256": "40827d6cc386d2c1f1d1dc2e20c6fd34276fe4587199d7af52224f5cde860bb5",
+      "source": "build/fpga-ci/ch1-expanded-stories-v3/service/submissions.json"
+    },
+    "stories/service/usb.json": {
+      "bytes": 123,
+      "sha256": "35de928fac596c4293116b61bff3c704bbfc0b8796d877498dd49501703e06de",
+      "source": "build/fpga-ci/ch1-expanded-stories-v3/service/usb.json"
+    }
+  },
+  "parity": {
+    "all_ack_status_1812": true,
+    "backend_ok": true,
+    "bridge_clean_exit_marker": true,
+    "bridge_quit_ack": true,
+    "direct_usb": true,
+    "finished_utc": "2026-12-23T11:08:09.871994+00:00",
+    "lease_released": true,
+    "mul_mat_ok": 86,
+    "provider_rc": 0,
+    "started_utc": "20261223T091022Z",
+    "status": "PASS",
+    "submissions": 3576,
+    "suite_rc": 0,
+    "usb": {
+      "closed": true,
+      "failed": false,
+      "node": "/dev/bus/usb/001/043",
+      "requested_hz": 3000000,
+      "transfers": 2169401
+    }
+  },
+  "post_state": {
+    "cable_ready": true,
+    "hw_server_running": false,
+    "lease_held": false
+  },
+  "schema": 1,
+  "scope": "FPGA arm of documented hardware CI on the expanded 2 GiB CH1 full512 DDR image: volatile SRAM load, paired TinyStories-260K F16 smoke and 86/86 GGML MUL_MAT in direct-USB mode. RK3588 rknpu/rocket silicon arms remain outside this FPGA-only session.",
+  "source": {
+    "driver_sha256": "dc8148ccdc91abc4dbff0d7931895cd44f707eb6220e91320254edf936076b56",
+    "git_commit": "3dd769f15b40b894e493a8d105dbd1309a52cbcf",
+    "model_sha256": "4cd29bbe9cb3b735750837816a43c3dd4b473dbd658e8612816f7c4d3926ac21",
+    "provider_sha256": "3d0739736ef422424357d829282104527187ceb7ff89361adf4851a10776f65a",
+    "source_sha256": {
+      "fpga/host/native_rpc.tcl.in": "bb8450df9ddfb1c796071269f3b3a054659c1d39ae1fb89072dd3f4bed55b84f",
+      "tools/backend/fpga/provider.c": "cd33835d4e1b111c1cc0bc92771a7f24ba62f9083eb32d2fbfda773baa402ff2",
+      "tools/backend/fpga/stories.cpp": "dae12d8581df692d887da83d28c1e57a3fe8b1ebc3f9905c42dd777a8e077073",
+      "tools/host/dlc10.py": "264042516f78b2386df236af7e50344a8aad364ba0d5019a4ef37538d50bbb7e",
+      "tools/host/fpga_ddr_run.py": "d5681bc235f13cb4e2a8471b67f3b84df076097eb93ebc3b0e3e75dc057bdea8",
+      "tools/host/fpga_service.py": "a4beaa20420eb79c2c0ed026cc615d97862e9ecbbfea2ea1117c8e45a378c1d8",
+      "tools/host/native_link.py": "7ff6826a89e3d53ac1b1188b5fd68c35ef78ed98c425955b9836186526efb339",
+      "tools/host/transport.py": "bc9551d0e7c938e45ab108d273349beb3464fc02e2ef90b999ea5073d83fe129"
+    },
+    "source_tag": "5e99f881"
+  },
+  "status": "PASS_EXPANDED_CH1_FPGA_HARDWARE_PARITY",
+  "stories": {
+    "all_ack_status_1812": true,
+    "bridge_clean_exit_marker": true,
+    "bridge_quit_ack": true,
+    "cpu_rc": 0,
+    "fpga_rc": 0,
+    "lease_released": true,
+    "logit_nmse_limit": 0.0001,
+    "phases": [
+      {
+        "nmse": 3.6996481902400764e-07,
+        "nodes": 36,
+        "phase": 0,
+        "tiles": 63,
+        "token": 432
+      },
+      {
+        "nmse": 5.300545110809329e-07,
+        "nodes": 36,
+        "phase": 1,
+        "tiles": 63,
+        "token": 383
+      }
+    ],
+    "status": "PASS",
+    "submissions": 126,
+    "usb": {
+      "closed": true,
+      "failed": false,
+      "node": "/dev/bus/usb/001/043",
+      "requested_hz": 3000000,
+      "transfers": 15133
+    }
+  },
+  "target": {
+    "board": "YPCB_00338_1P1",
+    "cable_uri": "localhost:3125/xilinx_tcf/Xilinx/80802026a77a01",
+    "device": "xc7k480tffg1156-2",
+    "dna_port": "004E544714C705C",
+    "idcode": "23751093",
+    "tck_hz": 3000000
+  },
+  "tools": {
+    "python": "3.14.5",
+    "pyusb": "1.3.1",
+    "vivado_lab": "2026.1.1"
+  }
+}
