@@ -264,8 +264,16 @@ class ConvSimpleBenchContractTests(unittest.TestCase):
 
     def test_dma_repeat_wall_allowance_covers_two_complete_jobs(self) -> None:
         runner = (ROOT / 'tools/conv/run_conv_simple_dma.py').read_text()
-        self.assertIn("'simulation_timeout_seconds': 2400 if mode == 7 else 900",
-                      runner)
+        from tools.conv.run_conv_simple_dma import simulation_timeout_seconds
+        c16 = 'conv_simple_fp16_3x3_c16_h8_w8_oc32'
+        c4 = 'conv_simple_fp16_3x3_c4_h8_w8_oc16'
+        for simulator, case, limits in (
+            ('iverilog', c16, [3600, 900, 7200]),
+            ('iverilog', c4, [900, 900, 2400]),
+            ('verilator', c16, [900, 900, 2400]),
+        ):
+            self.assertEqual([simulation_timeout_seconds(simulator, case, mode)
+                              for mode in (0, 1, 7)], limits)
         self.assertIn("timeout=report['simulation_timeout_seconds']", runner)
         # Extending host wall time must not weaken the RTL's simulated watchdog
         # or replace the repeated full-BO and doubled-traffic assertions.

@@ -125,6 +125,13 @@ def write_hex(fixture: Path, patched: bytes, directory: Path, spec: dict) -> Non
         (directory / target).write_text(''.join(f'{w:04x}\n' for w in words))
 
 
+def simulation_timeout_seconds(simulator: str, case: str, mode: int) -> int:
+    # A C16 mode-0 replay on Orange Pi 5 took 41 minutes including compilation.
+    if simulator == 'iverilog' and CASES[case]['in_c'] == 16 and mode in (0, 7):
+        return 7200 if mode == 7 else 3600
+    return 2400 if mode == 7 else 900
+
+
 def run_mode(simulator: str, case: str, mode: int, outdir: Path,
              keep_build: bool, trace: bool = False, diag: bool = False) -> dict:
     spec = CASES[case]
@@ -170,7 +177,7 @@ def run_mode(simulator: str, case: str, mode: int, outdir: Path,
                 '-DDESIGNWARE_NOEXIST', '-DASSERT_ON', '-Irtl', '-Irtl/vendor/nvdla',
                 '--top-module', 'tb_conv_simple_dma', '--Mdir', str(binary),
                 '-o', 'sim',
-                *[f'-G{a.split("=")[0][len('-Ptb_conv_simple_dma.'):]}={a.split("=", 1)[1]}'
+                *[f'-G{a.removeprefix("-Ptb_conv_simple_dma.")}'
                   for a in common if a.startswith('-Ptb')],
                 *sources, str(TB)]
         prefix = [str(binary / 'sim')]
@@ -178,12 +185,7 @@ def run_mode(simulator: str, case: str, mode: int, outdir: Path,
         'status': 'RUNNING', 'started_utc': utc_now(),
         'case': case, 'mode': mode, 'scenario': MODES[mode],
         'simulator': simulator,
-        # Mode 7 executes the full command/operand/output transaction twice.
-        # A captured C16 mode-0 Icarus replay took 633 seconds, so the old
-        # 900-second mode-7 wall timeout could expire before two valid jobs
-        # finished. This is a host allowance only; simulation assertions,
-        # deadlines, traffic counts and BO comparisons remain unchanged.
-        'simulation_timeout_seconds': 2400 if mode == 7 else 900,
+        'simulation_timeout_seconds': simulation_timeout_seconds(simulator, case, mode),
         'fixture_manifest': str((fixture / 'manifest.json').relative_to(ROOT)),
         'patched_command_sha256': hashlib.sha256(patched).hexdigest(),
         'hardware_accessed': False, 'vivado_executed': False,
