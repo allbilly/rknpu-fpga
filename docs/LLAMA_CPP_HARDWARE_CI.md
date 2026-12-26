@@ -6,6 +6,51 @@ revision**. The FPGA is a third execution target for the same GGML
 `FreeRKNPU` backend. No new upstream GGML backend or `ggml-org` runner
 registration is required for this goal.
 
+## GitHub-hosted RTL readiness (2026-12-27)
+
+**Offline checks are available. Real llama.cpp inference through Verilator
+is not wired up.** This review used `rknpu-fpga` `40cf6e2b` and FreeRKNPU
+`3a3c805139ef2dcbb415a22410717e10f798e74d` locally on ARM64. No GitHub-hosted
+job ran. The hardware results below cover a different execution path.
+
+With both repositories checked out at those revisions, run from `rknpu-fpga`:
+
+```sh
+FREERKNPU_SRC=/path/to/freerknpu make llama-ci-test
+python3 tools/ppu/run_pool_corpus.py --simulator verilator
+```
+
+The first command passed 46 tests locally with the headers present. Reject
+missing-header skips in CI. Provider tests exercise a Python fake board or
+loopback service. The second passed 19 pooling replays on Verilator 5.006 and
+5.048. Neither command executes a llama.cpp graph. FreeRKNPU's hosted
+`build.yml` runs `scripts/ci_llamacpp.sh --build-only`. That script accepts
+`rknpu` and `rocket` only at the reviewed revision.
+
+Choose the coverage goal before adding a runner:
+
+* **GGML adapter and RTL:** connect the [provider](../tools/backend/fpga/README.md)
+  to a persistent Verilator CMAC endpoint through the
+  [service](../tools/host/fpga_service.py). Preserve the final 45+4 QWORD
+  stream, BO bytes, descriptor, completion, readback and ACK. The existing
+  [EW link](../tools/backend/rtl_link.py) cannot execute these GEMMs.
+  This path substitutes the provider for FreeRKNPU's native runtime.
+* **Native FreeRKNPU runtime:** support its actual stream and layouts in
+  RTL. A local `emit_task` probe at `3a3c805` for M=1, N=32, K=32, vendor
+  mode, FP32 output and BO addresses `0x1000/0x2000/0x3000` produced 108+4
+  QWORDs. `ci/llama/stream_contract.py` rejected the body length, unknown
+  and duplicate keys, fixed values and shape. Re-encoding through the
+  compact provider would leave the native writer untested.
+
+Start with one `test-backend-ops` `MUL_MAT` case and verify a nonzero RTL
+submission count. Then run [stories.cpp](../tools/backend/fpga/stories.cpp)
+with pinned llama.cpp, adapter, RTL and TinyStories F16 model hashes.
+Compare CPU and RTL greedy tokens and logits for prefill and one decode
+step. Check projection placement, reject CPU fallback for those projections,
+and require every submitted task to complete and ACK. Measure build time,
+simulation time and peak memory on the hosted runner before setting a job
+budget. Publish simulation receipts separately from `three_way.py`.
+
 | Hardware test | Target | Selector | Current evidence |
 |---|---|---|---|
 | `rk3588 (rknpu)` | Orange Pi 5, vendor kernel | `FREERKNPU_DRIVER=rknpu` | [Passed](https://github.com/allbilly/freerknpu/actions/runs/49779174358) |
@@ -15,7 +60,7 @@ registration is required for this goal.
 The [board regression plan](HARDWARE_CI_PLAN.md) supplies FPGA infrastructure
 and diagnostics. Its 47 replay cases are not llama.cpp tests.
 
-## Status and critical path (reviewed 2026-12-17)
+## Physical hardware evidence
 
 Review baseline: `rknpu-fpga` `451590b` plus the JTAG, cache and FP16
 changes here, `freerknpu` `a7b8844`, `allbilly/llama.cpp` `b0300b99f`.
@@ -25,7 +70,7 @@ and clean exit. Vivado 2026.1, build 6511674, on the loaded full512 image.
 
 | Image or source | Evidence | Status |
 |---|---|---|
-| Full512 CH1 DDR (`ypcb_ddr_dual_top`, bitstream `d627b715…`, tag `5e99f881`) | [2026-12-23 volatile load and hardware parity](../verification/runs/2026-12-23-ch1-expanded-parity/README.md): DNA/IDCODE checked, `INIT=1`, `DONE=1`, `USR_ACCESS=5e99f881`, `PASS=1`; TinyStories prefill/decode and **86/86 GGML `MUL_MAT`** passed on the expanded 2 GiB CH1 service with 3,576 ACKed tasks and clean direct-USB shutdown. Earlier [boundary run](../build/fpga-ci/ch1-full-v1/run.json) sampled 2 GiB capacity. | **FPGA parity arm complete** (2026-12-23). Three-way parity still needs fresh RK3588 `rknpu`/`rocket` arms at the same pins. |
+| Full512 CH1 DDR (`ypcb_ddr_dual_top`, bitstream `d627b715…`, tag `5e99f881`) | [2026-12-23 physical bundle](../verification/runs/2026-12-23-ch1-expanded-parity/README.md): TinyStories prefill/decode (126 ACKs), 13/13 provider and 86/86 GGML `MUL_MAT` cases (3,576 ACKs across the provider and GGML run). | Physical suite passed. Three-way receipt qualification remains open. |
 | Single-task unified image (`a64e2a27`, bitstream `0aaa72a1…`) | [Provider run](../build/fpga-ci/hardware-20261217T031352Z-retry/client.log): five submissions, seven page identities, clean exit | Compact-profile replay only. Its 64 KiB window cannot stage a padded `N=32,K=4096` weight tile (256 KiB). |
 | [DDR framework RTL](../rtl/ddr/framework/sources.json) | Explicit RKCD/RKAD candidate with its own unqualified top | Not used. The physically qualified full512 image already provides the required 45-word CMAC path. |
 
@@ -102,7 +147,7 @@ direct-USB mode through one clean bridge lifecycle per service:
    transfers and unaligned writes with neighbor canaries. Keep a change only
    if median end-to-end time improves with exact bytes, matching completion
    sequences and unchanged deadlines. Test stale replies, errors, timeout
-   and disconnect offline; never retry an ambiguous write. Recheck all 12
+   and disconnect offline; never retry an ambiguous write. Recheck all 13
    provider cases including full readback before ACK and clean release.
    Measure weight uploads across M tiles. For repeated decode, test bounded
    prepared-weight residency with eviction, changed weights, free and
@@ -113,11 +158,8 @@ direct-USB mode through one clean bridge lifecycle per service:
    settings and logit budget in step 3 before running; capture placement,
    submissions, logits and greedy token IDs for prefill and at least one
    decode step. Require successful FPGA work in both phases.
-4. **Schedule parity separately.** The 86 supported cases project to 3,558
-   tasks, 114,640,896 weight bytes and 12,345,088 input/output bytes.
-   At 3.786 s per 8 KiB of traffic plus an estimated 0.7 s per task for
-   commands and status, budget about 17 hours (24-hour timeout). TinyStories
-   is an inference smoke test; it cannot satisfy the shared 86-case floor.
+4. **Schedule parity separately.** TinyStories is an inference smoke test;
+   it cannot satisfy the shared 86-case floor.
 
 Regression follow-up: [make test](../build/fpga-ci/plan-review-20261217T033956Z.log)
 failed at `unified-top-scaffold-test` with eight `vvp` timeouts. Reproduce
@@ -125,13 +167,10 @@ that target separately and investigate before reporting a green regression.
 
 ### Remaining gates
 
-- Fresh RK3588 `rknpu` and `rocket` arms at the same candidate pins, per-case
-  comparison against the preserved FPGA receipts, and the third Actions job
-  feeding `ci/llama/three_way.py`. The FPGA arm (TinyStories smoke and 86/86
-  GGML on the expanded CH1 image) is closed by the
-  [2026-12-23 physical bundle](../verification/runs/2026-12-23-ch1-expanded-parity/README.md);
-  the earlier [2 GiB boundary run](../build/fpga-ci/ch1-full-v1/run.json)
-  remains separate capacity evidence.
+- Collect fresh receipts for all three physical targets at identical pins
+  and compare per-case results with `ci/llama/three_way.py`. The December
+  physical bundle lacks the full candidate FreeRKNPU and llama.cpp commit
+  fields required by that gate.
 - Runner provisioning: token/group, `hardware` / `fpga-hardware`
   environments and required reviewers.
 - Retention: preserve the expanded CH1 build outputs and the indexed bundle as
@@ -243,7 +282,7 @@ verifier. These checks do not establish RTL or GGML parity.
 
 ## 2. Extend FreeRKNPU without duplicating the GGML adapter
 
-- [x] Add explicit `scripts/ci_llamacpp.sh --driver rknpu-fpga` selection
+- [ ] Add explicit `scripts/ci_llamacpp.sh --driver rknpu-fpga` selection
   via `FREERKNPU_FPGA_PREFIX` and the provider's `test-matmul`. The adapter
   uses the shared predicate. The DDR provider must tile admitted shapes or
   fail explicitly; the compact image is replay-only.

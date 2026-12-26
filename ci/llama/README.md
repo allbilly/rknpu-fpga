@@ -1,9 +1,11 @@
 # Three-target FreeRKNPU CI evidence
 
 This directory is the host-side gate for the
-[three-target llama.cpp hardware CI](../docs/LLAMA_CPP_HARDWARE_CI.md). It
+[three-target llama.cpp hardware CI](../../docs/LLAMA_CPP_HARDWARE_CI.md). It
 never touches the board. It decides whether a proposed FPGA stream may be
 submitted and whether three receipts are a real three-way result.
+
+For hardware-free CI, see [GitHub-hosted RTL readiness](../../docs/LLAMA_CPP_HARDWARE_CI.md#github-hosted-rtl-readiness-2026-12-27).
 
 ## Why the gate exists
 
