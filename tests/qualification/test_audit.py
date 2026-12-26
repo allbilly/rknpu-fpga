@@ -50,9 +50,10 @@ class QualificationAuditTests(unittest.TestCase):
         self.assertTrue(summary['ok'], summary['errors'])
         # Deliberate counts: adding a family, capture or RTL source must be an
         # explicit edit here, not an accidental green run.
-        self.assertEqual(summary['families'], 24)
+        self.assertEqual(summary['families'], 25)
+        self.assertEqual(summary['by_status']['candidate'], 9)
         self.assertEqual(summary['rtl_files_claimed'], summary['rtl_files_inventory'])
-        self.assertEqual(summary['rtl_files_inventory'], 318)
+        self.assertEqual(summary['rtl_files_inventory'], 320)
         self.assertEqual(summary['blocked'], 3)
         self.assertEqual(summary['replay_entries'], 8)
         self.assertEqual(summary['cross_checks'], 4)
