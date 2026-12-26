@@ -296,7 +296,8 @@ module tb_ypcb_ppu_corpus #(
     end
 
     initial begin
-        #100_000_000;
+        // Keep the 100 ms deadline within Verilator 5.006's 32-bit delay ticks per step.
+        repeat (100) #1_000_000;
         $fatal(1, "pooling corpus bench watchdog expired");
     end
 endmodule

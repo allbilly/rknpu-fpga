@@ -34,9 +34,10 @@ task automatic host_write(input logic [31:0] addr, input logic [31:0] data,
     if (order==1) begin host_aw(addr,prot); repeat(3) @(negedge clk); host_w(data,strobe); end
     else if (order==2) begin host_w(data,strobe); repeat(3) @(negedge clk); host_aw(addr,prot); end
     else begin
+        // Bare forked task calls skip the first clock wait in Verilator 5.006.
         fork
-            host_aw(addr,prot);
-            host_w(data,strobe);
+            begin host_aw(addr,prot); end
+            begin host_w(data,strobe); end
         join
     end
     host_b(expected);
