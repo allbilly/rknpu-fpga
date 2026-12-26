@@ -303,6 +303,28 @@
       "notes": "The exact finite FP16-to-FP32 product is proven for the synthetic vectors; special values remain candidate behavior."
     },
     {
+      "id": "cmac-int8-array",
+      "title": "Standalone C32xK8 INT8 dot products",
+      "rtl": ["rtl/cmac/rk_cmac_int8_array.sv", "rtl/cmac/rk_cmac_int8_cell.sv"],
+      "oracle": {
+        "kind": "python_model",
+        "paths": ["tools/cmac/gen_int8_capture_vectors.py"],
+        "entry": "dot"
+      },
+      "simulation": {
+        "make_targets": ["cmac-int8-array-test"],
+        "tests": ["tests/cmac/tb_cmac_int8_cell.sv", "tests/cmac/tb_cmac_int8_array.sv"],
+        "simulators": ["verilator", "iverilog"]
+      },
+      "captures": [],
+      "replay": [],
+      "cross_check": [],
+      "hardware": {"status": "not_established", "evidence": []},
+      "status": "candidate",
+      "unverified": ["Raw command execution and FPGA operation remain unverified."],
+      "notes": "The standalone arithmetic tests are described in docs/INT8_CMAC.md."
+    },
+    {
       "id": "cmac-array",
       "title": "CMAC array, frame output, GEMM AXI and job control",
       "rtl": [

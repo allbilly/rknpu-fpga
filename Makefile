@@ -60,6 +60,10 @@ llama-stories-driver:
 	$(CXX) -std=c++17 -Wall -Wextra -I$(LLAMA_SRC)/include -I$(LLAMA_SRC)/ggml/include \
 		tools/backend/fpga/stories.cpp -L$(LLAMA_BIN) -Wl,-rpath-link,$(LLAMA_BIN) \
 		-Wl,-rpath-link,build/fpga-ci/install/lib64 -lllama -lggml -lggml-base -o $(LLAMA_BIN)/stories
+.PHONY: cmac-int8-array-test
+cmac-int8-array-test:
+	$(MAKE) -f fpga/cmac/Makefile int8-array-test
+
 test: llama-ci-test
 test: ppu-fixture-set-contract-test
 test: ppu-int-k2s2-test

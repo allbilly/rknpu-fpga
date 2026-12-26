@@ -12,11 +12,11 @@ a new execution result.
 
 ## Summary
 
-- Families: 24 (candidate: 8, experimental: 1, platform: 2, qualified_sim: 12, vendor: 1)
-- Oracle kinds: embedded_test: 1, none: 9, python_model: 14
-- Simulator modes named: iverilog: 17, verilator: 22
-- Hardware status: documented: 8, not_established: 16
-- RTL inventory: 318/318 files claimed
+- Families: 25 (candidate: 9, experimental: 1, platform: 2, qualified_sim: 12, vendor: 1)
+- Oracle kinds: embedded_test: 1, none: 9, python_model: 15
+- Simulator modes named: iverilog: 18, verilator: 23
+- Hardware status: documented: 8, not_established: 17
+- RTL inventory: 320/320 files claimed
 - Capture families declared: 7
 - Replay corpus entries: 8
 - Blocked items: 3; cross-checks: 4; flows: 6
@@ -47,6 +47,7 @@ a new execution result.
 | `host-axil` | qualified_sim | none | verilator, iverilog | none | not_established |
 | `op-dispatch` | qualified_sim | embedded_test | verilator, iverilog | none | documented |
 | `cmac-front` | qualified_sim | python_model (`fp16_product_bits`) | verilator, iverilog | none | not_established |
+| `cmac-int8-array` | candidate | python_model (`dot`) | verilator, iverilog | none | not_established |
 | `cmac-array` | candidate | python_model (`add`) | verilator, iverilog | none | not_established |
 | `cmac-output` | candidate | python_model (`final`) | verilator | none | not_established |
 | `cmac-nvdla` | candidate | python_model (`add`) | verilator, iverilog | none | not_established |
@@ -153,6 +154,14 @@ Status: **qualified_sim**; hardware: **not_established**.
 - The address-only leaf is not connected to the raw-command execution path.
 
 The exact finite FP16-to-FP32 product is proven for the synthetic vectors; special values remain candidate behavior.
+
+### `cmac-int8-array` - Standalone C32xK8 INT8 dot products
+
+Status: **candidate**; hardware: **not_established**.
+
+- Raw command execution and FPGA operation remain unverified.
+
+The standalone arithmetic tests are described in docs/INT8_CMAC.md.
 
 ### `cmac-array` - CMAC array, frame output, GEMM AXI and job control
 
