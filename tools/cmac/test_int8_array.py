@@ -20,8 +20,10 @@ from evidence import ROOT, fingerprint, timestamp
 p = argparse.ArgumentParser(description=__doc__)
 p.add_argument('--tool', choices=('iverilog', 'verilator', 'both'), default='both')
 p.add_argument('--capture-source', type=Path,
-               default=Path('/home/fedora/rknpu-fpga/build/rk3588-example-captures'))
+               default=ROOT / 'build/rk3588-example-captures')
 a = p.parse_args()
+if not __debug__:
+    p.error('INT8 verification requires Python assertions enabled')
 out = ROOT / f'build/rknpu-int8-cmac/run-{time.time_ns()}'
 out.mkdir(parents=True, exist_ok=False)
 
@@ -38,7 +40,7 @@ sources = [
     ROOT / 'tools/cmac/test_int8_array.py',
     ROOT / 'tools/evidence.py',
 ]
-tracked = sources + [Path(__file__).resolve()]
+tracked = sources
 report = dict(status='RUNNING', started_utc=timestamp(), source=fingerprint(tracked),
               commands=[], scope=('Standalone INT8 arithmetic only; no command decode, '
                                   'CACC, DPU conversion, full-top build, board or FPGA execution.'))
@@ -98,11 +100,14 @@ def parse_array_pass(text: str, K: int, frames: int):
 
 save()
 try:
+    versions = {'python': [sys.executable, '--version']}
+    if a.tool in ('iverilog', 'both'):
+        versions['iverilog'] = ['iverilog', '-V']
+    if a.tool in ('verilator', 'both'):
+        versions.update(verilator=['verilator', '--version'], cxx=['c++', '--version'])
     report['tool_versions'] = {
-        'iverilog': run(['iverilog', '-V'], 'version_iverilog', clean=False).splitlines()[0],
-        'verilator': run(['verilator', '--version'], 'version_verilator', clean=False).splitlines()[0],
-        'cxx': run(['c++', '--version'], 'version_cxx', clean=False).splitlines()[0],
-        'python': run([sys.executable, '--version'], 'version_python', clean=False).strip(),
+        name: run(cmd, f'version_{name}', clean=False).splitlines()[0]
+        for name, cmd in versions.items()
     }
 
     directed8 = out / 'directed-k8'

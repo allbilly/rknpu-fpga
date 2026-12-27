@@ -37,7 +37,7 @@ def sha256(path: Path) -> str:
 
 p = argparse.ArgumentParser(description=__doc__)
 p.add_argument('--source', type=Path,
-               default=Path('/home/fedora/rknpu-fpga/build/rk3588-example-captures'))
+               default=ROOT / 'build/rk3588-example-captures')
 p.add_argument('--out', type=Path,
                default=ROOT / 'build/rknpu-int8-cmac/captures')
 a = p.parse_args()

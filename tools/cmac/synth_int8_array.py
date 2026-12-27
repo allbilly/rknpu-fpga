@@ -23,6 +23,8 @@ p.add_argument('--part', default='xc7k480tffg1156-2')
 p.add_argument('--period-ns', type=float, default=20.0)
 p.add_argument('--out', type=Path)
 a = p.parse_args()
+if not __debug__:
+    p.error('INT8 synthesis checks require Python assertions enabled')
 if a.out is None:
     a.out = ROOT / f'build/rknpu-int8-cmac/synth-{time.time_ns()}'
 out = a.out.resolve()
@@ -83,7 +85,7 @@ synth_design -top int8_array_area_top -part {{{a.part}}} -flatten_hierarchy rebu
 create_clock -name clk -period {a.period_ns:.3f} [get_ports clk]
 report_utilization -file {{{out / 'utilization.rpt'}}}
 report_utilization -hierarchical -file {{{out / 'utilization_hier.rpt'}}}
-report_timing_summary -delay_type max -max_paths 10 -report_unconstrained \\
+report_timing_summary -delay_type min_max -max_paths 10 -report_unconstrained \\
     -file {{{out / 'timing_summary.rpt'}}}
 report_timing -delay_type max -max_paths 10 -sort_by group \\
     -file {{{out / 'timing_paths.rpt'}}}
@@ -119,8 +121,6 @@ puts "OOC_SYNTH_DONE WNS=$wns WHS=$whs"
     assert resources['dsp'] > 0, 'no DSP inference for the INT8 multipliers'
     estimated_period = a.period_ns - wns
     report.update(
-        status=('PASS_OOC_SYNTHESIS_TIMING_MET' if wns >= 0
-                else 'PASS_OOC_SYNTHESIS_TIMING_NOT_MET'),
         resources=resources,
         timing=dict(wns_ns=wns, whs_ns=whs,
                     estimated_min_period_ns=estimated_period,
@@ -132,6 +132,9 @@ puts "OOC_SYNTH_DONE WNS=$wns WHS=$whs"
             'timing_paths.rpt', 'timing_values.txt', 'vivado.log')]),
     )
     assert fingerprint(tracked) == report['source']
+    if wns < 0 or whs < 0:
+        raise RuntimeError(f'OOC timing failed: WNS={wns} ns, WHS={whs} ns')
+    report['status'] = 'PASS_OOC_SYNTHESIS_TIMING_MET'
 except Exception as exc:
     report['status'] = 'FAIL'
     report['reason'] = str(exc)

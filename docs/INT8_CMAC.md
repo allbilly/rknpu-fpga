@@ -199,6 +199,6 @@ make -f fpga/cmac/Makefile int8-array-synth         # one OOC synthesis run
 
 Reports are under `build/rknpu-int8-cmac/`.  The test runner reads the captured
 bytes from
-`/home/fedora/rknpu-fpga/build/rk3588-example-captures` read-only; it never
+`build/rk3588-example-captures` in the current checkout read-only; it never
 opens a device or programs the FPGA.  Regenerable simulator/build byproducts
 must be pruned after the reports are archived.
