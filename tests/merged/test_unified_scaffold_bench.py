@@ -26,7 +26,9 @@ No Vivado, no synthesis, no hardware. Skipped when Icarus is unavailable.
 """
 from __future__ import annotations
 
+import os
 import shutil
+from concurrent.futures import ThreadPoolExecutor
 import subprocess
 import sys
 import tempfile
@@ -53,6 +55,34 @@ GUARD_LOG = ROOT / 'build/verif/host_guard/guard.log'
 # `+define+SKIP_BAND_IDENTITY`.
 HOLE_COUNT = 7
 EXPECTED_PAGES = 6
+
+
+def run_vvp(argv, directory):
+    # One 640-bit scan costs over 5,300 system clocks. A full run can
+    # exceed 30 minutes even when every mailbox transaction succeeds.
+    with (directory / 'vvp.log').open('w+') as log:
+        with subprocess.Popen([*argv, '+SCAFFOLD_PROGRESS'], cwd=ROOT,
+                              stdout=log, stderr=subprocess.STDOUT) as proc:
+            completed = 0
+            try:
+                for _ in range(24):  # 12-hour hard bound per simulation
+                    try:
+                        proc.wait(timeout=1800)
+                        break
+                    except subprocess.TimeoutExpired:
+                        output = (directory / 'vvp.log').read_text()
+                        frames = output.count('UNIFIED completed frame=')
+                        if frames == completed:
+                            raise TimeoutError('No mailbox progress in 30 minutes:\n'
+                                               + output[-1000:]) from None
+                        completed = frames
+                else:
+                    raise TimeoutError(f'12-hour limit after {completed} frames')
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+            log.seek(0)
+            return subprocess.CompletedProcess(argv, proc.returncode, log.read(), '')
 
 
 def guard_killed_vvp() -> bool:
@@ -83,8 +113,7 @@ class UnifiedScaffoldBenchTests(unittest.TestCase):
             self.assertEqual(compiled.returncode, 0,
                              f'compile failed:\n{compiled.stdout}\n{compiled.stderr}')
             run_argv = [shutil.which('vvp'), str(binary), *extra_args]
-            ran = subprocess.run(run_argv, cwd=ROOT,
-                                 capture_output=True, text=True, timeout=1800)
+            ran = run_vvp(run_argv, tmp)
             output = ran.stdout + ran.stderr
             # A heat-soaked host guard SIGKILLs CPU-active processes, which looks
             # exactly like a silent zero-output exit (rc=0, no stdout). Retry the
@@ -108,8 +137,7 @@ class UnifiedScaffoldBenchTests(unittest.TestCase):
                     raise unittest.SkipTest(
                         f'BLOCKED-BY-HOST-THERMAL: the host guard killed the unified '
                         f'bench (hole {hole}) on {attempts} attempts; rerun in a cool window')
-                ran = subprocess.run(run_argv, cwd=ROOT,
-                                     capture_output=True, text=True, timeout=1800)
+                ran = run_vvp(run_argv, tmp)
                 output = ran.stdout + ran.stderr
             self.assertEqual(ran.returncode, 0, output[-3000:])
             self.assertIn(PASS_MARK, output)
@@ -121,16 +149,17 @@ class UnifiedScaffoldBenchTests(unittest.TestCase):
 
     def test_each_slverr_hole_and_unified_page_reach(self):
         """Every hole index must pass, and each must reach all six probed pages."""
-        for hole in range(HOLE_COUNT):
-            with self.subTest(hole=hole):
-                output = self.run_bench(hole)
-                # SIX page identities are probed in every run: the four control
-                # pages (conv, GEMM, EW, ew-int) plus pooling band page 0 and
-                # page 18. A regression that maps a page away, or that re-breaks
-                # the band's page-relative address normalisation, turns this into
-                # a FATAL inside the bench.
-                self.assertIn(f'pages={EXPECTED_PAGES}', output)
-                self.assertIn('checks=', output)
+        workers = min(HOLE_COUNT, int(os.getenv('UNIFIED_HOLE_JOBS', '1')))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            runs = [pool.submit(self.run_bench, hole) for hole in range(HOLE_COUNT)]
+            for hole, run in enumerate(runs):
+                with self.subTest(hole=hole):
+                    self.check_pages(run.result())
+
+    def check_pages(self, output):
+        # Four control pages and pooling band pages 0 and 18.
+        self.assertIn(f'pages={EXPECTED_PAGES}', output)
+        self.assertIn('checks=', output)
 
     def test_fdiv_and_ewint_descriptors_rearm_on_the_real_unified_top(self):
         """Dispatch EW FP16, FDIV and ew-int jobs through one real top."""

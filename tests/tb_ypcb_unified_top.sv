@@ -169,6 +169,10 @@ module tb_ypcb_unified_top #(
                        received[567:536], received[535:520], sequence_q);
             result = received[511:0];
             frames = frames + 1;
+            if ($test$plusargs("SCAFFOLD_PROGRESS")) begin
+                $display("UNIFIED completed frame=%0d time=%0t", frames, $time);
+                $fflush();
+            end
             checks = checks + 1;
         end
     endtask
