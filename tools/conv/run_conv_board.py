@@ -11,6 +11,7 @@ import argparse
 from datetime import datetime, timezone
 import hashlib
 import json
+import os
 from pathlib import Path
 import platform
 import re
@@ -82,7 +83,7 @@ def run(simulator: str, outdir: Path) -> None:
                 *sources, str(TB)]
         prefix = [str(build / 'sim')]
     result = subprocess.run(argv, cwd=ROOT, text=True, capture_output=True,
-                            check=False, timeout=900)
+                            check=False, timeout=int(os.getenv('CONV_COMPILE_SECONDS', '900')))
     text = result.stdout + result.stderr
     (outdir / 'compile.log').write_text(text)
     if result.returncode or re.search(r'%Error', text):
@@ -130,7 +131,7 @@ def run(simulator: str, outdir: Path) -> None:
                     '--Mdir', str(build_neg), '-o', 'sim', *sources_neg, str(TB)]
             prefix_neg = [str(build_neg / 'sim')]
         result = subprocess.run(argv, cwd=ROOT, text=True, capture_output=True,
-                                check=False, timeout=900)
+                                check=False, timeout=int(os.getenv('CONV_COMPILE_SECONDS', '900')))
         if result.returncode:
             raise RuntimeError(f'negative {kind} compile failed: {result.stdout[-3000:]}')
         result = subprocess.run(prefix_neg, cwd=ROOT, text=True,

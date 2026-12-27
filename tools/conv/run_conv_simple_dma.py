@@ -11,6 +11,7 @@ import argparse
 from datetime import datetime, timezone
 import hashlib
 import json
+import os
 from pathlib import Path
 import platform
 import re
@@ -185,7 +186,9 @@ def run_mode(simulator: str, case: str, mode: int, outdir: Path,
         'status': 'RUNNING', 'started_utc': utc_now(),
         'case': case, 'mode': mode, 'scenario': MODES[mode],
         'simulator': simulator,
-        'simulation_timeout_seconds': simulation_timeout_seconds(simulator, case, mode),
+        # Allow slower hosts extra wall time without changing the RTL watchdog.
+        'simulation_timeout_seconds': simulation_timeout_seconds(simulator, case, mode)
+                                      * max(1, int(os.getenv('CONV_DMA_WALL_SCALE', '1'))),
         'fixture_manifest': str((fixture / 'manifest.json').relative_to(ROOT)),
         'patched_command_sha256': hashlib.sha256(patched).hexdigest(),
         'hardware_accessed': False, 'vivado_executed': False,

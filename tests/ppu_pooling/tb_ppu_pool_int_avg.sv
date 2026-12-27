@@ -29,7 +29,7 @@ module tb_ppu_pool_int_avg #(
     wire in_ready;
     logic [127:0] in_atom = 0;
     wire out_valid;
-    logic out_ready;
+    logic out_ready = 0;
     wire [127:0] out_atom;
     wire out_last;
 
@@ -92,31 +92,34 @@ module tb_ppu_pool_int_avg #(
         rst_n = 1;
         repeat (2) tick();
 
-        // Drive from the inactive edge so each atom is accepted exactly once:
-        // assert after loading in_atom, then release at the next negedge. The
-        // leaf accepts one atom per rising edge while in_valid and in_ready
-        // are both high, so asserting before the data is loaded would
-        // accumulate a zero atom and shift every later lane by one pixel.
+        // The INT8 average leaf acknowledges a presented atom one cycle
+        // later. Hold valid and data until ready is sampled at a rising edge.
         for (beat = 0; beat < IN_ATOMS; beat = beat + 1) begin
             @(negedge clk);
-            if (!in_ready) $fatal(1, "leaf stalled before input beat %0d", beat);
             in_atom = atom_bytes(beat);
             in_valid = 1;
-            tick();
-
+            for (int wait_cycles = 0; wait_cycles < 400; wait_cycles++) begin
+                @(posedge clk);
+                if (in_ready === 1'b1) break;
+                if (wait_cycles == 399) $fatal(1, "input timeout beat %0d", beat);
+            end
         end
         @(negedge clk);
         in_valid = 0;
 
-        // Divider latency is bounded; wait for the first output atom.
-        for (byte_index = 0; byte_index < 400 && !out_valid; byte_index = byte_index + 1)
-            tick();
-        if (!out_valid) $fatal(1, "leaf did not emit an output atom");
         // The average leaves hold LANES*ELEM_W = 128 bits of channels, which is
         // exactly ONE 16-byte output atom. The C32 identity profile holds two
         // atoms because 32 INT8 lanes need 32 bytes. OUT_ATOMS says which.
         out_ready = 1;
         for (beat = 0; beat < OUT_ATOMS; beat = beat + 1) begin
+            // The C32 identity leaf inserts a bubble between output atoms.
+            for (int wait_cycles = 0; wait_cycles < 400; wait_cycles++) begin
+                @(posedge clk);
+                if (out_valid === 1'b1) break;
+                if (wait_cycles == 399) $fatal(1, "output timeout beat %0d", beat);
+            end
+            if (out_last !== (beat == OUT_ATOMS - 1))
+                $fatal(1, "incorrect out_last at beat %0d", beat);
             for (byte_index = 0; byte_index < 16; byte_index = byte_index + 1)
                 observed[beat * 16 + byte_index] = out_atom[byte_index*8 +: 8];
             @(negedge clk);
