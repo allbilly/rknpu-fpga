@@ -160,6 +160,40 @@ module tb_cmac_int8_array;
             end
         end
 
+        // Queue +1 per lane, offer -1 under backpressure, then retire and
+        // replace on the same edge. Distinct tags catch stale metadata.
+        @(negedge clk);
+        in_valid = 1'b1;
+        in_data = {C{8'h01}};
+        in_weight = {K*C{8'h01}};
+        in_data_mask = '1;
+        in_weight_mask = '1;
+        in_tag = '0;
+        @(posedge clk);
+        if (in_ready !== 1'b1) $fatal(1, "empty array refused input");
+        @(negedge clk);
+        in_data = {C{8'hff}};
+        in_tag = '1;
+        @(posedge clk);
+        if (in_ready !== 1'b0 || out_valid !== 1'b1 || out_tag !== '0 ||
+            out_values !== {K{C}})
+            $fatal(1, "stalled array accepted input or changed output");
+        @(negedge clk);
+        out_ready = 1'b1;
+        @(posedge clk);
+        if (in_ready !== 1'b1 || out_valid !== 1'b1 || out_tag !== '0 ||
+            out_values !== {K{C}})
+            $fatal(1, "simultaneous retirement and acceptance failed");
+        @(negedge clk);
+        in_valid = 1'b0;
+        @(posedge clk);
+        if (out_valid !== 1'b1 || out_tag !== '1 ||
+            out_values !== {K{(-$signed(C))}} || error !== 1'b0)
+            $fatal(1, "replacement frame missing or corrupt");
+        @(negedge clk);
+        out_ready = 1'b0;
+        if (out_valid !== 1'b0) $fatal(1, "replacement failed to retire");
+
         // Reset must drop a pending result.  Present one frame and do not
         // consume it, then assert reset.
         @(negedge clk);
