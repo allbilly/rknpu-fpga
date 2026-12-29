@@ -6,6 +6,7 @@ import argparse
 from datetime import datetime, timezone
 import hashlib
 import json
+import os
 from pathlib import Path
 import platform
 import re
@@ -310,7 +311,8 @@ def run_one(simulator: str, stamp: str, keep_build: bool,
                        '--top-module', 'tb_conv_3x3_valid_c4', '--Mdir', str(build),
                        '-o', 'sim', *donor_sources, *rtl_sources]
             compile_result = subprocess.run(command, cwd=ROOT, text=True,
-                                            capture_output=True, check=False, timeout=600)
+                                            capture_output=True, check=False,
+                                            timeout=int(os.getenv('CONV_3X3_VERILATOR_COMPILE_SECONDS', '600')))
             compile_text = compile_result.stdout + compile_result.stderr
             (outdir / 'compile.log').write_text(compile_text)
             if compile_result.returncode:

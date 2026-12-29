@@ -6,6 +6,7 @@ import argparse
 from collections import Counter
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import struct
@@ -188,7 +189,8 @@ def main() -> None:
                 if simulator == "verilator" and 11 <= mode <= 16:
                     continue
                 text = run(execute + [f"+FIXTURE={data_dir}", f"+MODE={mode}"], ROOT,
-                           run_dir / f"mode-{mode}.log", 60)
+                           run_dir / f"mode-{mode}.log",
+                           int(os.getenv('CONV_FIRST_CASE_RUN_SECONDS', '60')))
                 lines = [line for line in text.splitlines() if line.startswith("PASS CONV_")]
                 wanted = expected_result(mode)
                 if mode in (27, 28):

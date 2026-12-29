@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import copy
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -78,7 +79,9 @@ def main():
     def save():
         report_path.write_text(json.dumps(report, indent=2) + '\n')
 
-    def execute(name, argv, timeout=600, **extra):
+    def execute(name, argv, timeout=None, **extra):
+        if timeout is None:
+            timeout = int(os.getenv('HOST_RTL_COMMAND_SECONDS', '600'))
         log = out / (name + '.log')
         command = {'name': name, 'argv': argv, 'status': 'RUNNING',
                    'log': str(log.relative_to(ROOT))} | extra

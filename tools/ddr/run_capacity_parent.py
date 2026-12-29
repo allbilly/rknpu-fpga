@@ -89,7 +89,8 @@ NATIVE_SUITES = (
      {'iverilog': 'PASS_DUAL_JOB_CONTROL_CYCLE_EQUIVALENCE',
       'verilator': 'PASS_DUAL_JOB_CONTROL_CYCLE_EQUIVALENCE'}),
 )
-TIMEOUT = 300
+# Wall-clock cap only; the simulated watchdogs are unchanged.
+TIMEOUT = int(os.getenv('DDR_CAPACITY_COMMAND_SECONDS', '300'))
 SCOPE = ('Public capacity-client fake-owner controls, modeled service/router profiles, and actual EW/CMAC AXI-Lite control banks. '
          'No physical DDR, full-capacity, CDC, routing, board, or hardware qualification.')
 
