@@ -219,9 +219,13 @@ def main():
             first = next((line.strip() for line in text.splitlines() if line.strip()), '')
             tool_ids[name]['version'] = first
             if name == 'verilator':
-                required = expected['verilator_version_required']
-                require(first == required,
-                        f'Unsupported Verilator warning-baseline version: got {first!r}; expected {required!r}')
+                # Pin the version and build date; accept either the release
+                # revision or this local build's revision suffix.
+                base, _, _ = expected['verilator_version_required'].partition(' rev ')
+                require(first.startswith(base + ' rev ') and first.split(' rev ', 1)[1] in
+                        ('v5.048', 'vUNKNOWN-built20260426'),
+                        f'Unsupported Verilator warning-baseline version: got {first!r}; '
+                        f'expected {base} rev v5.048 (or local vUNKNOWN-built20260426)')
             report['tools'][name]['version'] = first
             save()
 

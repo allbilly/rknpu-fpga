@@ -122,7 +122,7 @@ generated-check:
 	$(PYTHON) tools/conv/gen_conv_demo.py --check
 	$(PYTHON) tools/ppu/gen_pool_demo.py --check
 model-test: generated-check build/half_datapath.so
-	+$(if $(findstring n,$(firstword -$(MAKEFLAGS))),echo ,)$(PYTHON) -m unittest discover -s tests -v
+	+$(if $(findstring n,$(firstword -$(MAKEFLAGS))),echo ,)$(PYTHON) -m unittest discover -s tests -t . -v
 	$(PYTHON) tools/test_numeric.py
 vectors:
 	$(PYTHON) tools/gen_vectors.py
