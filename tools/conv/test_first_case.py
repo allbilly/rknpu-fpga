@@ -172,7 +172,8 @@ def main() -> None:
                            "--timescale-override", "1ns/1ps", "-DDESIGNWARE_NOEXIST", "-DASSERT_ON",
                            f"-I{DONOR}", "--top-module", "tb_conv_array_core", "--Mdir", str(binary_dir),
                            "-o", "sim_conv", *sources]
-                compile_text = run(command, ROOT, run_dir / "compile.log", 600)
+                compile_text = run(command, ROOT, run_dir / "compile.log",
+                                   int(os.getenv('CONV_FIRST_CASE_VERILATOR_COMPILE_SECONDS', '600')))
                 warning_headers = [line for line in compile_text.splitlines()
                                    if line.startswith("%Warning-")]
                 report_run["compile_warning_headers"] = len(warning_headers)
