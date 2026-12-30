@@ -93,7 +93,10 @@ def parse_array_pass(text: str, K: int, frames: int):
                   r'holds=(\d+) reset_drops=(\d+)$', text, re.M)
     assert m, text[-3000:]
     got = tuple(map(int, m.groups()))
+    # The bench holds each frame for f % 4 cycles; validate the reported
+    # hold count against that schedule instead of accepting any value.
     assert got[0] == 32 and got[1] == K and got[2] == frames and got[3] == frames * K
+    assert got[4] == sum(f % 4 for f in range(frames))
     assert got[5] == 1
     return got
 
