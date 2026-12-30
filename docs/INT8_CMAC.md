@@ -116,7 +116,7 @@ This is not a MAC mismatch:
 ### Evidence locations
 
 - Combined Icarus 13.0 + Verilator 5.048 report:
-  `build/rknpu-int8-cmac/run-1793948950905863701/report.json`, status
+  `build/rknpu-int8-cmac/run-1798590261005232523/report.json`, status
   `PASS_INT8_ARRAY_NATIVE_ARITHMETIC`.  The report contains the exact tool
   versions, source manifest, command logs, vector reports and capture
   provenance.
@@ -147,7 +147,7 @@ Result (Vivado v2026.1, synthesis only):
 | Estimated minimum period | 7.504 ns |
 | Estimated Fmax | 133.26 MHz |
 
-Report: `build/rknpu-int8-cmac/synth-1793948616108843833/report.json`, status
+Report: `build/rknpu-int8-cmac/synth-1798590454795190911/report.json`, status
 `PASS_OOC_SYNTHESIS_TIMING_MET`.  The standard `(* use_dsp = "yes" *)`
 attribute is applied to each product so the 256 signed multipliers map to 256
 DSP48E1 sites.
