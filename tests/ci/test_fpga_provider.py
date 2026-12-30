@@ -65,7 +65,7 @@ def start_service(tmp: Path, image: str = IMAGE,
 
 class ProviderEndToEnd(unittest.TestCase):
     def setUp(self):
-        self.tmpdir = tempfile.TemporaryDirectory(dir='/tmp/opencode')
+        self.tmpdir = tempfile.TemporaryDirectory()
         self.tmp = Path(self.tmpdir.name)
         self.lib, self.client = build(self.tmp)
 

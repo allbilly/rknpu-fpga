@@ -157,7 +157,7 @@ class ThreeWayGate(unittest.TestCase):
 
     def test_cli_round_trip(self):
         import tempfile
-        with tempfile.TemporaryDirectory(dir='/tmp/opencode') as tmp:
+        with tempfile.TemporaryDirectory() as tmp:
             paths = []
             recent = (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat()
             for target in three_way.TARGETS:

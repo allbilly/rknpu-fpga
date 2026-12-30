@@ -27,7 +27,7 @@ class Package(unittest.TestCase):
         header = FREERKNPU / 'include/freerknpu.h'
         if not header.is_file():
             self.skipTest(f'missing {header}')
-        with tempfile.TemporaryDirectory(dir='/tmp/opencode') as tmp:
+        with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             build, prefix = root / 'build', root / 'install'
             subprocess.run(['cmake', '-S', str(FPGA), '-B', str(build),

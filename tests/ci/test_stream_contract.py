@@ -33,7 +33,7 @@ class ProfileContract(unittest.TestCase):
 
     def test_profile_parser_rejects_a_truncated_table(self):
         import tempfile
-        with tempfile.TemporaryDirectory(dir='/tmp/opencode') as tmp:
+        with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'profile.sv'
             path.write_text('case (key)\n32\'h10014004: index=0;\nendcase\n')
             with self.assertRaises(sc.ContractError):
@@ -125,7 +125,7 @@ class ForeignWriterRejected(unittest.TestCase):
 class CommandLine(unittest.TestCase):
     def test_cli_exit_codes_and_json(self):
         import tempfile
-        with tempfile.TemporaryDirectory(dir='/tmp/opencode') as tmp:
+        with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / 'report.json'
             rc = sc.main(['--stream', str(ROOT / 'ci/llama/fixtures/'
                                           'freerknpu-be91d45-m1_n16_k32.hex'),

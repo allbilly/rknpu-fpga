@@ -39,7 +39,7 @@ class Collector(unittest.TestCase):
         return collect_receipt.main(argv)
 
     def test_true_pass_and_not_supported_are_distinct(self):
-        with TemporaryDirectory(dir='/tmp/opencode') as tmp:
+        with TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / 'cleanup.json').write_text('{"released": true}')
             self.assertEqual(self.run_collector(
@@ -51,20 +51,20 @@ class Collector(unittest.TestCase):
             self.assertTrue(receipt['cleanup']['released'])
 
     def test_missing_cleanup_fails_closed(self):
-        with TemporaryDirectory(dir='/tmp/opencode') as tmp:
+        with TemporaryDirectory() as tmp:
             self.assertEqual(self.run_collector(tmp), 1)
             receipt = json.loads((Path(tmp) / 'receipt.json').read_text())
             self.assertEqual(receipt['status'], 'FAIL')
             self.assertFalse(receipt['cleanup']['released'])
 
     def test_exit_code_and_backend_line_are_required(self):
-        with TemporaryDirectory(dir='/tmp/opencode') as tmp:
+        with TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / 'cleanup.json').write_text('{"released": true}')
             self.assertEqual(self.run_collector(
                 tmp, '--cleanup-json', str(root / 'cleanup.json'),
                 exit_code=1), 1)
-        with TemporaryDirectory(dir='/tmp/opencode') as tmp:
+        with TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / 'cleanup.json').write_text('{"released": true}')
             log = LOG.replace('Backend FreeRKNPU', 'Backend CPU')
@@ -73,7 +73,7 @@ class Collector(unittest.TestCase):
                 log=log), 1)
 
     def test_fpga_receipt_requires_image_tag_and_contract(self):
-        with TemporaryDirectory(dir='/tmp/opencode') as tmp:
+        with TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / 'cleanup.json').write_text('{"released": true}')
             log = root / 'log.txt'
@@ -94,7 +94,7 @@ class Collector(unittest.TestCase):
             self.assertTrue(receipt['contract']['ok'])
 
     def test_model_receipt_is_copied(self):
-        with TemporaryDirectory(dir='/tmp/opencode') as tmp:
+        with TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / 'cleanup.json').write_text('{"released": true}')
             (root / 'model.json').write_text(
