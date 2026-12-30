@@ -169,7 +169,7 @@ def main() -> None:
             else:
                 binary_dir = run_dir / "obj_dir"
                 command = ["verilator", "--binary", "--timing", "--assert", "-Wall", "-Wno-fatal",
-                           "--timescale-override", "1ns/1ps", "-DDESIGNWARE_NOEXIST", "-DASSERT_ON",
+                           "-j", "2", "--timescale-override", "1ns/1ps", "-DDESIGNWARE_NOEXIST", "-DASSERT_ON",
                            f"-I{DONOR}", "--top-module", "tb_conv_array_core", "--Mdir", str(binary_dir),
                            "-o", "sim_conv", *sources]
                 compile_text = run(command, ROOT, run_dir / "compile.log",
